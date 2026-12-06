@@ -1,0 +1,11 @@
+# build output
+build/
+dist/
+# downloaded by `make fetch-sdl-windows`
+cross/windows/
+# created by `make aarch64`
+cross/lib/libSDL2.so
+# macOS / editors
+.DS_Store
+._*
+*.swp

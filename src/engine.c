@@ -1,0 +1,1107 @@
+/* decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
+ * SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE */
+/* The audio engine: two decks, mixer, sync, loops, key lock.
+ *
+ * engine_render() is the whole signal path. It runs in SDL's audio thread,
+ * or directly in offline test mode. Work is done in 64-frame sub-blocks so
+ * that sync, filter and jog respond within ~1.5 ms.
+ */
+#include "od2.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+
+Engine g_eng;
+static char   g_msg[160];
+static float  g_win[WS_N];
+static float  g_mix[8192 * 2];
+static float  g_cue[8192 * 2];                 /* headphone cue mix of the last render */
+static float  g_out[8192 * 8];                 /* arranged for the device's channels */
+const char *OUT_MODE_NAMES[NOUTMODES] = { "STEREO MASTER", "SPLIT CUE (L master, R cue)", "4-CHANNEL INTERFACE", "TWO DEVICES" };
+const float *engine_cue_buffer(void) { return g_cue; }
+
+#define SUB 64
+
+/* ---- helpers ------------------------------------------------------------ */
+
+static void msg(const char *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(g_msg, sizeof g_msg, fmt, ap);
+    va_end(ap);
+}
+const char *deck_message(void) {
+    static char out[160];
+    if (!g_msg[0]) return NULL;
+    snprintf(out, sizeof out, "%s", g_msg);
+    g_msg[0] = 0;
+    return out;
+}
+
+void engine_lock(void)   { if (g_eng.dev) SDL_LockAudioDevice(g_eng.dev); }
+void engine_unlock(void) { if (g_eng.dev) SDL_UnlockAudioDevice(g_eng.dev); }
+
+static inline int64_t total_frames(const Track *t) {
+    return atomic_load_explicit(&((Track *)t)->decode_state, memory_order_acquire) == 1
+         ? t->total_frames
+         : atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
+}
+static inline int analysed(const Track *t) {
+    return t && atomic_load_explicit(&((Track *)t)->analysed, memory_order_acquire) == 1 && t->bpm > 0;
+}
+static inline double beat_frames(const Deck *d) { return 60.0 / d->track->bpm * d->track->rate; }
+
+int deck_ready(const Deck *d) {
+    return d->track && atomic_load(&d->track->frames_ready) > 0;
+}
+int deck_has_grid(const Deck *d) { return analysed(d->track); }
+double deck_bpm(const Deck *d) { return deck_has_grid(d) ? d->track->bpm * (1 + d->tempo) : 0; }
+double deck_seconds(const Deck *d) { return d->track ? d->pos / d->track->rate : 0; }
+double deck_length(const Deck *d) {
+    if (!d->track) return 0;
+    return (double)total_frames(d->track) / d->track->rate;
+}
+double deck_beat_phase(const Deck *d) {
+    if (!deck_has_grid(d)) return 0;
+    return (d->pos / d->track->rate - d->track->first_beat) * d->track->bpm / 60.0;
+}
+
+static double snap_beat(const Deck *d, double pos) {
+    if (!g_eng.quantize || !deck_has_grid(d)) return pos;
+    double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
+    double k = round((pos - o) / bf);
+    double s = o + k * bf;
+    while (s < 0) s += bf;
+    return s;
+}
+/* the beat at or just before pos (a beat a few ms ahead counts) */
+static double beat_floor(const Deck *d, double pos) {
+    double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
+    double k = floor((pos - o) / bf + 0.04);
+    double s = o + k * bf;
+    while (s < 0) s += bf;
+    return s;
+}
+
+/* ---- state-variable filter (zero-delay feedback, Simper) ---------------- */
+
+static void svf_run(Svf *f, float *buf, int n, float target, int rate) {
+    /* target: -1..1. >0 high-pass rising from 20 Hz, <0 low-pass falling from 20 kHz */
+    float a = fabsf(target);
+    float wet = (a - 0.04f) / 0.12f; if (wet < 0) wet = 0; if (wet > 1) wet = 1;
+    int mode = target >= 0 ? 1 : -1;
+    float cut = mode > 0 ? 20.f * powf(400.f, a) : 20000.f * powf(1.f / 130.f, a);
+    if (f->cur_cut <= 0) f->cur_cut = cut;
+    if (mode != f->mode) { f->mode = mode; f->ic1[0] = f->ic1[1] = f->ic2[0] = f->ic2[1] = 0; f->cur_cut = cut; }
+    /* glide in the log domain: ~10 ms */
+    f->cur_cut = expf(logf(f->cur_cut) + (logf(cut) - logf(f->cur_cut)) * 0.35f);
+    if (wet <= 0) return;
+    float fc = f->cur_cut, nyq = rate * 0.45f;
+    if (fc > nyq) fc = nyq;
+    float g = tanf((float)M_PI * fc / rate), k = 1.f / 0.85f;
+    float a1 = 1.f / (1.f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    for (int i = 0; i < n; i++) {
+        for (int ch = 0; ch < 2; ch++) {
+            float v0 = buf[2 * i + ch];
+            float v3 = v0 - f->ic2[ch];
+            float v1 = a1 * f->ic1[ch] + a2 * v3;
+            float v2 = f->ic2[ch] + a2 * f->ic1[ch] + a3 * v3;
+            f->ic1[ch] = 2 * v1 - f->ic1[ch];
+            f->ic2[ch] = 2 * v2 - f->ic2[ch];
+            float y = mode > 0 ? v0 - k * v1 - v2 : v2;
+            buf[2 * i + ch] = v0 + (y - v0) * wet;
+        }
+    }
+}
+
+/* ---- 3-band EQ (DJ-mixer isolator) -----------------------------------------
+ * Linkwitz-Riley 24 dB/oct crossovers at 250 Hz and 2.5 kHz:
+ *   low  = LR4 low-pass (250) of the input,  rest = LR4 high-pass (250)
+ *   mid  = LR4 low-pass (2.5k) of rest,       high = LR4 high-pass (2.5k) of rest
+ * and the low band goes through the 2.5 kHz all-pass, so the three bands add
+ * back up to a flat response (an all-pass of the input). Each LR4 pair is one
+ * shared SVF stage plus one more stage per side; 7 SVF stages in all.
+ * Knob: 0 = kill, 0.5 = 0 dB, 1 = +6 dB. When every band sits at 0 dB for
+ * 300 ms the EQ fades (20 ms) back to the untouched input and stops working;
+ * touching a knob fades it back in -- no clicks either way, no cost when flat. */
+float eq_band_gain(float v) {
+    if (v <= 0.002f) return 0.f;
+    if (v < 0.5f) { float t = v / 0.5f; return t * t; }          /* kill .. 0 dB */
+    return powf(10.f, (v - 0.5f) / 0.5f * 6.f / 20.f);            /* 0 .. +6 dB */
+}
+
+typedef struct { float a1, a2, a3; } SvfK;
+#define EQ_K 1.41421356f                               /* Butterworth Q 0.707 */
+static inline float svf_tick(float *s, float x, const SvfK *c, float *bp) {
+    float v3 = x - s[1], v1 = c->a1 * s[0] + c->a2 * v3, v2 = s[1] + c->a2 * s[0] + c->a3 * v3;
+    s[0] = 2 * v1 - s[0]; s[1] = 2 * v2 - s[1];
+    *bp = v1;
+    return v2;                                         /* low-pass; high = x - k*bp - lp */
+}
+
+static void eq_run(Deck *d, float *buf, int n, int rate) {
+    float tg[3]; int flat = 1;
+    for (int b = 0; b < 3; b++) {
+        tg[b] = d->eq_kill[b] ? 0.f : eq_band_gain(d->eq[b]);
+        if (fabsf(tg[b] - 1.f) > 1e-4f || fabsf(d->eq_g[b] - 1.f) > 1e-4f) flat = 0;
+    }
+    if (!flat) d->eq_idle = 0; else if (d->eq_idle < (1 << 28)) d->eq_idle += n;
+    float wt = flat && d->eq_idle > (int)(0.3f * rate) ? 0.f : 1.f;  /* wanted wet level */
+    if (flat && d->eq_w <= 0.f) {                                      /* resting: input untouched */
+        if (d->eq_w == 0.f && d->eq_s[0][0][0] != 0.f) memset(d->eq_s, 0, sizeof d->eq_s);
+        d->eq_w = 0.f;
+        return;
+    }
+    static SvfK c1, c2; static int crate;
+    if (crate != rate) {
+        float g1 = tanf((float)M_PI * 250.f / rate), g2 = tanf((float)M_PI * 2500.f / rate);
+        c1.a1 = 1.f / (1.f + g1 * (g1 + EQ_K)); c1.a2 = g1 * c1.a1; c1.a3 = g1 * c1.a2;
+        c2.a1 = 1.f / (1.f + g2 * (g2 + EQ_K)); c2.a2 = g2 * c2.a1; c2.a3 = g2 * c2.a2;
+        crate = rate;
+    }
+    float g0[3], gs[3];
+    for (int b = 0; b < 3; b++) {                      /* ~6 ms glide per band */
+        float nx = d->eq_g[b] + (tg[b] - d->eq_g[b]) * 0.25f;
+        if (fabsf(nx - tg[b]) < 1e-4f) nx = tg[b];
+        g0[b] = d->eq_g[b]; gs[b] = (nx - g0[b]) / n; d->eq_g[b] = nx;
+    }
+    float w = d->eq_w, wstep = 1.f / (0.02f * rate);
+    for (int i = 0; i < n; i++) {
+        float gh = g0[0] + gs[0] * (i + 1), gm = g0[1] + gs[1] * (i + 1), gl = g0[2] + gs[2] * (i + 1);
+        if (w < wt) { w += wstep; if (w > wt) w = wt; } else if (w > wt) { w -= wstep; if (w < wt) w = wt; }
+        for (int ch = 0; ch < 2; ch++) {
+            float x = buf[2 * i + ch], bp;
+            float l1 = svf_tick(d->eq_s[0][ch], x, &c1, &bp), h1 = x - EQ_K * bp - l1;   /* 250 Hz split */
+            float low = svf_tick(d->eq_s[1][ch], l1, &c1, &bp);
+            float r2 = svf_tick(d->eq_s[2][ch], h1, &c1, &bp), rest = h1 - EQ_K * bp - r2;
+            float l2 = svf_tick(d->eq_s[3][ch], rest, &c2, &bp), h2 = rest - EQ_K * bp - l2; /* 2.5 kHz split */
+            float mid = svf_tick(d->eq_s[4][ch], l2, &c2, &bp);
+            float r3 = svf_tick(d->eq_s[5][ch], h2, &c2, &bp), high = h2 - EQ_K * bp - r3;
+            svf_tick(d->eq_s[6][ch], low, &c2, &bp);   /* low band through the 2.5 kHz all-pass */
+            float lowc = low - 2.f * EQ_K * bp;
+            float y = gl * lowc + gm * mid + gh * high;
+            buf[2 * i + ch] = x + (y - x) * w;
+        }
+    }
+    d->eq_w = w;
+}
+
+/* ---- HPF lock: fixed 2-pole high-pass, ramped in and out ---------------- */
+
+static void hpf_run(Deck *d, float *buf, int n, int rate) {
+    float target = d->hpf_lock ? 1.f : 0.f;
+    if (target == 0.f && d->hpf_wet <= 0.f) { d->hp_ic1[0] = d->hp_ic1[1] = d->hp_ic2[0] = d->hp_ic2[1] = 0; return; }
+    float fc = g_eng.hpf_hz > 20 ? g_eng.hpf_hz : 600.f;
+    float g = tanf((float)M_PI * fc / rate), k = 1.41421356f;      /* Butterworth */
+    float a1 = 1.f / (1.f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    float step = 1.f / (0.015f * rate);                             /* 15 ms ramp */
+    float w = d->hpf_wet;
+    for (int i = 0; i < n; i++) {
+        if (w < target) { w += step; if (w > target) w = target; }
+        else if (w > target) { w -= step; if (w < target) w = target; }
+        for (int ch = 0; ch < 2; ch++) {
+            float v0 = buf[2 * i + ch];
+            float v3 = v0 - d->hp_ic2[ch];
+            float v1 = a1 * d->hp_ic1[ch] + a2 * v3;
+            float v2 = d->hp_ic2[ch] + a2 * d->hp_ic1[ch] + a3 * v3;
+            d->hp_ic1[ch] = 2 * v1 - d->hp_ic1[ch];
+            d->hp_ic2[ch] = 2 * v2 - d->hp_ic2[ch];
+            float y = v0 - k * v1 - v2;
+            buf[2 * i + ch] = v0 + (y - v0) * w;
+        }
+    }
+    d->hpf_wet = w;
+}
+
+/* ---- WSOLA key lock ------------------------------------------------------ */
+
+static void ws_reset(Wsola *w, double pos) {
+    memset(w, 0, sizeof *w);
+    w->in_pos = pos;
+}
+
+/* Readers for spans of decoded PCM: whole runs straight out of a chunk,
+ * one acquire load per call instead of per sample. Undecoded or negative
+ * frames read as silence, exactly like track_sample(). */
+static void read_mono(const Track *t, int64_t start, int n, float *out) {
+    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
+    const float k = 0.5f / 32768.f;
+    int i = 0;
+    while (i < n) {
+        int64_t f = start + i;
+        if (f < 0 || f >= ready) { out[i++] = 0.f; continue; }
+        int off = (int)(f & CHUNK_MASK), run = CHUNK_FRAMES - off;
+        if (run > n - i) run = n - i;
+        if (f + run > ready) run = (int)(ready - f);
+        const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * off;
+        for (int j = 0; j < run; j++) out[i + j] = (float)(c[2 * j] + c[2 * j + 1]) * k;
+        i += run;
+    }
+}
+static void read_stereo_f(const Track *t, int64_t start, int n, float *out) {
+    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
+    const float k = 1.f / 32768.f;
+    int i = 0;
+    while (i < n) {
+        int64_t f = start + i;
+        if (f < 0 || f >= ready) { out[2 * i] = out[2 * i + 1] = 0.f; i++; continue; }
+        int off = (int)(f & CHUNK_MASK), run = CHUNK_FRAMES - off;
+        if (run > n - i) run = n - i;
+        if (f + run > ready) run = (int)(ready - f);
+        const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * off;
+        for (int j = 0; j < 2 * run; j++) out[2 * i + j] = (float)c[j] * k;
+        i += run;
+    }
+}
+
+/* mono, but only every 4th frame (the correlation template) */
+static void read_mono4(const Track *t, int64_t start, int n, float *out) {
+    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
+    const float k = 0.5f / 32768.f;
+    for (int i = 0; i < n; i++) {
+        int64_t f = start + 4 * (int64_t)i;
+        if (f < 0 || f >= ready) { out[i] = 0.f; continue; }
+        const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * (f & CHUNK_MASK);
+        out[i] = (float)(c[0] + c[1]) * k;
+    }
+}
+/* mono span written straight into its four sample phases: out[ph][j] = frame 4j+ph */
+static void read_mono_split4(const Track *t, int64_t start, int n, float *out, int stride) {
+    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
+    const float k = 0.5f / 32768.f;
+    int i = 0;
+    while (i < n) {
+        int64_t f = start + i;
+        if (f < 0 || f >= ready) { out[(i & 3) * stride + (i >> 2)] = 0.f; i++; continue; }
+        int off = (int)(f & CHUNK_MASK), run = CHUNK_FRAMES - off;
+        if (run > n - i) run = n - i;
+        if (f + run > ready) run = (int)(ready - f);
+        const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * off;
+        for (int j = 0; j < run; j++) { int q = i + j; out[(q & 3) * stride + (q >> 2)] = (float)(c[2 * j] + c[2 * j + 1]) * k; }
+        i += run;
+    }
+}
+
+/* 128-term dot product: the key-lock search's inner loop. On the R36's
+ * Cortex-A35 this is two NEON fused multiply-add chains, 8 floats a step. */
+#if defined(__aarch64__)
+#include <arm_neon.h>
+static inline float dot128(const float *restrict a, const float *restrict b) {
+    float32x4_t s0 = vdupq_n_f32(0.f), s1 = vdupq_n_f32(0.f);
+    for (int i = 0; i < WS_HS / 4; i += 8) {
+        s0 = vfmaq_f32(s0, vld1q_f32(a + i), vld1q_f32(b + i));
+        s1 = vfmaq_f32(s1, vld1q_f32(a + i + 4), vld1q_f32(b + i + 4));
+    }
+    return vaddvq_f32(vaddq_f32(s0, s1));
+}
+#else
+static inline float dot128(const float *restrict a, const float *restrict b) {
+    float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+    for (int i = 0; i < WS_HS / 4; i += 4) { s0 += a[i] * b[i]; s1 += a[i + 1] * b[i + 1]; s2 += a[i + 2] * b[i + 2]; s3 += a[i + 3] * b[i + 3]; }
+    return (s0 + s1) + (s2 + s3);
+}
+#endif
+
+/* produce WS_HS frames; returns the nominal position the first one maps to */
+static double ws_step(Deck *d, double speed) {
+    Wsola *w = &d->ws;
+    const Track *t = d->track;
+    int64_t nominal = (int64_t)llround(w->in_pos);
+    int64_t start = nominal;
+
+    if (w->primed) {
+        /* Template: what would naturally follow the previous grain. The
+         * search correlates every 4th sample; splitting the candidate span
+         * into its four sample phases makes every correlation contiguous, and
+         * the coarse pass (step 8 = two phase-0 samples) can slide its energy
+         * along instead of re-summing it. Same candidates, same winner. */
+        enum { CL = WS_HS + 2 * WS_TOL + 1, Q = WS_HS / 4, PL = (CL + 3) / 4 + 4 };
+        static float t4[Q], c4[4][PL];
+        read_mono4(t, w->prev_start + WS_HS, Q, t4);
+        read_mono_split4(t, nominal - WS_TOL, CL, &c4[0][0], PL);
+        for (int ph = 0; ph < 4; ph++)                 /* zero the tails past the span */
+            for (int j = (CL - ph + 3) / 4; j < PL; j++) c4[ph][j] = 0.f;
+        /* score = xc*|xc| / energy: same order as xc / sqrt(energy), no sqrt */
+        float best = -1e30f; int bd = 0;
+        const float *p0 = c4[0];
+        float e = 0; for (int i = 0; i < Q; i++) e += p0[i] * p0[i];
+        for (int dlt = -WS_TOL; dlt <= WS_TOL; dlt += 8) {
+            int j0 = (dlt + WS_TOL) >> 2;
+            float xc = dot128(t4, p0 + j0), en = e > 1e-9f ? e : 1e-9f;
+            float s = xc * fabsf(xc) / en;
+            if (s > best) { best = s; bd = dlt; }
+            e += p0[j0 + Q] * p0[j0 + Q] + p0[j0 + Q + 1] * p0[j0 + Q + 1] - p0[j0] * p0[j0] - p0[j0 + 1] * p0[j0 + 1];
+        }
+        int lo = bd - 8 < -WS_TOL ? -WS_TOL : bd - 8, hi = bd + 8 > WS_TOL ? WS_TOL : bd + 8;
+        for (int dlt = lo; dlt <= hi; dlt++) {
+            int b0 = dlt + WS_TOL;
+            const float *c = c4[b0 & 3] + (b0 >> 2);
+            float xc = dot128(t4, c), en = dot128(c, c) + 1e-9f;
+            float s = xc * fabsf(xc) / en;
+            if (s > best) { best = s; bd = dlt; }
+        }
+        start = nominal + bd;
+    }
+    {
+        static float gr[WS_N * 2];
+        read_stereo_f(t, start, WS_N, gr);
+        int pr = w->primed;
+        for (int k = 0; k < WS_HS; k++) {
+            float wa = g_win[k], wb = g_win[WS_HS + k];
+            w->out[2 * k]     = (pr ? w->tail[2 * k] : 0) + gr[2 * k] * wa;
+            w->out[2 * k + 1] = (pr ? w->tail[2 * k + 1] : 0) + gr[2 * k + 1] * wa;
+            w->tail[2 * k]     = gr[2 * (WS_HS + k)] * wb;
+            w->tail[2 * k + 1] = gr[2 * (WS_HS + k) + 1] * wb;
+        }
+    }
+    if (!w->primed) {                          /* first grain: no overlap partner */
+        for (int k = 0; k < WS_HS; k++) { w->out[2 * k] /= g_win[k] > 0.05f ? g_win[k] : 1; w->out[2 * k + 1] /= g_win[k] > 0.05f ? g_win[k] : 1; }
+    }
+    w->prev_start = start;
+    w->primed = 1;
+    double base = w->in_pos;
+    w->in_pos += WS_HS * speed;
+    if (d->loop_on && w->in_pos >= d->loop_end) {
+        double len = d->loop_end - d->loop_start;
+        atomic_fetch_add(&d->jumps, 1);
+        w->in_pos -= len;
+        w->prev_start -= (int64_t)llround(len);
+    }
+    w->out_avail = WS_HS; w->out_read = 0;
+    return base;
+}
+
+/* ---- one deck, one sub-block ------------------------------------------- */
+
+static void deck_render(Deck *d, float *o, int n) {
+    memset(o, 0, sizeof(float) * 2 * n);
+    Track *t = d->track;
+    if (!t || atomic_load_explicit(&t->frames_ready, memory_order_acquire) == 0) return;
+    int64_t total = total_frames(t);
+    int done = atomic_load_explicit(&t->decode_state, memory_order_acquire) == 1;
+
+    /* backspin: the platter is flicked backwards (0.06 s), then slows to a
+     * stop with friction (1.4 s in all) and the deck pauses there */
+    int req = atomic_load_explicit(&d->spin_req, memory_order_relaxed);
+    if (req != d->spin_seen) {
+        d->spin_seen = req;
+        if (d->playing) { d->spin = 1; d->spin_t = 0; d->spin_v0 = d->cur_speed > 0 ? (float)d->cur_speed : 1.f; }
+    }
+    if (d->spin && !d->playing) d->spin = 0;              /* PLAY pressed during the spin */
+
+    float j = d->jog, aj = fabsf(j);
+    int scrub = !d->playing && aj > 0.10f;
+    if (!d->playing && !scrub) { d->ws_active = 0; d->cur_speed = 0; return; }
+
+    double speed; float gain = 1.f;
+    if (d->spin) {
+        const float T = 1.4f, A = 0.06f, V = 3.0f;
+        float t = d->spin_t;
+        if (t < A) speed = d->spin_v0 + (-V - d->spin_v0) * (t / A);
+        else { float u = (t - A) / (T - A); speed = -V * powf(1 - (u > 1 ? 1 : u), 1.6f); gain = u > 0.66f ? (1 - u) * 3 : 1; }
+        gain *= 1.f / (1.f + (float)fabs(speed) / 4.f) * 1.3f;
+        d->spin_t += (float)n / g_eng.rate;
+        if (d->spin_t >= T) {
+            d->spin = 0; d->playing = 0; d->cue_preview = 0; d->ws_active = 0; d->cur_speed = 0;
+            atomic_fetch_add(&d->jumps, 1);
+            return;
+        }
+    } else if (scrub) {
+        float m = (aj - 0.10f) / 0.90f;
+        speed = copysign(0.12 + 2.0 * m * m + 14.0 * m * m * m * m, j);
+        gain = 1.f / (1.f + (float)fabs(speed) / 3.f);
+    } else {
+        double bend = aj > 0.06f ? 1 + copysign(pow((aj - 0.06) / 0.94, 1.6), j) * 0.10 : 1;
+        speed = (1 + d->tempo) * bend * d->pll;
+    }
+    d->cur_speed = speed;
+
+    if (d->keylock && !scrub && !d->spin) {
+        if (!d->ws_active) { ws_reset(&d->ws, d->pos); d->ws_active = 1; }
+        for (int i = 0; i < n; i++) {
+            if (d->ws.out_read >= d->ws.out_avail) ws_step(d, speed);
+            o[2 * i]     = d->ws.out[2 * d->ws.out_read];
+            o[2 * i + 1] = d->ws.out[2 * d->ws.out_read + 1];
+            d->ws.out_read++;
+        }
+        /* audible position: output sample k of a step maps to base + k*speed,
+         * and in_pos = base + WS_HS*speed, so what is sounding now is: */
+        d->pos = d->ws.in_pos - (d->ws.out_avail - d->ws.out_read) * speed;
+        if (d->pos < 0) d->pos = 0;
+        if (done && d->ws.in_pos >= total) { d->playing = 0; d->cue_preview = 0; d->pos = (double)total; d->ws_active = 0; d->cur_speed = 0; atomic_fetch_add(&d->jumps, 1); }
+    } else {
+        d->ws_active = 0;
+        int64_t ready = atomic_load_explicit(&t->frames_ready, memory_order_acquire);
+        for (int i = 0; i < n; i++) {
+            double p = d->pos;
+            int64_t ip = (int64_t)floor(p);
+            float fr = (float)(p - ip);
+            if (ip >= 1 && ip + 2 < ready && ((ip - 1) >> CHUNK_SHIFT) == ((ip + 2) >> CHUNK_SHIFT)) {
+                const int16_t *c = t->chunk[ip >> CHUNK_SHIFT] + (((ip - 1) & CHUNK_MASK) << 1);
+                const float sc = 1.0f / 32768.0f;
+                for (int ch = 0; ch < 2; ch++) {
+                    float y0 = c[ch] * sc, y1 = c[2 + ch] * sc, y2 = c[4 + ch] * sc, y3 = c[6 + ch] * sc;
+                    float a = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
+                    float b = y0 - 2.5f * y1 + 2.f * y2 - 0.5f * y3;
+                    float cc = -0.5f * y0 + 0.5f * y2;
+                    o[2 * i + ch] = (((a * fr + b) * fr + cc) * fr + y1) * gain;
+                }
+                goto advance;
+            }
+            for (int ch = 0; ch < 2; ch++) {
+                float y0 = track_sample(t, ip - 1, ch), y1 = track_sample(t, ip, ch);
+                float y2 = track_sample(t, ip + 1, ch), y3 = track_sample(t, ip + 2, ch);
+                float a = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
+                float b = y0 - 2.5f * y1 + 2.f * y2 - 0.5f * y3;
+                float c = -0.5f * y0 + 0.5f * y2;
+                o[2 * i + ch] = (((a * fr + b) * fr + c) * fr + y1) * gain;
+            }
+        advance:
+            d->pos += speed;
+            if (d->loop_on && speed > 0 && d->pos >= d->loop_end) { d->pos -= d->loop_end - d->loop_start; atomic_fetch_add(&d->jumps, 1); }
+            if (d->pos < 0) { d->pos = 0; d->cur_speed = 0; break; }
+            if (done && d->pos >= total) {
+                d->pos = (double)total; d->playing = 0; d->cue_preview = 0; d->cur_speed = 0;
+                atomic_fetch_add(&d->jumps, 1);
+                break;
+            }
+        }
+    }
+    /* de-click after jumps */
+    if (d->declick < 1.f) {
+        for (int i = 0; i < n; i++) {
+            o[2 * i] *= d->declick; o[2 * i + 1] *= d->declick;
+            d->declick += 1.f / 96.f; if (d->declick > 1.f) d->declick = 1.f;
+        }
+    }
+}
+
+/* ---- sync: follow the other deck's tempo, lock the phase ---------------- */
+
+static void sync_update(Deck *d, Deck *lead) {
+    d->pll = 1.0;
+    d->phase_err = 0;
+    if (!d->sync) return;
+    if (!analysed(d->track) || !analysed(lead->track)) return;
+    double lead_bpm = lead->track->bpm * (1 + lead->tempo);
+    double r = lead_bpm / d->track->bpm, best = r, mult = 1;
+    if (fabs(r * 2 - 1) < fabs(best - 1)) { best = r * 2; mult = 2; }
+    if (fabs(r / 2 - 1) < fabs(best - 1)) { best = r / 2; mult = 0.5; }
+    double tempo = best - 1;
+    if (tempo > d->range) tempo = d->range;
+    if (tempo < -d->range) tempo = -d->range;
+    d->tempo = tempo;
+    if (mult != 1 || !d->playing || !lead->playing || d->loop_on || d->spin || lead->spin) return;
+    double e = deck_beat_phase(lead) - deck_beat_phase(d);
+    e -= floor(e + 0.5);                                  /* -0.5 .. 0.5 beats */
+    d->phase_err = (float)e;
+    double c = e * 0.9;
+    if (c > 0.03) c = 0.03; if (c < -0.03) c = -0.03;
+    d->pll = 1 + c;
+}
+
+static double quant_start_frames(const Deck *d, const Deck *lead, double ph_d, double ph_l);
+
+/* ---- crossfader curves --------------------------------------------------
+ * Every curve is smooth (no corners) so a fast cut never clicks:
+ *   SMOOTH   equal power (sin/cos): constant loudness through the blend
+ *   BLEND    straight linear fade: a gentle dip in the middle
+ *   FULL     dipless: both decks at full until the centre, then a cosine
+ *            fall-off -- long mixes with no volume hole
+ *   SLOPE    both full for the outer thirds, an equal-power S in the middle
+ *            third: transitions happen only around the centre
+ *   CUT      scratch: the far deck opens within the last 4 % of travel,
+ *            through a tiny raised-cosine so it still never clicks */
+const char *XCURVE_NAMES[NXCURVES] = { "SMOOTH", "BLEND", "FULL", "SLOPE", "CUT" };
+
+static float ramp_cos(float t) {           /* 0..1 -> 0..1, zero slope at both ends */
+    if (t <= 0) return 0; if (t >= 1) return 1;
+    return 0.5f - 0.5f * cosf((float)M_PI * t);
+}
+void xfade_gains(int c, float x, float *a, float *b) {
+    if (x < 0) x = 0; if (x > 1) x = 1;
+    switch (c) {
+    case 1: *a = 1 - x; *b = x; break;
+    case 2: *a = x <= .5f ? 1 : cosf((x - .5f) * (float)M_PI);
+            *b = x >= .5f ? 1 : cosf((.5f - x) * (float)M_PI); break;
+    case 3: {
+        float t = (x - 1.f / 3) * 3; if (t < 0) t = 0; if (t > 1) t = 1;
+        float s = ramp_cos(t);
+        *a = cosf(s * (float)M_PI / 2); *b = sinf(s * (float)M_PI / 2); break;
+    }
+    case 4: *a = 1 - ramp_cos((x - 0.96f) / 0.04f); *b = ramp_cos(x / 0.04f); break;
+    default: *a = cosf(x * (float)M_PI / 2); *b = sinf(x * (float)M_PI / 2); break;
+    }
+    if (*a < 0) *a = 0; if (*b < 0) *b = 0;
+}
+
+/* ---- the whole signal path --------------------------------------------- */
+
+void engine_render(float *out, int frames) {
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    float db[SUB * 2];
+    /* the fader is smoothed (~12 ms) and its gains ramped per sample, so
+     * D-pad steps and fast cuts glide instead of stepping */
+    float sa = 1.f - expf(-(float)SUB / (0.012f * g_eng.rate));
+    float pa, pb; xfade_gains(g_eng.xcurve, g_eng.xf_s, &pa, &pb);
+    for (int off = 0; off < frames; off += SUB) {
+        int n = frames - off < SUB ? frames - off : SUB;
+        g_eng.xf_s += (g_eng.xfade - g_eng.xf_s) * sa;
+        if (fabsf(g_eng.xfade - g_eng.xf_s) < 1e-4f) g_eng.xf_s = g_eng.xfade;
+        float na, nb; xfade_gains(g_eng.xcurve, g_eng.xf_s, &na, &nb);
+        float *o = out + off * 2, *q = g_cue + off * 2;
+        memset(o, 0, sizeof(float) * 2 * n);
+        memset(q, 0, sizeof(float) * 2 * n);
+        sync_update(&g_eng.deck[0], &g_eng.deck[1]);
+        sync_update(&g_eng.deck[1], &g_eng.deck[0]);
+        double phs[2];                                  /* beat phases at the sub-block start */
+        for (int k = 0; k < 2; k++) phs[k] = deck_has_grid(&g_eng.deck[k]) ? deck_beat_phase(&g_eng.deck[k]) : -1e9;
+        for (int k = 0; k < 2; k++) {
+            Deck *d = &g_eng.deck[k];
+            double ph0 = phs[k];
+            if (d->play_wait && !d->playing) {
+                double f = quant_start_frames(d, &g_eng.deck[!k], phs[k], phs[!k]);
+                int s = f < 0 ? 0 : (int)floor(f + 0.5);
+                if (s < n) {                            /* the beat lands in this sub-block */
+                    d->play_wait = 0; d->playing = 1; d->declick = 0;
+                    atomic_fetch_add(&d->jumps, 1);
+                    memset(db, 0, sizeof(float) * 2 * s);
+                    deck_render(d, db + 2 * s, n - s);
+                } else memset(db, 0, sizeof(float) * 2 * n);
+            } else {
+                if (d->playing) d->play_wait = 0;
+                deck_render(d, db, n);
+            }
+            eq_run(d, db, n, g_eng.rate);                  /* deck -> EQ -> FX -> cue / fader */
+            double bpm = deck_bpm(d);
+            fx_process(&d->fx[0], g_eng.fx_type[k][0], d->fx_amt[0], db, n, bpm, ph0, g_eng.rate);
+            fx_process(&d->fx[1], g_eng.fx_type[k][1], d->fx_amt[1], db, n, bpm, ph0, g_eng.rate);
+            hpf_run(d, db, n, g_eng.rate);
+            /* headphone cue: after the FX, before the channel fader */
+            float pt = g_eng.pfl[k] ? 1.f : 0.f, pg = g_eng.pfl_g[k];
+            if (pt > 0 || pg > 0) {
+                float st = 1.f / (0.005f * g_eng.rate);
+                for (int i = 0; i < n; i++) {
+                    if (pg < pt) { pg += st; if (pg > pt) pg = pt; } else if (pg > pt) { pg -= st; if (pg < pt) pg = pt; }
+                    q[2 * i] += db[2 * i] * pg; q[2 * i + 1] += db[2 * i + 1] * pg;
+                }
+                g_eng.pfl_g[k] = pg;
+            }
+            float g0 = d->volume * d->volume * (k == 0 ? pa : pb) * g_eng.master_gain;
+            float g1 = d->volume * d->volume * (k == 0 ? na : nb) * g_eng.master_gain;
+            float gs = (g1 - g0) / n, pk = 0;
+            for (int i = 0; i < n; i++) {
+                float g = g0 + gs * (i + 1);
+                float v0 = db[2 * i] * g, v1 = db[2 * i + 1] * g;
+                o[2 * i] += v0; o[2 * i + 1] += v1;
+                float av = fabsf(v0) > fabsf(v1) ? fabsf(v0) : fabsf(v1); if (av > pk) pk = av;
+            }
+            if (pk > d->vu) d->vu = pk;
+        }
+        pa = na; pb = nb;
+        /* grid editor preview + metronome */
+        Track *et = g_eng.ed_track;
+        if (et && g_eng.ed_playing) {
+            int64_t total = total_frames(et);
+            int done = atomic_load_explicit(&et->decode_state, memory_order_acquire) == 1;
+            int grid = g_eng.ed_metro && analysed(et);
+            double bf = grid ? 60.0 / et->bpm * et->rate : 1, fo = grid ? et->first_beat * et->rate : 0;
+            static float cdec; if (cdec == 0) cdec = expf(-1.f / (0.012f * g_eng.rate));
+            float mg = g_eng.master_gain * 0.75f;
+            for (int i = 0; i < n; i++) {
+                int64_t f = (int64_t)g_eng.ed_pos;
+                if (f >= total) { if (done) g_eng.ed_playing = 0; break; }
+                float l = track_sample(et, f, 0), r = track_sample(et, f, 1);
+                if (grid) {
+                    long k = (long)floor((f - fo) / bf);
+                    if (k != g_eng.ed_last_beat) {
+                        if (k == g_eng.ed_last_beat + 1 && f >= fo) {
+                            g_eng.ed_ck_env = 1; g_eng.ed_ck_ph = 0;
+                            g_eng.ed_ck_inc = (((k % 4) + 4) % 4 == 0 ? 1760.f : 1175.f) / g_eng.rate;
+                        }
+                        g_eng.ed_last_beat = k;
+                    }
+                }
+                float ck = 0;
+                if (g_eng.ed_ck_env > 1e-4f) {
+                    ck = sinf(2 * (float)M_PI * g_eng.ed_ck_ph) * g_eng.ed_ck_env * 0.45f;
+                    g_eng.ed_ck_ph += g_eng.ed_ck_inc; if (g_eng.ed_ck_ph >= 1) g_eng.ed_ck_ph -= 1;
+                    g_eng.ed_ck_env *= cdec;
+                }
+                o[2 * i] += (l * 0.9f + ck) * mg; o[2 * i + 1] += (r * 0.9f + ck) * mg;
+                g_eng.ed_pos += 1;
+            }
+        }
+        /* soft clip the master above -2 dBFS */
+        float mpk = 0;
+        for (int i = 0; i < n * 2; i++) {
+            float x = o[i], ax = fabsf(x);
+            if (ax > 0.8f) { float y = 0.8f + 0.2f * tanhf((ax - 0.8f) / 0.2f); o[i] = x < 0 ? -y : y; }
+            if (fabsf(o[i]) > mpk) mpk = fabsf(o[i]);
+        }
+        if (mpk > g_eng.master_vu) g_eng.master_vu = mpk;
+        /* cue output = cue bus blended with the master, at the headphone level.
+         * With no deck cue on, the headphones simply play the master; pressing
+         * any deck's cue switches to cue listening (blended by the cue / master
+         * mix setting). The change glides over 20 ms, so it never clicks. */
+        if (g_eng.out_mode != OUT_STEREO) {
+            float mt = g_eng.pfl[0] || g_eng.pfl[1] || !g_eng.hp_auto ? g_eng.cue_mix : 1.f;
+            float m = g_eng.hp_mix, lv = g_eng.cue_level, ms = 1.f / (0.02f * g_eng.rate);
+            for (int i = 0; i < n; i++) {
+                if (m < mt) { m += ms; if (m > mt) m = mt; } else if (m > mt) { m -= ms; if (m < mt) m = mt; }
+                for (int c = 0; c < 2; c++) {
+                    float x = (q[2 * i + c] * (1.f - m) + o[2 * i + c] * m) * lv, ax = fabsf(x);
+                    if (ax > 0.8f) { float y = 0.8f + 0.2f * tanhf((ax - 0.8f) / 0.2f); x = x < 0 ? -y : y; }
+                    q[2 * i + c] = x;
+                }
+            }
+            g_eng.hp_mix = m;
+        }
+    }
+    double dt = (double)(SDL_GetPerformanceCounter() - t0) / SDL_GetPerformanceFrequency();
+    double blk = (double)frames / g_eng.rate;
+    g_eng.cb_load = g_eng.cb_load * 0.95 + 0.05 * (dt / blk);
+
+    /* publish positions for the display, seqlock style */
+    atomic_fetch_add_explicit(&g_eng.ui_seq, 1, memory_order_acq_rel);
+    for (int k = 0; k < 2; k++) {
+        Deck *d = &g_eng.deck[k];
+        d->ui_pos = d->pos;
+        d->ui_speed = d->playing || fabs(d->cur_speed) > 0 ? d->cur_speed : 0;
+    }
+    g_eng.ed_ui_pos = g_eng.ed_pos;
+    g_eng.ui_time = now_seconds();
+    atomic_fetch_add_explicit(&g_eng.ui_seq, 1, memory_order_acq_rel);
+}
+
+/* the editor's display clock: same idea as the decks, speed is 1 or 0 */
+double editor_display_pos(double now) {
+    static double disp, last_now; static int last_j = -1;
+    double p, ts; unsigned s0, s1; int tries = 0;
+    do {
+        s0 = atomic_load_explicit(&g_eng.ui_seq, memory_order_acquire);
+        p = g_eng.ed_ui_pos; ts = g_eng.ui_time;
+        s1 = atomic_load_explicit(&g_eng.ui_seq, memory_order_acquire);
+    } while ((s0 != s1 || (s0 & 1)) && ++tries < 8);
+    int j = atomic_load(&g_eng.ed_jumps);
+    if (!g_eng.ed_playing || g_eng.offline || !g_eng.dev || j != last_j) {
+        disp = g_eng.ed_playing && g_eng.dev && !g_eng.offline ? p : g_eng.ed_pos;
+        last_j = j; last_now = now;
+        return disp;
+    }
+    double age = now - ts; if (age < 0) age = 0; if (age > 0.25) age = 0.25;
+    double est = p + g_eng.rate * age;
+    double dt = now - last_now; last_now = now; if (dt < 0 || dt > 0.25) dt = 0;
+    double pred = disp + g_eng.rate * dt, err = est - pred;
+    disp = fabs(err) > g_eng.rate * 0.15 ? est : pred + err * 0.12;
+    return disp;
+}
+
+/* ---- smooth display clock --------------------------------------------------
+ * PulseAudio hands us audio blocks in bursts, so the raw deck position moves
+ * in uneven steps. The display runs its own clock at the deck's exact speed
+ * and is gently pulled toward the audio estimate; real jumps (cue, loop wrap,
+ * beat jump, play/stop) snap. */
+double deck_display_pos(int k, double now) {
+    static double disp[2], last_now[2];
+    static int    last_jumps[2] = { -1, -1 };
+    static const Track *last_track[2];
+    Deck *d = &g_eng.deck[k];
+    double p, sp, ts; unsigned s0, s1; int tries = 0;
+    do {
+        s0 = atomic_load_explicit(&g_eng.ui_seq, memory_order_acquire);
+        p = d->ui_pos; sp = d->ui_speed; ts = g_eng.ui_time;
+        s1 = atomic_load_explicit(&g_eng.ui_seq, memory_order_acquire);
+    } while ((s0 != s1 || (s0 & 1)) && ++tries < 8);
+    if (g_eng.offline || !g_eng.dev || !d->track) { disp[k] = d->pos; last_now[k] = now; return d->pos; }
+    int j = atomic_load(&d->jumps);
+    double age = now - ts; if (age < 0) age = 0; if (age > 0.25) age = 0.25;
+    double est = p + sp * d->track->rate * age;
+    double dt = now - last_now[k]; last_now[k] = now;
+    if (dt < 0 || dt > 0.25) dt = 0;
+    if (j != last_jumps[k] || d->track != last_track[k] || sp == 0) {
+        disp[k] = sp == 0 ? d->pos : est;
+        last_jumps[k] = j; last_track[k] = d->track;
+        return disp[k];
+    }
+    double pred = disp[k] + sp * d->track->rate * dt;
+    double err = est - pred;
+    if (fabs(err) > d->track->rate * 0.15) pred = est;       /* lost: snap */
+    else pred += err * 0.12;                                  /* gentle pull */
+    disp[k] = pred;
+    return pred;
+}
+
+/* Flush denormals to zero in the audio thread: echo / reverb tails and
+ * filter states decay through the subnormal range, where some FPUs crawl. */
+static void audio_thread_fp_setup(void) {
+#if defined(__aarch64__)
+    uint64_t fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    fpcr |= (1ull << 24);                            /* FZ */
+    __asm__ volatile("msr fpcr, %0" :: "r"(fpcr));
+#elif defined(__x86_64__)
+    unsigned csr; __asm__ volatile("stmxcsr %0" : "=m"(csr));
+    csr |= 0x8040;                                   /* FTZ | DAZ */
+    __asm__ volatile("ldmxcsr %0" :: "m"(csr));
+#endif
+}
+
+/* ---- routing ---------------------------------------------------------------
+ * Lay the master (m) and the headphone cue (c) out for the device:
+ *   STEREO  master L/R (or mono)
+ *   SPLIT   left = master in mono, right = cue in mono (one jack + splitter)
+ *   QUAD    channels 1-2 master, 3-4 cue (DJ interfaces with two outputs)
+ *   TWO     master here; the cue goes to a second device through a ring */
+void engine_arrange(float *dst, const float *m, const float *c, int frames, int ch) {
+    int mode = g_eng.out_mode, mono = g_eng.master_mono;
+    if (mode == OUT_QUAD && ch < 4) mode = OUT_STEREO;
+    for (int i = 0; i < frames; i++) {
+        float ml = m[2 * i], mr = m[2 * i + 1], *o = dst + i * ch;
+        if (mono || mode == OUT_SPLIT) ml = mr = 0.5f * (ml + mr);
+        if (mode == OUT_SPLIT) { o[0] = ml; o[1] = 0.5f * (c[2 * i] + c[2 * i + 1]); }
+        else { o[0] = ml; o[1] = mr; }
+        if (ch >= 4) {
+            if (mode == OUT_QUAD) { o[2] = c[2 * i]; o[3] = c[2 * i + 1]; } else o[2] = o[3] = 0;
+            for (int k = 4; k < ch; k++) o[k] = 0;
+        } else if (ch == 3) o[2] = 0;
+    }
+}
+
+static void to_device(Uint8 *stream, const float *src, int samples, int is_float) {
+    if (is_float) { memcpy(stream, src, (size_t)samples * 4); return; }
+    int16_t *s = (int16_t *)stream;
+    for (int i = 0; i < samples; i++) {
+        float v = src[i] * 32767.f;
+        s[i] = v > 32767.f ? 32767 : v < -32768.f ? -32768 : (int16_t)lrintf(v);
+    }
+}
+
+/* cue ring for TWO DEVICES: one writer (master callback), one reader (cue callback) */
+#define CR_N 16384
+static float g_cr[CR_N * 2];
+static _Atomic uint64_t g_cr_w, g_cr_r;
+static int g_cue_block = 512;
+
+static void cue_push(const float *c, int frames) {
+    uint64_t w = atomic_load_explicit(&g_cr_w, memory_order_relaxed), r = atomic_load_explicit(&g_cr_r, memory_order_acquire);
+    int space = CR_N - (int)(w - r);
+    if (frames > space) frames = space;                       /* reader stalled: drop the newest */
+    for (int i = 0; i < frames; i++) { uint64_t p = (w + i) & (CR_N - 1); g_cr[2 * p] = c[2 * i]; g_cr[2 * p + 1] = c[2 * i + 1]; }
+    atomic_store_explicit(&g_cr_w, w + frames, memory_order_release);
+}
+
+static void cue_cb(void *ud, Uint8 *stream, int len) {
+    (void)ud;
+    static float buf[8192 * 2];
+    static int fp_ready;
+    if (!fp_ready) { audio_thread_fp_setup(); fp_ready = 1; }
+    int frames = len / (g_eng.cue_float ? 8 : 4); if (frames > 8192) frames = 8192;
+    uint64_t w = atomic_load_explicit(&g_cr_w, memory_order_acquire), r = atomic_load_explicit(&g_cr_r, memory_order_relaxed);
+    int avail = (int)(w - r), target = 2 * g_cue_block;
+    if (avail > target * 3) { r = w - (uint64_t)target; avail = target; }   /* clocks drifted: cut the latency back */
+    int n = avail < frames ? avail : frames;
+    for (int i = 0; i < n; i++) { uint64_t p = (r + i) & (CR_N - 1); buf[2 * i] = g_cr[2 * p]; buf[2 * i + 1] = g_cr[2 * p + 1]; }
+    memset(buf + 2 * n, 0, sizeof(float) * 2 * (size_t)(frames - n));
+    atomic_store_explicit(&g_cr_r, r + n, memory_order_release);
+    to_device(stream, buf, frames * 2, g_eng.cue_float);
+}
+
+static void audio_cb(void *ud, Uint8 *stream, int len) {
+    (void)ud;
+    static int fp_ready;
+    if (!fp_ready) { audio_thread_fp_setup(); fp_ready = 1; }
+    int ch = g_eng.out_channels > 0 ? g_eng.out_channels : 2;
+    int frames = len / ((g_eng.float_out ? 4 : 2) * ch);
+    if (frames > 8192) frames = 8192;
+    engine_render(g_mix, frames);
+    if (ch == 2 && g_eng.out_mode != OUT_SPLIT && !g_eng.master_mono) {
+        to_device(stream, g_mix, frames * 2, g_eng.float_out);          /* the plain case: no copy */
+    } else {
+        engine_arrange(g_out, g_mix, g_cue, frames, ch);
+        to_device(stream, g_out, frames * ch, g_eng.float_out);
+    }
+    if (g_eng.out_mode == OUT_TWO && g_eng.cue_dev) cue_push(g_cue, frames);
+}
+
+static SDL_AudioDeviceID open_out(const char *name, int channels, SDL_AudioCallback cb, SDL_AudioSpec *have) {
+    SDL_AudioSpec want; SDL_zero(want);
+    want.freq = g_eng.rate; want.format = AUDIO_F32SYS; want.channels = (Uint8)channels;
+    want.samples = (Uint16)(g_eng.block > 0 ? g_eng.block : 512); want.callback = cb;
+    /* the rate stays fixed (tracks are decoded at it); SDL resamples if needed */
+    int fl = SDL_AUDIO_ALLOW_FORMAT_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE | (channels > 2 ? SDL_AUDIO_ALLOW_CHANNELS_CHANGE : 0);
+    SDL_AudioDeviceID d = SDL_OpenAudioDevice(name && *name ? name : NULL, 0, &want, have, fl);
+    if (d && have->format != AUDIO_F32SYS && have->format != AUDIO_S16SYS) {
+        SDL_CloseAudioDevice(d);
+        want.format = AUDIO_S16SYS;
+        d = SDL_OpenAudioDevice(name && *name ? name : NULL, 0, &want, have, fl & ~SDL_AUDIO_ALLOW_FORMAT_CHANGE);
+    }
+    return d;
+}
+
+void engine_routing_apply(const char *master, const char *cue) {
+    if (g_eng.offline) { snprintf(g_eng.dev_name, sizeof g_eng.dev_name, "%s", master ? master : ""); g_eng.out_channels = g_eng.out_mode == OUT_QUAD ? 4 : 2; return; }
+    if (g_eng.cue_dev) { SDL_CloseAudioDevice(g_eng.cue_dev); g_eng.cue_dev = 0; }
+    if (g_eng.dev) { SDL_CloseAudioDevice(g_eng.dev); g_eng.dev = 0; }
+    SDL_AudioSpec have;
+    int chans = g_eng.out_mode == OUT_QUAD ? 4 : 2;
+    g_eng.dev = open_out(master, chans, audio_cb, &have);
+    if (!g_eng.dev && master && *master) {
+        od2_log("audio: cannot open \"%s\" (%s) -- using the system default", master, SDL_GetError());
+        msg("AUDIO: %s not available -- system default", master);
+        master = NULL;
+        g_eng.dev = open_out(NULL, chans, audio_cb, &have);
+    }
+    if (!g_eng.dev) { od2_log("audio: no output device: %s", SDL_GetError()); g_eng.dev_name[0] = 0; return; }
+    g_eng.out_channels = have.channels;
+    g_eng.float_out = have.format == AUDIO_F32SYS;
+    snprintf(g_eng.dev_name, sizeof g_eng.dev_name, "%s", master && *master ? master : "");
+    od2_log("audio: master on %s -- %d ch, %d Hz, %s, block %d, mode %s", master && *master ? master : "system default",
+            have.channels, have.freq, g_eng.float_out ? "f32" : "s16", have.samples, OUT_MODE_NAMES[g_eng.out_mode]);
+    if (g_eng.out_mode == OUT_QUAD && have.channels < 4) {
+        od2_log("audio: the device has only %d channels -- 4-channel routing needs a DJ interface", have.channels);
+        msg("AUDIO: this output has %d channels, not 4", have.channels);
+    }
+    g_eng.cue_name[0] = 0;
+    if (g_eng.out_mode == OUT_TWO) {
+        SDL_AudioSpec ch;
+        atomic_store(&g_cr_w, 0); atomic_store(&g_cr_r, 0);
+        g_eng.cue_dev = open_out(cue, 2, cue_cb, &ch);
+        if (g_eng.cue_dev) {
+            g_eng.cue_float = ch.format == AUDIO_F32SYS; g_cue_block = ch.samples;
+            snprintf(g_eng.cue_name, sizeof g_eng.cue_name, "%s", cue && *cue ? cue : "");
+            od2_log("audio: cue on %s -- %d Hz, block %d", cue && *cue ? cue : "system default", ch.freq, ch.samples);
+            SDL_PauseAudioDevice(g_eng.cue_dev, 0);
+        } else {
+            od2_log("audio: cannot open the cue device \"%s\": %s", cue ? cue : "", SDL_GetError());
+            msg("AUDIO: cue device not available");
+        }
+    }
+    SDL_PauseAudioDevice(g_eng.dev, 0);
+}
+
+static void fx_setup(void) {
+    for (int k = 0; k < 2; k++)
+        for (int s = 0; s < 2; s++) fx_init(&g_eng.deck[k].fx[s], g_eng.rate);
+    g_eng.fx_type[0][0] = g_eng.fx_type[1][0] = FX_HPF;
+    g_eng.fx_type[0][1] = g_eng.fx_type[1][1] = FX_LPF;
+}
+
+int engine_open(int want_rate, int block, int offline) {
+    memset(&g_eng, 0, sizeof g_eng);
+    for (int i = 0; i < WS_N; i++) g_win[i] = 0.5f - 0.5f * cosf(2 * (float)M_PI * i / WS_N);
+    for (int k = 0; k < 2; k++) {
+        Deck *d = &g_eng.deck[k];
+        d->id = k; d->volume = 1.f; d->range = 0.16; d->loop_beats = 4; d->keylock = 1;
+        for (int b = 0; b < 3; b++) { d->eq[b] = 0.5f; d->eq_g[b] = 1.f; }
+        d->pll = 1; d->declick = 1.f;
+    }
+    g_eng.xfade = 0.5f; g_eng.xf_s = 0.5f; g_eng.quantize = 1;
+    g_eng.hpf_hz = 600.f; g_eng.master_gain = 1.f;
+    g_eng.cue_mix = 0.f; g_eng.cue_level = 0.8f; g_eng.out_channels = 2; g_eng.hp_mix = 1.f; g_eng.hp_auto = 1;
+    g_eng.offline = offline;
+    if (offline) { g_eng.rate = want_rate; g_eng.block = block; g_eng.float_out = 1; fx_setup(); return 0; }
+
+    SDL_AudioSpec want, have;
+    SDL_zero(want);
+    want.freq = want_rate; want.format = AUDIO_F32SYS; want.channels = 2;
+    want.samples = (Uint16)block; want.callback = audio_cb;
+    g_eng.dev = SDL_OpenAudioDevice(NULL, 0, &want, &have,
+                                    SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_FORMAT_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
+    if (!g_eng.dev) { od2_log("audio: %s", SDL_GetError()); return -1; }
+    if (have.format != AUDIO_F32SYS && have.format != AUDIO_S16SYS) {
+        SDL_CloseAudioDevice(g_eng.dev);
+        want.format = AUDIO_S16SYS;
+        g_eng.dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
+        if (!g_eng.dev) { od2_log("audio: %s", SDL_GetError()); return -1; }
+    }
+    g_eng.rate = have.freq; g_eng.block = have.samples;
+    g_eng.float_out = have.format == AUDIO_F32SYS;
+    g_eng.out_channels = have.channels;
+    fx_setup();
+    od2_log("audio: driver %s, %d Hz, %s, block %d (%.1f ms)", SDL_GetCurrentAudioDriver(), have.freq,
+            g_eng.float_out ? "f32" : "s16", have.samples, 1000.0 * have.samples / have.freq);
+    SDL_PauseAudioDevice(g_eng.dev, 0);
+    return 0;
+}
+
+void engine_close(void) {
+    if (g_eng.cue_dev) SDL_CloseAudioDevice(g_eng.cue_dev);
+    g_eng.cue_dev = 0;
+    if (g_eng.dev) SDL_CloseAudioDevice(g_eng.dev);
+    g_eng.dev = 0;
+    for (int k = 0; k < 2; k++) { track_release(g_eng.deck[k].track); g_eng.deck[k].track = NULL; }
+}
+
+/* ---- commands (UI thread) ---------------------------------------------- */
+
+static void jump_to(Deck *d, double pos) {
+    atomic_fetch_add(&d->jumps, 1);
+    d->pos = pos < 0 ? 0 : pos;
+    d->ws_active = 0;
+    d->declick = 0;
+}
+
+void deck_load(Deck *d, Track *t) {
+    engine_lock();
+    Track *old = d->track;
+    d->track = t;
+    d->pos = 0; d->cue = 0; d->playing = 0; d->cue_preview = 0;
+    d->loop_on = 0; d->ws_active = 0; d->pll = 1; d->declick = 0; d->play_wait = 0;
+    engine_unlock();
+    track_release(old);
+}
+
+void deck_play(Deck *d) {
+    if (!deck_ready(d)) { msg("DECK %c: load a track first", 'A' + d->id); return; }
+    engine_lock();
+    if (d->cue_preview) d->cue_preview = 0;            /* CUE held + PLAY: keep going */
+    else if (d->play_wait) d->play_wait = 0;            /* armed: pressing again cancels */
+    else {
+        if (!d->playing && d->track->total_frames > 0 && d->pos >= d->track->total_frames - 1) jump_to(d, d->cue);
+        const Deck *lead = &g_eng.deck[!d->id];
+        if (!d->playing && g_eng.play_quant && d->sync && lead->playing && analysed(d->track) && analysed(lead->track)) {
+            d->play_wait = 1;                           /* starts on the lead's matching beat */
+        } else {
+            d->playing = !d->playing;
+            atomic_fetch_add(&d->jumps, 1);
+            if (d->playing) d->declick = 0;
+        }
+    }
+    engine_unlock();
+}
+
+/* Quantized PLAY: frames until the lead deck's beat phase reaches this
+ * deck's (both run at the same effective tempo under SYNC), or -1 when the
+ * conditions are gone and the deck should simply start now. */
+static double quant_start_frames(const Deck *d, const Deck *lead, double ph_d, double ph_l) {
+    if (!d->sync || !lead->playing || !analysed(d->track) || !analysed(lead->track)) return -1;
+    double lead_bpm = lead->track->bpm * (1 + lead->tempo);
+    double r = lead_bpm / d->track->bpm;
+    if (fabs(r * 2 - 1) < fabs(r - 1) || fabs(r / 2 - 1) < fabs(r - 1)) return -1;   /* half / double: no phase lock */
+    double bpf = lead_bpm * lead->pll / 60.0 / g_eng.rate;                         /* lead beats per output frame */
+    double delta = (ph_d - floor(ph_d)) - (ph_l - floor(ph_l));
+    delta -= floor(delta);
+    if (delta > 0.999) delta = 0;
+    return delta / bpf;
+}
+
+void deck_cue_down(Deck *d) {
+    if (!deck_ready(d)) return;
+    engine_lock();
+    d->play_wait = 0;
+    if (d->playing && !d->cue_preview) {               /* back-cue */
+        d->playing = 0;
+        jump_to(d, d->cue);
+    } else if (!d->playing) {
+        if (fabs(d->pos - d->cue) > d->track->rate * 0.004) {
+            d->cue = snap_beat(d, d->pos);
+            msg("DECK %c: CUE set", 'A' + d->id);
+        }
+        jump_to(d, d->cue);
+        d->playing = 1; d->cue_preview = 1;
+    }
+    engine_unlock();
+}
+
+void deck_cue_up(Deck *d) {
+    engine_lock();
+    if (d->cue_preview) { d->playing = 0; d->cue_preview = 0; jump_to(d, d->cue); }
+    engine_unlock();
+}
+
+void deck_hpf_toggle(Deck *d) {
+    d->hpf_lock = !d->hpf_lock;
+    msg("DECK %c: HPF %d Hz %s", 'A' + d->id, (int)g_eng.hpf_hz, d->hpf_lock ? "LOCKED" : "off");
+}
+
+void deck_sync_toggle(Deck *d) {
+    Deck *o = &g_eng.deck[!d->id];
+    if (d->sync) { engine_lock(); d->sync = 0; d->pll = 1; engine_unlock(); msg("DECK %c: SYNC off", 'A' + d->id); return; }
+    if (!deck_has_grid(d) || !deck_has_grid(o)) { msg("SYNC needs both decks analysed"); return; }
+    engine_lock();
+    o->sync = 0; o->pll = 1;
+    d->sync = 1;
+    /* match tempo now and snap the phase if it is clearly off */
+    double lead_bpm = o->track->bpm * (1 + o->tempo);
+    double r = lead_bpm / d->track->bpm;
+    double best = r;
+    if (fabs(r * 2 - 1) < fabs(best - 1)) best = r * 2;
+    if (fabs(r / 2 - 1) < fabs(best - 1)) best = r / 2;
+    int out_of_range = fabs(best - 1) > d->range;
+    d->tempo = best - 1 > d->range ? d->range : best - 1 < -d->range ? -d->range : best - 1;
+    if (best == r && d->playing && o->playing && !d->loop_on) {
+        double e = deck_beat_phase(o) - deck_beat_phase(d);
+        e -= floor(e + 0.5);
+        if (fabs(e) > 0.06) jump_to(d, d->pos + e * beat_frames(d));
+    }
+    engine_unlock();
+    if (out_of_range) msg("DECK %c: SYNC -- tempo outside +/-%.0f%%", 'A' + d->id, d->range * 100);
+    else msg("DECK %c: SYNC to %.2f BPM", 'A' + d->id, lead_bpm);
+}
+
+void deck_loop_toggle(Deck *d) {
+    if (!deck_ready(d)) return;
+    if (d->loop_on) { engine_lock(); d->loop_on = 0; engine_unlock(); msg("DECK %c: LOOP exit", 'A' + d->id); return; }
+    if (!deck_has_grid(d)) { msg("DECK %c: no beat grid yet", 'A' + d->id); return; }
+    engine_lock();
+    double s = g_eng.quantize ? beat_floor(d, d->pos) : d->pos;
+    d->loop_start = s;
+    d->loop_end = s + d->loop_beats * beat_frames(d);
+    d->loop_on = 1;
+    engine_unlock();
+    msg("DECK %c: LOOP %g", 'A' + d->id, d->loop_beats);
+}
+
+void deck_loop_scale(Deck *d, float f) {
+    float nb = d->loop_beats * f;
+    if (nb < 0.125f) nb = 0.125f; if (nb > 32) nb = 32;
+    engine_lock();
+    d->loop_beats = nb;
+    if (d->loop_on && deck_has_grid(d)) {
+        double len = nb * beat_frames(d);
+        d->loop_end = d->loop_start + len;
+        if (d->pos >= d->loop_end) jump_to(d, d->loop_start + fmod(d->pos - d->loop_start, len));
+    }
+    engine_unlock();
+    msg("DECK %c: LOOP %s%g beats", 'A' + d->id, nb < 1 ? "1/" : "", nb < 1 ? 1 / nb : nb);
+}
+
+void deck_keylock_toggle(Deck *d) {
+    engine_lock(); d->keylock = !d->keylock; d->ws_active = 0; engine_unlock();
+    msg("DECK %c: KEY LOCK %s", 'A' + d->id, d->keylock ? "on" : "off");
+}
+
+void deck_tempo_nudge(Deck *d, double delta) {
+    if (d->sync) {                         /* audio thread writes tempo while synced */
+        engine_lock(); d->sync = 0; d->pll = 1; engine_unlock();
+        msg("DECK %c: SYNC off (tempo moved)", 'A' + d->id);
+    }
+    double t = d->tempo + delta;
+    if (t > d->range) t = d->range; if (t < -d->range) t = -d->range;
+    d->tempo = t;
+}
+
+void deck_tempo_reset(Deck *d) {
+    engine_lock(); d->sync = 0; d->pll = 1; d->tempo = 0; engine_unlock();
+    msg("DECK %c: TEMPO 0", 'A' + d->id);
+}
+
+void deck_beat_jump(Deck *d, int beats) {
+    if (!deck_has_grid(d)) { msg("DECK %c: no beat grid yet", 'A' + d->id); return; }
+    engine_lock();
+    double delta = beats * beat_frames(d);
+    double np = d->pos + delta;
+    double len = (double)total_frames(d->track);
+    if (np < 0) np = 0; if (np > len - 1) np = len - 1;
+    delta = np - d->pos;
+    if (d->loop_on) { d->loop_start += delta; d->loop_end += delta; }
+    jump_to(d, np);
+    engine_unlock();
+    msg("DECK %c: JUMP %+d", 'A' + d->id, beats);
+}
+
+void deck_seek_seconds(Deck *d, double s) {
+    if (!d->track) return;
+    engine_lock(); jump_to(d, s * d->track->rate); engine_unlock();
+}

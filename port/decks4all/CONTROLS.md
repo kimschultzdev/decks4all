@@ -1,0 +1,298 @@
+# decks4all — 1.0
+
+Two decks on one 720x720 screen, XDJ-style. Runs on PortMaster handhelds
+and on Windows, macOS and Linux computers (see *On a computer*).
+
+By Kim Schultz · @kimschultz.jpg · kimschultz.com.br
+
+## Screens
+Made for 720x720 (R36 Ultra, RGB30 and alike) -- there it looks exactly as
+designed. Other screens get the same layout fitted to them: every row
+stretches to the screen's width and the waveforms take the spare height.
+Short screens (640x480, 854x480...) are drawn at 600 lines and scaled down a
+little; big ones (1080p and up) at 720 lines and scaled up. The size used is
+in `log.txt` (`screen:` line).
+
+## Getting started
+Opens on BROWSE, in the folder you browsed last (at first: the music
+folder). D-pad picks a track, **Y** loads it to deck A, **B** to deck B.
+**START** closes / reopens the browser.
+
+**Folders:** the browser shows the folder you are in: **UP A FOLDER** first,
+then its folders, then its tracks. **D-pad RIGHT** (or Y / B on a folder)
+opens a folder, **D-pad LEFT** goes up one. You can go anywhere on the
+storage: another SD card, a USB stick, other folders (on Windows, up to
+the list of drives).
+
+**Analysis:** new tracks in the folder you are in are analysed (BPM, beat
+grid) in the background once — ~10 s each — then cached. Tempos
+from 60 to 260 BPM are found (house and techno through hardstyle, hardcore
+and frenchcore). If you know the tempos you play, set **Settings > BPM range**
+(e.g. 90 - 180 or 130 - 260): every track then lands inside that range. When
+you change it, the folder you are browsing is re-analysed as soon as you leave
+Settings, and other folders follow when you open them. A single track at the
+wrong octave is fixed in the grid editor with SELECT + L2 / R2 (÷2 / ×2).
+
+## Pad
+| | Deck A | Deck B |
+|---|---|---|
+| CUE | **Y** | **B** |
+| PLAY / PAUSE | **X** | **A** |
+| JOG (stick left/right) | left stick | right stick |
+| STICK FX (up / down, springs back) | left stick | right stick |
+| SYNC | L1 | R1 |
+| LOOP on/off | L2 | R2 |
+| BEAT JUMP +16 | L3 (click) | R3 |
+
+Jog: while playing it bends the pitch to nudge; while paused it scrubs, and
+pushed fully it fast-searches through the track.
+
+Stick FX: pushing a stick up plays that deck's UP effect, down its DOWN
+effect; the push depth is the amount. Defaults: up = HIGH-PASS, down =
+LOW-PASS, and both filters go all the way to silence at full push. The stick's
+real reach is learned, so a full push is always full effect.
+
+Waveforms are drawn at each deck's tempo: with two synced decks the beat
+lines match across the whole screen, not only under the playhead.
+
+D-pad: ◀ ▶ crossfader (hold to slide) · ▲ ▼ waveform zoom.
+
+The two lines at the bottom of the screen always show the current mapping:
+remap a button and its hint changes too. On a computer they show keyboard
+keys after you press a key, and gamepad buttons after you press a button.
+
+## Hold SELECT
+| | Deck A | Deck B |
+|---|---|---|
+| KEY LOCK | Y | B |
+| HPF LOCK (600 Hz, on/off) | X | A |
+| TEMPO (stick left/right) | left stick | right stick |
+| VOLUME (stick up/down) | left stick | right stick |
+| LOOP x2 / ÷2 | L1 / L2 | R1 / R2 |
+| TEMPO to 0 | L3 | R3 |
+
+SELECT + D-pad: ◀ ▶ crossfader hard A / B · ▼ centre · ▲ quantize.
+**SELECT + START quits.**
+
+## Stick + SELECT tricks
+Push a deck's stick first, then press SELECT:
+
+- **FX lock** -- stick up or down (an FX playing) + SELECT: that FX stays at
+  that amount after you let go of the stick (the deck shows **UP LOCK** or
+  **DN LOCK**). The two directions are independent: with the down FX locked
+  the stick still plays the up FX, and the other way round -- you can lock
+  both. To unlock one, push the stick that way again and press SELECT.
+- **Backspin** -- stick at least 75 % left or right + SELECT: the deck spins
+  backwards like a flicked record, slows down and stops (about 1.4 s); press
+  PLAY to start it again.
+
+After a trick that stick does nothing until it is back in the centre, so the
+SELECT layer's tempo / volume don't move by accident.
+
+## Settings (from BROWSE, press R2)
+A scrolling list: skin (CLASSIC / NEON / DAYLIGHT / CANDY / RETRO / BOOTH / SAKURA), frame rate (60 / 30),
+HPF lock frequency (300–1500 Hz, default 600), master headroom (0 / -3 / -6 /
+-9 dB), key lock on new decks, pitch range (±6 / ±10 / ±16 / WIDE ±100 %),
+quantize, DSP/FPS readout, default waveform zoom, crossfader curve, and the
+four stick FX: **Deck A stick UP / DOWN, Deck B stick UP / DOWN**,
+**Play button quantization**, **BPM range** (AUTO, or one octave from
+60 - 120 up to 130 - 260 BPM: track analysis puts every BPM inside it),
+two submenus: **Button & MIDI mapping** and
+**Audio routing & headphone cue**, and **Credits** (author and libraries). D-pad
+up/down chooses, left/right changes (live), B or R2 goes back and saves to
+`data/settings.conf`.
+
+### Stick FX (all light on the CPU)
+- **LOW-PASS / HIGH-PASS** 24 dB/oct sweep; the last part of the push fades to silence.
+- **ECHO** ping-pong repeats at 1/2, 1/4, 1/8 or 1/16 of a beat (deeper push =
+  shorter), locked to that deck's BPM; repeats ring out after you let go, keeping
+  the division you chose.
+- **REVERB** small room-to-hall wash; also rings out after you let go.
+- **ROLL** loops a beat slice from the next grid line (1/2, 1/4, 1/8, 1/16 beat
+  as you push deeper); the track keeps running underneath and comes back in time.
+- **GATE** tempo-synced chop, same divisions as ROLL, deeper push = harder chop.
+- **CRUSH** bit depth and sample-rate reduction.
+- **FLANGER** slow sweep over 8 beats.
+- **NOISE** a white-noise riser laid over the track.
+- **OFF** that direction does nothing.
+
+### Crossfader curves
+- **SMOOTH** equal power: constant loudness all the way across (default).
+- **BLEND** straight linear fade, a gentle dip in the middle.
+- **FULL** dipless: both decks stay at full until the centre, for long blends.
+- **SLOPE** both full over the outer thirds, the whole change in the middle third.
+- **CUT** scratch: the other deck opens in the last 4 % of travel.
+
+Every curve is rounded at its corners and the fader is smoothed (~12 ms) and
+ramped per sample, so even an instant D-pad slam never clicks. The tempo
+stick moves through the same share of the fader at every pitch range, so
+±6 % is finer, like a CDJ.
+
+## Button & MIDI mapping (Settings > Button & MIDI mapping)
+Every deck-screen function is listed with its pad button and MIDI control.
+The default is exactly the layout above.
+
+| | |
+|--|--|
+| UP / DOWN, L1 / R1 | choose / page |
+| **A** | assign a pad button: press the button you want (hold SELECT while pressing it for the SELECT layer) |
+| **X** | MIDI learn: press a key / pad or move a fader / knob on your controller |
+| **Y** | clear that function |
+| first row, A twice | **restore the default mapping** |
+| B | back (saved to `data/mapping.conf`) |
+
+Extra functions with no button by default: beat jump -16, headphone cue per
+deck, EQ HI / MID / LOW kill and EQ reset per deck. MIDI-only: crossfader,
+channel volumes, 3-band EQ knobs, stick-FX amount (centre = off), tempo
+faders, headphone mix and level. Pads and keys send notes, knobs and
+faders send CCs; a CC can also work as a button (pressed above half).
+Fixed so you can never lock yourself out: SELECT is the layer key, SELECT +
+START quits, and BROWSE always keeps a pad button. Deleting `mapping.conf`
+also brings the default back. USB MIDI controllers on the OTG port are found
+on their own (and when plugged in later).
+
+## 3-band EQ (for DJ controllers)
+Each deck has a HI / MID / LOW isolator EQ, like a club mixer channel. On the
+deck screen each side of the mixer shows, from the screen edge inwards:
+**VOL** (channel fader), the level meter, then **HI MID LOW** (same order on
+both sides).
+
+- The white line is 0 dB. A bar going up is a boost (up to +6 dB), going down
+  is a cut. A killed band shows an empty bar with a red cap and red label.
+- Bands split at 250 Hz and 2.5 kHz. A full cut or kill takes the band out
+  completely (about -30 to -40 dB), and the three bands add back up flat.
+- MIDI knob: fully left = kill, centre = 0 dB (snaps to centre), fully right
+  = +6 dB. Changes glide over a few ms, so fast twists and kill taps don't click.
+- **Not on the gamepad by default** -- the playing buttons stay as they are.
+  Map them in Settings > Button & MIDI mapping: per deck *EQ HI / MID / LOW
+  kill* and *EQ reset (flat)* (buttons or MIDI pads), and *EQ HI / MID / LOW
+  (MIDI knob)*.
+- While all three bands sit at 0 dB the EQ is switched out and costs no CPU;
+  the sound is exactly the same as without it.
+
+## Audio routing & headphone cue (Settings > Audio routing & headphone cue)
+- **Output mode**
+  - **STEREO MASTER** -- one output, as before.
+  - **SPLIT CUE** -- one jack + a stereo-to-two-mono splitter: left = master
+    (speakers), right = headphones.
+  - **4-CHANNEL INTERFACE** -- a USB DJ interface on the OTG port: outputs
+    1-2 master, 3-4 headphones.
+  - **TWO DEVICES** -- master on one output, headphones on another (e.g. the
+    jack and a USB DAC).
+- **Master output / Headphone cue output** -- system default, or any output
+  the system sees: built-in, USB DAC or DJ interface on the OTG port, ...
+  Changes apply at once. If the chosen device is unplugged, sound falls back
+  to what is there; plug it back and it is picked up again.
+- **Deck A / Deck B headphone cue** -- which decks you hear in the headphones
+  (after the stick FX, before the channel fader). Also mappable to buttons.
+- **Headphone cue / master mix** -- what you hear while a deck cue is on
+  (cue only ... master only), **Headphone level**, **Master channel**
+  (stereo / mono).
+- **Master in headphones when no cue** (default **ON**, for the three
+  two-output modes) -- with no deck cue pressed the headphones play the
+  master; press either deck's cue and they switch to cue listening (one or
+  both decks); release both and the master comes back. The switch glides over
+  20 ms, so it never clicks. **OFF**: the headphones stay silent until you cue.
+
+A deck in the headphones shows **HP CUE**. The bottom of the page shows the
+device that is actually in use and what the headphones are hearing right now
+(and `log.txt` has it too).
+
+## Grid editor (from BROWSE, press L2)
+Fixes the beat grid of **one track** (the selected one) — the automatic
+analysis is good, but like on any DJ software some tracks come out with the
+beat missed or the bar count off. The track plays on its own with a click on
+every grid beat (high click = bar start).
+
+| | |
+|--|--|
+| START | play / pause |
+| Left stick / right stick | scrub (fast / fine) |
+| L1 / R1 | back / forward 1 bar · L2 / R2: 16 bars |
+| **Y** | **beat on the playhead**: the nearest grid line moves exactly onto the playhead (BPM and bar count stay) |
+| **A** | **beat 1 here**: the grid line nearest the playhead becomes the start of a bar |
+| D-pad LEFT / RIGHT | move the whole grid 1 ms earlier / later (hold: faster) |
+| D-pad UP / DOWN | BPM +/- 0.01. Hold: fine-tunes in 0.01 steps (~0.25 BPM a second) for 3 s, then runs through whole BPM numbers (~10 a second, landing on round values). The beat marked PIVOT stays put |
+| X | metronome on / off |
+| B | back to the browser |
+| SELECT + Y | snap the grid onto the kicks (finds them over 32 beats; says so if it can't) |
+| SELECT + A | round the BPM (127.98 -> 128) |
+| SELECT + L2 / R2 | BPM ÷2 / ×2 |
+| SELECT + UP / DOWN | zoom |
+| SELECT + B | undo every change since you opened the track |
+| SELECT + X | back to the automatic grid |
+
+Typical fix: zoom in, put the playhead on a kick, **Y**; put it on a bar
+start, **A**; then check the three DRIFT CHECK windows (early, middle and late
+in the track) and nudge **UP / DOWN** until the lines sit on the kicks in all
+three. Edits are saved by themselves for that track only (a small `.grid`
+file beside the analysis cache), work at once on a deck holding the track,
+and survive re-analysis. Edited tracks show **GRID** in the browser.
+
+### Play button quantization
+- **NOT QUANTIZED** (default): PLAY starts at once, as before; SYNC then pulls
+  the deck into phase.
+- **QUANTIZED (with SYNC)**: on a deck with SYNC on, PLAY arms the deck
+  (**WAIT BEAT** blinks) and it starts on the exact sample where the other
+  deck's beat lines up with it -- already in phase. Press PLAY again to cancel.
+  With SYNC off, or the other deck stopped, PLAY starts at once.
+
+## CDJ behaviour
+- CUE while playing: back to the cue point and stop.
+- CUE while stopped somewhere new: sets the cue there (snapped to the beat).
+- Hold CUE: plays from the cue until you let go. Press PLAY while holding to keep going.
+- SYNC matches tempo and locks the beat phase; moving that deck's tempo turns it off.
+- A deck that is playing will not accept a new track (pause it first).
+- HPF LOCK is a fixed high-pass latched on top of the stick FX; it fades
+  in and out over 15 ms, so you can punch it on the beat without clicks.
+
+## On a computer (Windows, macOS, Linux)
+- **Window:** it opens as a 720x720 window. Resize it as you like, and
+  press **F11** for fullscreen. `--size 1280x720` picks the layout shape.
+- **Music:** comes from your Music folder. Drop another folder (or a track
+  in it) onto the window to switch, and the app remembers it. You can also
+  start it with the folder as the argument.
+- **Gamepad:** any standard pad (Xbox, PlayStation, most USB pads). Buttons
+  work by position, like the handheld: right = **A**, bottom = **B**,
+  top = **X**, left = **Y**, Back / View / Share = **SELECT**.
+  The triggers are L2 / R2.
+- **Keyboard:**
+
+  | Key | Button | Key | Button |
+  |--|--|--|--|
+  | L | A | Q / W | L1 / L2 |
+  | K | B | O / P | R1 / R2 |
+  | S | X | Z / M | L3 / R3 |
+  | A | Y | arrows | D-pad |
+  | Enter | START | Left Shift | SELECT |
+  | F11 | fullscreen | Esc | quit |
+
+  The sticks (jog, stick FX) need a gamepad or a MIDI controller.
+- **MIDI controllers:** plug one in, then map it in Settings > Button & MIDI
+  mapping (MIDI learn).
+- **Where settings live:** settings, mapping, the analysis cache and
+  `log.txt` are in `%APPDATA%\decks4all` (Windows),
+  `~/Library/Application Support/decks4all` (macOS) or
+  `~/.local/share/decks4all` (Linux).
+
+## Performance notes
+When nothing plays and nothing is touched for 2 s the screen drops to ~15
+fps, and after 3 more quiet seconds to ~4 fps. Any button wakes it
+instantly. The handheld stays cool, so it doesn't throttle when it
+matters. (With a MIDI controller connected it stays at ~15 fps, so knobs
+answer at once.) All text is drawn in one GPU batch, and the key
+lock search runs on NEON (about half the audio CPU of 0.2).
+
+## If something is wrong
+Found a bug? Please tell me on Instagram, **@kimschultz.jpg**. I'd love to
+hear about it. Say what you were doing and, if you can, send the `log.txt`
+from this folder. Thank you!
+
+`log.txt` next to this file has everything: audio driver and rate, pad
+name, analysis results, `[mem]` and `status` lines every 15 s.
+Buttons feel swapped? Set `OD2_PAD_DEBUG=1` in `pad.conf`, press them,
+and read the raw index at the top of the screen.
+
+Credits and licences: Settings > Credits. SDL2 (zlib licence), dr_libs
+(public domain / MIT-0), stb_truetype and stb_image_write (public domain /
+MIT), Barlow Condensed font (SIL Open Font License).

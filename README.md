@@ -2,7 +2,7 @@
 
 A two-deck, XDJ-style DJ player written in C11 on SDL2.
 
-- Made for 720x720 Linux handhelds and tuned on the Anbernic R36 Ultra
+- Made for 720x720 (should adapt to others) Linux handhelds and tuned on the Anbernic R36 Ultra
   (RK3326, 4x Cortex-A35, Mali-G31, ROCKNIX). Packaged for PortMaster.
 - Also runs on Windows, macOS and Linux desktops.
 

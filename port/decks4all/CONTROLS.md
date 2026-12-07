@@ -1,4 +1,4 @@
-# decks4all — 1.1
+# decks4all — 1.2
 
 Two decks on one 720x720 screen, XDJ-style. Runs on PortMaster handhelds
 and on Windows, macOS and Linux computers (see *On a computer*).
@@ -10,7 +10,9 @@ Made for 720x720 (R36 Ultra, RGB30 and alike) -- there it looks exactly as
 designed. Other screens get the same layout fitted to them: every row
 stretches to the screen's width and the waveforms take the spare height.
 Short screens (640x480, 854x480...) are drawn at 600 lines and scaled down a
-little; big ones (1080p and up) at 720 lines and scaled up. The size used is
+little; very short ones (480x320 and alike) at 480 lines with slimmer deck
+headers, so the text stays sharp; big ones (1080p and up) at 720 lines and
+scaled up. The size used is
 in `log.txt` (`screen:` line).
 
 ## Getting started
@@ -87,6 +89,51 @@ keys after you press a key, and gamepad buttons after you press a button.
 SELECT + D-pad: ◀ ▶ crossfader hard A / B · ▼ centre · ▲ quantize.
 **SELECT + START quits.**
 
+## Hold START: stems
+| | Deck A | Deck B |
+|---|---|---|
+| VOCALS mute / back | Y | B |
+| DRUMS mute / back | X | A |
+| BASS mute / back | L1 | R1 |
+| OTHER (instruments) mute / back | L2 | R2 |
+| all stems back on | L3 | R3 |
+
+START tapped alone still opens BROWSE (on release). While START is held the
+hint lines show this layer. Every function can go on the START layer
+(Settings > Button & MIDI mapping), not only stems.
+
+## Stems
+A track with stems plays as the sum of its four parts -- vocals, drums,
+bass, other -- each one muted or brought back on the fly. decks4all doesn't
+split tracks itself (a handheld is far too slow for that): split them on a
+computer with Demucs, Ultimate Vocal Remover, Logic, FL Studio and alike,
+then put the stems next to the track, either way:
+
+```
+music/
+  Track.mp3
+  Track.stems/           a folder named after the track
+    vocals.wav  drums.wav  bass.wav  other.wav
+```
+or files next to the track: `Track (Vocals).wav`, `Track - Drums.flac`,
+`Track_bass.mp3` ... Names understood: vocals / vocal / vox / acapella,
+drums / drum / percussion, bass, other / instrumental / inst / melody.
+Two stems are enough (e.g. vocals + instrumental). WAV, FLAC or MP3.
+
+- The browser hides the stem files and marks the track **STEMS**.
+- Stems are lined up with the track by themselves (a split that starts a
+  bit early or late is fine). Stems that don't match the track are not used
+  (**STEMS DON'T MATCH** on the deck) and the track plays normally.
+- On a stem deck the waveform shows four lanes (VOC, DRM, BAS, INS; a muted
+  lane goes grey) and the mixer shows four stem faders where the EQ was. The
+  EQ keeps working from MIDI or a mapped button.
+- **Memory:** stems take four times a track's memory: about 42 MB per
+  minute of music (a 7-minute track = ~300 MB, so two 7-minute stem tracks
+  fit at once). decks4all keeps all
+  decoded audio under 700 MB and leaves room for the system; if a track's
+  stems don't fit it plays the normal track and the deck says
+  **STEMS: NO MEMORY**. Settings > Stems shows what is in use.
+
 ## Stick + SELECT tricks
 Push a deck's stick first, then press SELECT:
 
@@ -103,8 +150,7 @@ After a trick that stick does nothing until it is back in the centre, so the
 SELECT layer's tempo / volume don't move by accident.
 
 ## Settings (from BROWSE, press R2)
-A scrolling list: skin (CLASSIC / NEON / DAYLIGHT / CANDY / RETRO / BOOTH / SAKURA /
-SKY GLASS / DESKTOP 95), frame rate (60 / 30),
+A scrolling list: **Skin**, **Colours**, **Waveform colours** and **Background** (see below), frame rate (60 / 30),
 HPF lock frequency (300–1500 Hz, default 600), master gain (manual, -12 to
 +6 dB), key lock on new decks, pitch range (±6 / ±10 / ±16 / WIDE ±100 %),
 quantize, DSP/FPS readout, default waveform zoom, crossfader curve, and the
@@ -113,10 +159,36 @@ four stick FX: **Deck A stick UP / DOWN, Deck B stick UP / DOWN**,
 below), **Played-track marks** (RIGHT clears them), **Key shown**, **BPM range
 for this folder** (AUTO, or one octave from 60 - 120 up to 130 - 260 BPM:
 track analysis puts every BPM inside it),
-two submenus: **Button & MIDI mapping** and
-**Audio routing & headphone cue**, and **Credits** (author and libraries). D-pad
+**Stems** and **Layout** (pages of their own, see below), two submenus:
+**Button & MIDI mapping** and **Audio routing & headphone cue**, and **Credits** (author and libraries). D-pad
 up/down chooses, left/right changes (live), B or R2 goes back and saves to
 `data/settings.conf`.
+
+### Skin, colours, waveform colours
+Three separate choices:
+- **Skin** -- the drawing style: **REGULAR** (flat), **DESKTOP 95** (grey 3D
+  windows on a desk), **FRUTIGER AERO** (glossy glass, sky and bubbles).
+- **Colours** -- each skin has its own palettes:
+  REGULAR: CLASSIC, NEON, DAYLIGHT, CANDY, RETRO, BOOTH, SAKURA ·
+  DESKTOP 95: TEAL, PLUM, SLATE, NEON, CANDY ·
+  FRUTIGER AERO: SKY, OCEAN, MEADOW, NEON NIGHT, CANDY BUBBLE.
+  Switching skin keeps NEON or CANDY when the new skin has one.
+- **Waveform colours** -- MATCH THE COLOURS (the palette's own), BLUE / AMBER /
+  WHITE, NEON, CANDY, RGB, OCEAN, SUNSET, FIRE & ICE. Always three clearly
+  different colours for low / mid / high; on a light background they are
+  darkened (white turns into the text colour) so they stay readable.
+
+- **Background** (shows on FRUTIGER AERO) -- GRADIENT (plain), BUBBLES (1.1's
+  look), PILLS, BEACH (a lagoon with a palm and a lens flare), UNDERWATER
+  (a bright reef: dolphin, tropical fish, glass bubbles), SMILEY (a glossy
+  smiley in sunglasses on a green hill). These three take on the palette's
+  mood (NEON NIGHT makes them a night scene), and text on them gets a soft
+  glow so it stays readable. Painted once,
+  then free: no extra work per frame, and they never move, so the screen
+  still idles down to save battery.
+
+Your 1.1 skin carries over: SKY GLASS is now FRUTIGER AERO · SKY and DESKTOP
+95 is DESKTOP 95 · TEAL.
 
 ### Stick FX (all light on the CPU)
 - **LOW-PASS / HIGH-PASS** 24 dB/oct sweep; the last part of the push fades to silence.
@@ -165,6 +237,23 @@ stick moves through the same share of the fader at every pitch range, so
 - The bottom of the page shows each deck's loudness and gains, and the
   master's, live. The deck screen shows MASTER and AUTO under the crossfader.
 
+## Stems (Settings > Stems)
+- **Load stems when a track has them** -- ON / OFF (off: tracks play as
+  usual and use a quarter of the memory).
+- **Stem mute fade** -- how fast a stem goes out and back in: QUICK (15 ms,
+  no click), 1/4 BEAT, 1/2 BEAT, 1 BEAT, 2 BEATS (at the deck's tempo).
+- **Stem mutes on a new track** -- ALL STEMS BACK ON, or STAY AS THEY WERE.
+
+## Layout (Settings > Layout)
+Only what the deck screen shows; hidden controls keep working from the pad
+and MIDI.
+- **Stem faders** (in place of the EQ on a stem deck) -- SHOWN / HIDDEN.
+- **EQ bars (HI / MID / LOW)** -- SHOWN / HIDDEN.
+- **Hint lines at the bottom (cheat sheet)** -- SHOWN / HIDDEN: hidden, the
+  waveforms get the room.
+- **Stem lanes in the waveform** -- SHOWN / HIDDEN (hidden: the usual
+  3-colour waveform on a stem deck too).
+
 ## Button & MIDI mapping (Settings > Button & MIDI mapping)
 Every deck-screen function is listed with its pad button and MIDI control.
 The default is exactly the layout above.
@@ -172,7 +261,7 @@ The default is exactly the layout above.
 | | |
 |--|--|
 | UP / DOWN, L1 / R1 | choose / page |
-| **A** | assign a pad button: press the button you want (hold SELECT while pressing it for the SELECT layer) |
+| **A** | assign a pad button: press the button you want (hold SELECT while pressing it for the SELECT layer, hold START for the START layer; START tapped alone takes START itself) |
 | **X** | MIDI learn: press a key / pad or move a fader / knob on your controller |
 | **Y** | clear that function |
 | first row, A twice | **restore the default mapping** |
@@ -180,11 +269,13 @@ The default is exactly the layout above.
 
 Extra functions with no button by default: beat jump -16, headphone cue per
 deck, EQ HI / MID / LOW kill and EQ reset per deck. MIDI-only: crossfader,
-channel volumes, 3-band EQ knobs, stick-FX amount (centre = off), tempo
+channel volumes, 3-band EQ knobs, stem levels (one fader per stem and deck), stick-FX amount (centre = off), tempo
 faders, headphone mix and level. Pads and keys send notes, knobs and
 faders send CCs; a CC can also work as a button (pressed above half).
-Fixed so you can never lock yourself out: SELECT is the layer key, SELECT +
-START quits, and BROWSE always keeps a pad button. Deleting `mapping.conf`
+Fixed so you can never lock yourself out: SELECT and START are the layer
+keys, SELECT + START quits, and BROWSE always keeps a pad button. A
+`mapping.conf` from 1.1 gets the START stem layer added where those buttons
+are free. Deleting `mapping.conf`
 also brings the default back. USB MIDI controllers on the OTG port are found
 on their own (and when plugged in later).
 

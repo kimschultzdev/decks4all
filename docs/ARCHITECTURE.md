@@ -38,7 +38,8 @@ working. Please use it for new internal names too.
 | `src/plat.c`, `src/plat.h` | everything per operating system: folders, safe file replace, thread priority, desktop/handheld mode, MIDI backends |
 | `src/engine.c` | the audio engine: SDL audio callback, decks, sync PLL, quantized play, key lock (WSOLA, NEON on ARM), 3-band EQ, filters, crossfader, headphone cue, output routing |
 | `src/fx.c` | the stick FX (filters, echo, roll, reverb, gate, crush, flanger, noise) |
-| `src/track.c` | decoding (dr_mp3 / dr_flac / dr_wav) on a loader thread, chunked PCM storage, analysis cache files, grid override files |
+| `src/track.c` | decoding (dr_mp3 / dr_flac / dr_wav) on a loader thread, chunked PCM storage, analysis cache files, grid override files, stem loading (`load_stems`: the stems replace the track's PCM, memory budget `pcm_budget`, falls back to the plain track) |
+| `src/stems.c` | stems: finding them next to a track (`stems_find`, name synonyms), lining them up with the track (`stems_offset`, correlation of the first 30 s), free memory (`mem_available_mb`), summing them (`stems_mix_sample`) |
 | `src/analysis.c` | BPM, beat grid, first beat, waveform bands |
 | `src/library.c` | the browser's folder: parent / sub-folders / tracks (`library_reopen`, `library_parent`), tags, background analysis of that folder's tracks |
 | `src/ui.c` | all drawing: deck screen, browser, settings and its sub-pages (mapping, audio routing, credits), grid editor screen, skins, text batching |
@@ -89,6 +90,9 @@ thread picks up at the next sub-block.
   - 720x720 stays 720x720, drawn 1:1.
   - Shorter than 600 lines: drawn at 600 lines and scaled down
     (640x480 -> 800x600).
+  - Shorter than 400 lines: drawn at 480 lines with the *compact* deck
+    rows (`g_compact`: `HDR_H` 56 instead of 74, `MIX_H` 92 instead of 116)
+    (480x320 -> 720x480).
   - Taller than 900 lines: drawn at 720 lines and scaled up
     (1920x1080 -> 1280x720).
   - The width always follows the screen's shape (at least 640, at most 1920).
@@ -97,7 +101,8 @@ thread picks up at the next sub-block.
   `SCREEN_W - n` / `SCREEN_H - n`, where `n` is chosen so the result is the
   original number at 720.
 - The deck screen is a stack of rows. The waveforms get the spare height:
-  `WAVE_H = (SCREEN_H - 420) / 2` (150 at 720). The grid editor's
+  `WAVE_H = (SCREEN_H - 420) / 2` (150 at 720), computed from `HDR_H`,
+  `MIX_H` and the hint lines (46 px, Settings > Layout can hide them). The grid editor's
   waveform gets `270 + (SCREEN_H - 720)`.
 - Overview strips are `OVW = SCREEN_W - 16` wide. Waveform ring textures
   grow to 4096 columns when the screen is wider than about 1020.
@@ -153,15 +158,44 @@ keyboard keys (`KB_KEY[]`, keep it in step with the keys in `main.c`), and
 device.
 
 **A new setting**
-1. Bump `NSETTINGS` in `od2.h` (sub-page rows `SET_MAPPING`, `SET_AUDIO`,
-   `SET_CREDITS` stay last, or move them along).
-2. Add the name to `NAMES[]`, its value text to `settings_value()`, the
-   change to `settings_change()` and load/save keys in `settings.c`.
-3. The settings list scrolls, so any number of rows fits any screen.
+1. Put a `SET_...` name in the enum in `od2.h` where the row should appear
+   (rows are named, never numbered: nothing else moves).
+2. In `settings.c`: its label in `NAMES[]`, its value text in
+   `settings_value()`, LEFT / RIGHT in `settings_change()`, a load and a save
+   key, and its default at the end of `g_set` (with a field at the end of
+   `Settings` in `od2.h`).
+3. Anything the engine or the UI must pick up: `apply()`.
+4. The settings list scrolls, so any number of rows fits any screen.
 
-**A new skin:** add a `Skin` (17 colours) to `SKINS[]` and its name to
-`SKIN_NAMES[]` in `ui.c`, and bump `NSKINS` in `od2.h`. Only colours: layout
-stays shared.
+**Skins, palettes, waveform colours** (`ui.c`): a *skin* is a drawing style
+(`STYLE_FLAT` REGULAR, `STYLE_BEVEL` DESKTOP 95, `STYLE_GLOSS` FRUTIGER AERO);
+a *palette* is a `Skin` entry (17 colours + its style) in `PAL[]`;
+`SKIN_PAL[skin]` lists a skin's palettes in Settings order. The first nine
+`PAL[]` entries are 1.1's nine skins in their old order, so a 1.1
+`skin = n` maps straight on (`ui_legacy_skin`). Waveform colour sets
+(`WAVES[]`, 0 = the palette's own) replace the palette's three bands;
+`wave_fit()` keeps them readable on light or dark backgrounds.
+- A new palette: add it to the end of `PAL[]` and `PAL_NAMES[]`, bump `NPAL`,
+  put its index in a `SKIN_PAL` row. Only colours: layout stays shared.
+- A new waveform set: add it to `WAVES[]` and bump `NWAVESETS` in `od2.h`.
+- Settings keys: `look_skin`, `look_palette`, `wave_colors` (plus `skin`,
+  1.1's number, kept for going back to 1.1).
+
+**A background (FRUTIGER AERO)** (`ui.c`, "backgrounds" section): a
+`BACKDROP_` name in `od2.h`, its label in `BACKDROP_NAMES` (`settings.c`), a
+`scene_*()` drawn with the helpers there (`fan`, `ball`, `blob`, `ribbon`,
+and the "Aero kit": `radial`, `glow`, `sun`, `flare`, `sparkle`,
+`aero_bubble`, `cloud`, `hill`, `fish`, `dolphin`, `coral`) and a case in
+`backdrop_paint()`. Scenes are painted once into a texture and copied each
+frame, so detail costs nothing per frame; keep them still (a moving scene
+stops the idle frame drop). A busy scene (`>= BACKDROP_BEACH`) turns on the
+text halo (`g_halo`, set in `backdrop()`): four offset copies of each string
+in the palette's background colour, in the same text batch.
+
+**Stems** (`stems.c`, `track.c` `load_stems()`, `engine.c` stem readers): a
+new stem name is a synonym in `stems.c`'s tables; the engine sums the stems
+through a small per-deck cache of mixed frames (`StemMix`), so a change to
+how stems are mixed must keep `stem_frame()` the only place that mixes.
 
 **Stick gestures** (`select_gestures()` in `main.c`) run when SELECT goes down
 on the deck screen; the backspin itself is in `deck_render()` (`spin_req` /
@@ -181,9 +215,10 @@ per-user folder on desktops):
 | File | Content |
 |--|--|
 | `settings.conf` | `key=value` settings |
-| `mapping.conf` | `pad plain|select BUTTON ACTION` and `midi note|cc CHANNEL NUMBER ACTION` lines |
+| `mapping.conf` | `pad plain|select|start BUTTON ACTION` and `midi note|cc CHANNEL NUMBER ACTION` lines |
 | `cache/*.od2` | analysis per track (BPM, grid, waveform bands), keyed by path + size + mtime |
 | `cache/*.grid` | hand-edited beat grids |
+| `cache/*.stemoff` | stems' offset against their track (seconds), the match, the track's hash |
 | `music_dir.txt` | the folder browsed last (all versions) |
 | `log.txt` | desktop log (handheld: the launcher writes `log.txt` in the port folder) |
 
@@ -204,7 +239,7 @@ No audio or video hardware needed; runs faster than real time.
 (`play`, `cue`, `sync`, `seek=`, `tempo=`, `vol=`, `filter=`, `loop`,
 `loopx=`, `jump=`, `keylock`, `range=`, `zoom=`, `eqhi=` / `eqmid=` /
 `eqlow=`, `killhi` / `killmid` / `killlow`, `jog=`). Others: `xfade=`,
-`xcurve=`, `skin=`, `shot=FILE.png`, `browser=1`, `settings=1`,
+`xcurve=`, `skin=` (1.1 numbers), `look=`, `pal=`, `wave=`, `shot=FILE.png`, `browser=1`, `settings=1`,
 `setsel=N`, `subsel=N`, `press=BUTTON`, `release=BUTTON`, `midi=B0_14_7F`,
 `outmode=`, `pflA=1`, `pflB=1`, `hpauto=0/1`, `kbhints=0/1`, `select=1` (hold SELECT), `bpmrange=K` (0 AUTO, K = 50+10K .. 2x), `waitlib` (wait for analysis), `stickAx=` / `stickAy=` / `stickBx=` / `stickBy=` (fake stick positions, -1..1), `fxstate`, `map=LBBAA` (layer L, button BB, action AA, e.g. `map=312`), `cuemix=`, `cuelvl=`, `mono`, `pq`,
 `fxAu` / `fxAd` / `fxBu` / `fxBd`, `hpfA` / `hpfB`, `editor=N`, `edseek=`,
@@ -221,7 +256,18 @@ identical unless you meant to change it. Then look at 640x480 and
 1280x720.
 
 ### Performance
-- `bench=300` in a test script draws 300 frames and logs ms per frame.
+- `bench=300` in a test script draws 300 frames and logs ms per frame (put a
+  `shot=` before it: that creates the offscreen renderer).
+- `make drawcount` builds a host binary that also logs, after a `bench=`,
+  draw calls and **overdraw** per frame (screens of pixels painted: 1.0 =
+  every pixel once). The handheld's GPU pays per pixel, so this is the number
+  to keep low (Dec 2026: deck screen ~1.2-1.4, browser / settings ~1.3).
+- Audio cost: render a long script with `OD2_WAV=` and time it
+  (`/usr/bin/time -p`); macOS `sample <pid>` or `perf` show where it goes.
+  Compare the WAV byte for byte with the build before: an optimisation must
+  not change one sample.
+- `OD2_WAIT_ANALYSIS=1` waits for both decks' analysis before the script,
+  for screenshots of finished decks.
 - On the device, `log.txt` prints a status line every 15 s with the audio
   callback load (`dsp`), frame rate and CPU ms per frame.
 - `valgrind --tool=callgrind` on the host build is a good guide to where

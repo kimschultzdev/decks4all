@@ -32,7 +32,8 @@ typedef struct {
 } Skin;
 enum { STYLE_FLAT, STYLE_GLOSS, STYLE_BEVEL };
 #define C(r, g, b) { r, g, b, 255 }
-static const Skin SKINS[NSKINS] = {
+#define NPAL 17
+static const Skin PAL[NPAL] = {
     /* CLASSIC: the XDJ night look */
     { C(5,6,9), C(14,17,23), C(34,40,51), C(242,244,246), C(139,149,163), C(74,82,96),
       { C(47,143,255), C(255,138,31) }, C(31,99,255), C(255,161,26), C(245,245,245),
@@ -75,21 +76,149 @@ static const Skin SKINS[NSKINS] = {
       { C(0,0,160), C(128,0,0) }, C(0,0,128), C(255,255,0), C(255,255,255),
       C(255,128,0), C(128,128,0), C(255,0,0), C(0,128,0), C(160,0,0), C(255,255,255), C(0,96,96),
       STYLE_BEVEL },
+    /* ---- added with the skin / palette split (the nine above keep their
+     * places: a 1.1 "skin = n" setting maps straight onto them) ---- */
+    /* DESKTOP 95 PLUM: plum desk, mauve-grey windows, purple and teal decks */
+    { C(72,30,80), C(204,188,200), C(140,120,136), C(0,0,0), C(70,48,66), C(124,104,120),
+      { C(112,0,112), C(0,110,110) }, C(255,110,210), C(110,230,255), C(255,255,255),
+      C(255,128,0), C(150,120,0), C(230,0,0), C(0,128,0), C(170,0,40), C(240,228,240), C(110,0,110),
+      STYLE_BEVEL },
+    /* DESKTOP 95 SLATE: blue-grey desk, cool grey windows, blue and rust decks */
+    { C(46,62,80), C(180,188,198), C(112,120,136), C(0,0,0), C(52,60,72), C(104,112,128),
+      { C(0,64,170), C(176,64,0) }, C(70,150,255), C(255,170,30), C(240,240,240),
+      C(255,128,0), C(140,140,0), C(220,0,0), C(0,128,0), C(170,0,0), C(236,240,246), C(0,96,112),
+      STYLE_BEVEL },
+    /* DESKTOP 95 NEON: dark windows on a black-violet desk, NEON's colours */
+    { C(8,0,26), C(38,30,64), C(90,70,140), C(240,244,255), C(170,160,220), C(100,90,150),
+      { C(0,225,255), C(255,40,170) }, C(255,0,120), C(0,200,255), C(255,255,255),
+      C(255,120,0), C(255,235,0), C(255,30,90), C(0,255,150), C(255,40,90), C(70,40,130), C(120,255,60),
+      STYLE_BEVEL },
+    /* DESKTOP 95 CANDY: plum desk, bubblegum windows, CANDY's waveform */
+    { C(64,16,64), C(255,214,236), C(214,150,190), C(60,10,50), C(130,60,110), C(190,130,170),
+      { C(220,40,140), C(120,80,220) }, C(255,60,160), C(80,220,230), C(255,240,140),
+      C(255,120,40), C(200,140,0), C(230,30,110), C(20,150,100), C(210,30,130), C(255,190,225), C(0,140,170),
+      STYLE_BEVEL },
+    /* FRUTIGER AERO OCEAN: shallow-water aqua, deep blue and teal decks, coral highs */
+    { C(110,198,224), C(214,238,248), C(120,180,214), C(4,30,60), C(36,80,120), C(96,136,172),
+      { C(0,96,200), C(0,150,140) }, C(0,60,170), C(0,140,110), C(240,100,50),
+      C(255,140,0), C(230,170,0), C(220,40,40), C(20,150,60), C(214,40,60), C(166,222,244), C(0,120,160),
+      STYLE_GLOSS },
+    /* FRUTIGER AERO MEADOW: spring green and sky, grass and sky-blue decks */
+    { C(164,216,150), C(236,248,228), C(156,198,146), C(14,46,14), C(56,96,48), C(116,156,106),
+      { C(40,140,20), C(0,116,200) }, C(0,70,180), C(220,100,0), C(170,20,120),
+      C(255,140,0), C(200,160,0), C(210,40,40), C(20,140,30), C(200,40,50), C(200,240,180), C(0,140,120),
+      STYLE_GLOSS },
+    /* FRUTIGER AERO NEON NIGHT: dark glass over a violet night, NEON's colours */
+    { C(18,8,48), C(46,32,96), C(92,72,164), C(240,244,255), C(176,166,226), C(104,94,156),
+      { C(0,225,255), C(255,40,170) }, C(255,0,120), C(0,200,255), C(255,255,255),
+      C(255,120,0), C(255,235,0), C(255,30,90), C(0,255,150), C(255,40,90), C(84,44,156), C(120,255,60),
+      STYLE_GLOSS },
+    /* FRUTIGER AERO CANDY BUBBLE: bubblegum sky, pink glass, raspberry / aqua / violet waveform */
+    { C(255,176,218), C(255,234,246), C(240,170,210), C(70,10,60), C(140,60,120), C(196,136,176),
+      { C(226,40,150), C(140,80,230) }, C(200,0,120), C(0,140,180), C(120,60,220),
+      C(255,120,0), C(214,150,0), C(220,30,90), C(20,150,100), C(210,30,120), C(255,204,234), C(0,140,170),
+      STYLE_GLOSS },
+};
+static const char *PAL_NAMES[NPAL] = { "CLASSIC", "NEON", "DAYLIGHT", "CANDY", "RETRO", "BOOTH", "SAKURA", "SKY", "TEAL",
+                                       "PLUM", "SLATE", "NEON", "CANDY", "OCEAN", "MEADOW", "NEON NIGHT", "CANDY BUBBLE" };
+/* each skin's palettes, in Settings order (-1 ends a list) */
+static const int SKIN_PAL[NSKINS][8] = {
+    { 0, 1, 2, 3, 4, 5, 6, -1 },          /* REGULAR: the flat ones */
+    { 8, 9, 10, 11, 12, -1 },             /* DESKTOP 95 */
+    { 7, 13, 14, 15, 16, -1 },            /* FRUTIGER AERO */
+};
+const char *SKIN_NAMES[NSKINS] = { "REGULAR", "DESKTOP 95", "FRUTIGER AERO" };
+/* waveform colour sets, chosen apart from the palette: always three
+ * clearly different hues for low / mid / high. MATCH = the palette's own. */
+typedef struct { const char *name; Col low, mid, high; } WaveSet;
+static const WaveSet WAVES[NWAVESETS] = {
+    { "MATCH THE COLOURS", C(0,0,0), C(0,0,0), C(0,0,0) },
+    { "BLUE / AMBER / WHITE", C(0,96,255), C(255,166,0), C(255,255,255) },
+    { "NEON", C(255,0,120), C(0,200,255), C(255,255,255) },
+    { "CANDY", C(255,60,160), C(80,220,230), C(255,240,140) },
+    { "RGB", C(255,40,40), C(40,220,60), C(60,140,255) },
+    { "OCEAN", C(0,80,220), C(0,200,170), C(255,140,60) },
+    { "SUNSET", C(150,50,230), C(255,90,40), C(255,220,60) },
+    { "FIRE & ICE", C(235,30,40), C(255,255,255), C(0,190,255) },
 };
 #undef C
-const char *SKIN_NAMES[NSKINS] = { "CLASSIC", "NEON", "DAYLIGHT", "CANDY", "RETRO", "BOOTH", "SAKURA", "SKY GLASS", "DESKTOP 95" };
+int ui_palette_count(int skin) {
+    int n = 0;
+    if (skin < 0 || skin >= NSKINS) return 1;
+    while (n < 8 && SKIN_PAL[skin][n] >= 0) n++;
+    return n;
+}
+const char *ui_palette_name(int skin, int p) {
+    if (skin < 0 || skin >= NSKINS || p < 0 || p >= ui_palette_count(skin)) return "";
+    return PAL_NAMES[SKIN_PAL[skin][p]];
+}
+const char *ui_wave_name(int w) { return w >= 0 && w < NWAVESETS ? WAVES[w].name : ""; }
+/* 1.1's single "skin = n" <-> skin + palette */
+void ui_legacy_skin(int old, int *skin, int *pal) {
+    if (old == 7) { *skin = 2; *pal = 0; }
+    else if (old == 8) { *skin = 1; *pal = 0; }
+    else { *skin = 0; *pal = old >= 0 && old <= 6 ? old : 0; }
+}
+int ui_legacy_index(int skin, int pal) {
+    if (skin < 0 || skin >= NSKINS || pal < 0 || pal >= ui_palette_count(skin)) return 0;
+    int k = SKIN_PAL[skin][pal];
+    return k <= 8 ? k : -1;
+}
+/* switching skin keeps a palette of the same first word (NEON -> NEON NIGHT, CANDY -> CANDY BUBBLE) */
+int ui_palette_follow(int from_skin, int from_pal, int to_skin) {
+    const char *a = ui_palette_name(from_skin, from_pal);
+    size_t la = strcspn(a, " ");
+    for (int p = 0; p < ui_palette_count(to_skin); p++) {
+        const char *b = ui_palette_name(to_skin, p);
+        if (strcspn(b, " ") == la && la && !strncmp(a, b, la)) return p;
+    }
+    return 0;
+}
 static Col BG, PANEL, LINE, TEXT, DIM, FAINT, DECKC[2], W_LOW, W_MID, W_HIGH, CUEC, LOOPC, BARC, GOOD, MTC, SELC, HPFC;
 static int STYLE;
 static int g_skin = -1, g_skin_gen;
 
-void ui_apply_skin(int k) {
-    if (k < 0 || k >= NSKINS) k = 0;
+static float lum(Col c) { return (0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b) / 255.f; }
+static Col mixc(Col a, Col b, float t);
+static const Col WHITE_, BLACK_;
+/* a waveform set's colour made readable on this palette's background:
+ * on a light one a white band turns into the text colour and bright bands
+ * get darker; on a dark one very dark bands get lighter */
+static Col wave_fit(Col c) {
+    float bl = lum(BG);
+    int mx = c.r > c.g ? (c.r > c.b ? c.r : c.b) : (c.g > c.b ? c.g : c.b);
+    int mn = c.r < c.g ? (c.r < c.b ? c.r : c.b) : (c.g < c.b ? c.g : c.b);
+    if (bl > 0.55f) {
+        if (mx - mn < 48 && lum(c) > 0.8f) return TEXT;
+        float l = lum(c);
+        if (l > 0.55f && mx > mn) {                   /* full saturation first (pastels stay clean, not muddy), then darker */
+            float k = (float)mx / (mx - mn);
+            Col o = { (Uint8)((c.r - mn) * k), (Uint8)((c.g - mn) * k), (Uint8)((c.b - mn) * k), 255 };
+            c = o; l = lum(c);
+        }
+        if (l > 0.5f) { float f = 0.5f / l; c.r = (Uint8)(c.r * f); c.g = (Uint8)(c.g * f); c.b = (Uint8)(c.b * f); }
+    } else if (bl < 0.3f) {
+        for (int i = 0; i < 8 && lum(c) < 0.2f; i++) c = mixc(c, WHITE_, 0.2f);
+    }
+    return c;
+}
+
+/* g_set.skin / palette / wave -> the colours (clamped, written back) */
+void ui_apply_look(void) {
+    if (g_set.skin < 0 || g_set.skin >= NSKINS) g_set.skin = 0;
+    if (g_set.palette < 0 || g_set.palette >= ui_palette_count(g_set.skin)) g_set.palette = 0;
+    if (g_set.wave < 0 || g_set.wave >= NWAVESETS) g_set.wave = 0;
+    int k = (g_set.skin * 16 + g_set.palette) * 16 + g_set.wave;
     if (k == g_skin) return;
-    const Skin *s = &SKINS[k];
+    const Skin *s = &PAL[SKIN_PAL[g_set.skin][g_set.palette]];
     BG = s->bg; PANEL = s->panel; LINE = s->line; TEXT = s->text; DIM = s->dim; FAINT = s->faint;
     DECKC[0] = s->deck[0]; DECKC[1] = s->deck[1]; W_LOW = s->wlow; W_MID = s->wmid; W_HIGH = s->whigh;
     CUEC = s->cue; LOOPC = s->loop; BARC = s->bar; GOOD = s->good; MTC = s->mt; SELC = s->sel; HPFC = s->hpf;
     STYLE = s->style;
+    if (g_set.wave > 0) {
+        const WaveSet *w = &WAVES[g_set.wave];
+        W_LOW = wave_fit(w->low); W_MID = wave_fit(w->mid); W_HIGH = wave_fit(w->high);
+    }
     g_skin = k; g_skin_gen++;
 }
 static double g_disp[2];               /* smoothed display position, seconds */
@@ -138,11 +267,12 @@ static void bevel(int x, int y, int w, int h, int raised) {
     if (raised && h > 6 && w > 6) { col(BLACK_); fill(x + 1, y + h - 1, w - 1, 1); fill(x + w - 1, y + 1, 1, h - 1); col(GREY_); fill(x + 1, y + h - 2, w - 2, 1); fill(x + w - 2, y + 1, 1, h - 2); }
 }
 static void glass(int x, int y, int w, int h, Col base) {
-    Col top = mixc(base, WHITE_, 0.55f), bot = base;
+    int dark = lum(base) < 0.3f;                                    /* dark glass (NEON NIGHT): a dimmer shine keeps light text readable */
+    Col top = mixc(base, WHITE_, dark ? 0.16f : 0.55f), bot = base;
     grad(x, y, w, h, top, bot);
-    Col s0 = { 255, 255, 255, 120 }, s1 = { 255, 255, 255, 25 };
+    Col s0 = { 255, 255, 255, dark ? 44 : 120 }, s1 = { 255, 255, 255, dark ? 6 : 25 };
     grad(x, y, w, h / 2, s0, s1);                                   /* the shine */
-    cola(WHITE_, 200); fill(x, y, w, 1);
+    cola(WHITE_, dark ? 110 : 200); fill(x, y, w, 1);
     Col edge = mixc(base, BLACK_, 0.25f); col(edge); fill(x, y + h - 1, w, 1);
 }
 /* a panel area */
@@ -157,24 +287,660 @@ static void selbar(int x, int y, int w, int h) {
     else if (STYLE == STYLE_BEVEL) { col(SELC); fill(x, y, w, h); bevel(x, y, w, h, 0); }
     else { col(SELC); fill(x, y, w, h); }
 }
+/* A two-tone capsule pill (FRUTIGER AERO backdrop): one half in colour c,
+ * the other white, a glossy shine along its upper side. Each half is one
+ * closed triangle fan (16 vertices); a pill is 4 fans (2 halves + shine),
+ * so the 7 pills are 28 tiny geometry calls -- nothing on the GPU. */
+static void capsule_half(float cx, float cy, float dx, float dy, float h, float r, int end, Col c) {
+    /* end -1: the half towards -d, +1: towards +d. n is d turned 90 degrees. */
+    float nx = -dy, ny = dx, ex = cx + end * dx * h, ey = cy + end * dy * h;
+    SDL_Vertex v[17]; int idx[45], nv = 0, ni = 0;
+    SDL_Color cc = { c.r, c.g, c.b, c.a };
+    v[nv++] = (SDL_Vertex){ { (cx + ex) / 2, (cy + ey) / 2 }, cc, { 0, 0 } };      /* fan centre */
+    v[nv++] = (SDL_Vertex){ { cx + nx * r * end, cy + ny * r * end }, cc, { 0, 0 } };
+    for (int i = 0; i <= 12; i++) {                     /* the round end, from +n*end through d*end to -n*end */
+        float t = (float)(i * M_PI / 12), cs = cosf(t), sn = sinf(t);
+        v[nv++] = (SDL_Vertex){ { ex + r * (end * nx * cs + end * dx * sn), ey + r * (end * ny * cs + end * dy * sn) }, cc, { 0, 0 } };
+    }
+    v[nv++] = (SDL_Vertex){ { cx - nx * r * end, cy - ny * r * end }, cc, { 0, 0 } };
+    for (int i = 1; i < nv - 1; i++) { idx[ni++] = 0; idx[ni++] = i; idx[ni++] = i + 1; }
+    idx[ni++] = 0; idx[ni++] = nv - 1; idx[ni++] = 1;  /* close the fan along the middle line */
+    SDL_RenderGeometry(R, NULL, v, nv, idx, ni);
+}
+static void capsule(float cx, float cy, float len, float r, float ang, Col c, int dark) {
+    float dx = cosf(ang), dy = sinf(ang), h = len / 2 - r;
+    Col a = c; a.a = dark ? 95 : 115;                   /* soft: it is a backdrop, text sits on top */
+    Col w = WHITE_; w.a = dark ? 55 : 140;
+    capsule_half(cx, cy, dx, dy, h, r, -1, a);
+    capsule_half(cx, cy, dx, dy, h, r, +1, w);
+    /* shine: a thin pill on the upper side (the side whose normal points up on screen) */
+    float nx = -dy, ny = dx; if (ny > 0) { nx = -nx; ny = -ny; }
+    Col s = WHITE_; s.a = dark ? 45 : 110;
+    float sr = r * 0.22f, off = r * 0.5f;
+    capsule_half(cx + nx * off, cy + ny * off, dx, dy, h * 0.8f, sr, -1, s);
+    capsule_half(cx + nx * off, cy + ny * off, dx, dy, h * 0.8f, sr, +1, s);
+}
+
+/* ---- backgrounds (FRUTIGER AERO: Settings > Background) -----------------
+ * GRADIENT, BUBBLES, PILLS, BEACH, UNDERWATER, SMILEY. Every scene is
+ * vector shapes in code (no image files), painted ONCE into a texture the
+ * size of the screen when the look or the screen changes; after that a
+ * frame costs one opaque copy, however detailed the scene. If the GPU has
+ * no render targets the scene is painted straight every frame (still cheap).
+ * Nothing moves on purpose: a still screen lets the app idle down to 4 fps.
+ *
+ * Add a scene: a BACKDROP_ name (od2.h, before NBACKDROPS), its label in
+ * BACKDROP_NAMES (settings.c), a scene_*() below, a case in backdrop_paint().
+ * Draw in screen coordinates: X(f) / Y(f) for 0..1 of the width / height,
+ * U for sizes (1 at 720 lines) so shapes stay round on wide screens.
+ * The helpers, all one SDL_RenderGeometry call each:
+ *   fan(cx, cy, pts, n, c0, c1)   any convex shape: centre colour c0, edge c1
+ *                                 (an off-centre c0 = a cheap 3D sphere look)
+ *   ball(cx, cy, rx, ry, hx, hy, c0, c1)   a shaded ellipse, light at hx, hy
+ *   blob(x0, y0, x1, y1, r, c0, c1)        a shaded capsule (fingers, pills)
+ *   ribbon(path, widths, n, c0, c1)        a strip along a path (trunks,
+ *                                          leaves, seaweed, smiles), c0 -> c1
+ * BEACH, UNDERWATER and SMILEY are fixed-colour scenes built from the
+ * "Aero kit" further down (glow, sun, flare, sparkle, aero_bubble, cloud,
+ * hill, fish ...); a veil of the palette's background goes on top (tint())
+ * so the palette's text stays readable. */
+#define X(f) ((float)(f) * SCREEN_W)
+#define Y(f) ((float)(f) * SCREEN_H)
+#define U ((float)SCREEN_H / 720.f)
+#define MAXPTS 96
+typedef struct { float x, y; } P2;
+static SDL_Color scol(Col c) { SDL_Color o = { c.r, c.g, c.b, c.a }; return o; }
+static Col rgba(int r, int g, int b, int a) { Col c = { (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a }; return c; }
+static void fan(float cx, float cy, const P2 *p, int n, Col c0, Col c1) {
+    SDL_Vertex v[MAXPTS + 1]; int idx[MAXPTS * 3], ni = 0;
+    if (n > MAXPTS) n = MAXPTS;
+    v[0] = (SDL_Vertex){ { cx, cy }, scol(c0), { 0, 0 } };
+    for (int i = 0; i < n; i++) v[i + 1] = (SDL_Vertex){ { p[i].x, p[i].y }, scol(c1), { 0, 0 } };
+    for (int i = 0; i < n; i++) { idx[ni++] = 0; idx[ni++] = 1 + i; idx[ni++] = 1 + (i + 1) % n; }
+    SDL_RenderGeometry(R, NULL, v, n + 1, idx, ni);
+}
+static int ellipse_pts(P2 *p, float cx, float cy, float rx, float ry, float rot, int n) {
+    float cr = cosf(rot), sr = sinf(rot);
+    for (int i = 0; i < n; i++) {
+        float a = (float)(i * 2 * M_PI / n), x = rx * cosf(a), y = ry * sinf(a);
+        p[i].x = cx + x * cr - y * sr; p[i].y = cy + x * sr + y * cr;
+    }
+    return n;
+}
+static void ball(float cx, float cy, float rx, float ry, float hx, float hy, Col c0, Col c1) {
+    P2 p[48]; ellipse_pts(p, cx, cy, rx, ry, 0, 48);
+    fan(cx + hx * rx, cy + hy * ry, p, 48, c0, c1);
+}
+static void rball(float cx, float cy, float rx, float ry, float rot, Col c0, Col c1) {   /* turned, lit in the middle */
+    P2 p[40]; ellipse_pts(p, cx, cy, rx, ry, rot, 40); fan(cx, cy, p, 40, c0, c1);
+}
+/* the outline of a capsule from (x0, y0) to (x1, y1), radius r */
+static int capsule_pts(P2 *p, float x0, float y0, float x1, float y1, float r, int seg) {
+    float dx = x1 - x0, dy = y1 - y0, L = sqrtf(dx * dx + dy * dy);
+    if (L < 1e-3f) { dx = 1; dy = 0; } else { dx /= L; dy /= L; }
+    float nx = -dy, ny = dx; int k = 0;
+    for (int i = 0; i <= seg; i++) { float t = (float)(i * M_PI / seg), c = cosf(t), sn = sinf(t); p[k].x = x1 + r * (nx * c + dx * sn); p[k].y = y1 + r * (ny * c + dy * sn); k++; }
+    for (int i = 0; i <= seg; i++) { float t = (float)(i * M_PI / seg), c = cosf(t), sn = sinf(t); p[k].x = x0 - r * (nx * c + dx * sn); p[k].y = y0 - r * (ny * c + dy * sn); k++; }
+    return k;
+}
+static void blob(float x0, float y0, float x1, float y1, float r, Col c0, Col c1) {
+    P2 p[34]; int n = capsule_pts(p, x0, y0, x1, y1, r, 16);
+    fan((x0 + x1) / 2 - r * 0.25f, (y0 + y1) / 2 - r * 0.35f, p, n, c0, c1);   /* lit from the top left */
+}
+static void ribbon(const P2 *pt, const float *w, int n, Col c0, Col c1) {
+    SDL_Vertex v[2 * MAXPTS]; int idx[6 * MAXPTS], ni = 0;
+    if (n > MAXPTS) n = MAXPTS;
+    for (int i = 0; i < n; i++) {
+        int a = i ? i - 1 : i, b = i < n - 1 ? i + 1 : i;
+        float dx = pt[b].x - pt[a].x, dy = pt[b].y - pt[a].y, L = sqrtf(dx * dx + dy * dy);
+        if (L < 1e-4f) L = 1;
+        float nx = -dy / L * w[i] / 2, ny = dx / L * w[i] / 2;
+        SDL_Color c = scol(mixc(c0, c1, n > 1 ? (float)i / (n - 1) : 0));
+        v[2 * i]     = (SDL_Vertex){ { pt[i].x + nx, pt[i].y + ny }, c, { 0, 0 } };
+        v[2 * i + 1] = (SDL_Vertex){ { pt[i].x - nx, pt[i].y - ny }, c, { 0, 0 } };
+        if (i) { int q = 2 * (i - 1); idx[ni++] = q; idx[ni++] = q + 1; idx[ni++] = q + 2; idx[ni++] = q + 1; idx[ni++] = q + 3; idx[ni++] = q + 2; }
+    }
+    SDL_RenderGeometry(R, NULL, v, 2 * n, idx, ni);
+}
+static void line2(float x0, float y0, float x1, float y1, float w, Col c) {   /* a straight ribbon */
+    P2 p[2] = { { x0, y0 }, { x1, y1 } }; float ww[2] = { w, w }; ribbon(p, ww, 2, c, c);
+}
+
+/* GRADIENT: the palette's sky (top darker, bottom lighter; a dark palette
+ * glows at the horizon in deck B's colour) */
+static void scene_gradient(void) {
+    int dark = lum(BG) < 0.3f;
+    Col top = mixc(BG, BLACK_, dark ? 0.3f : 0.18f), bot = dark ? mixc(BG, DECKC[1], 0.28f) : mixc(BG, WHITE_, 0.55f);
+    grad(0, 0, SCREEN_W, SCREEN_H, top, bot);
+}
+/* BUBBLES: 1.1's SKY GLASS look -- a few soft bubbles, fixed places */
+static void scene_bubbles(void) {
+    scene_gradient();
+    static const float BX[6] = { 0.08f, 0.9f, 0.82f, 0.15f, 0.5f, 0.68f }, BY[6] = { 0.85f, 0.15f, 0.78f, 0.3f, 0.92f, 0.45f }, BR[6] = { 40, 28, 54, 18, 24, 14 };
+    for (int b = 0; b < 6; b++) {
+        float cx = BX[b] * SCREEN_W, cy = BY[b] * SCREEN_H, r = BR[b] * SCREEN_H / 720.f;
+        SDL_Vertex v[26]; int idx[72], ni = 0;
+        v[0] = (SDL_Vertex){ { cx - r * 0.3f, cy - r * 0.3f }, { 255, 255, 255, 70 }, { 0, 0 } };
+        for (int i = 0; i <= 24; i++) {
+            float a = (float)(i * 2 * M_PI / 24);
+            v[i + 1] = (SDL_Vertex){ { cx + r * cosf(a), cy + r * sinf(a) }, { 255, 255, 255, 14 }, { 0, 0 } };
+            if (i < 24) { idx[ni++] = 0; idx[ni++] = i + 1; idx[ni++] = i + 2; }
+        }
+        SDL_RenderGeometry(R, NULL, v, 26, idx, ni);
+    }
+}
+/* PILLS: two-tone capsules (deck colour + white) with a shine, fixed places and angles */
+static void scene_pills(void) {
+    scene_gradient();
+    int dark = lum(BG) < 0.3f;
+    static const float PX[7] = { 0.09f, 0.88f, 0.80f, 0.17f, 0.52f, 0.66f, 0.34f },
+                       PY[7] = { 0.84f, 0.14f, 0.77f, 0.29f, 0.93f, 0.45f, 0.62f },
+                       PL[7] = { 92, 60, 110, 46, 64, 40, 54 },          /* length at 720 lines */
+                       PA[7] = { -0.5f, 0.7f, 0.25f, -1.1f, 1.35f, -0.2f, 2.4f };   /* radians */
+    for (int b = 0; b < 7; b++) {
+        float len = PL[b] * U;
+        capsule(PX[b] * SCREEN_W, PY[b] * SCREEN_H, len, len * 0.21f, PA[b], DECKC[b & 1], dark);
+    }
+}
+/* ---- the Aero kit: what makes BEACH, UNDERWATER and SMILEY read as
+ * FRUTIGER AERO. Drawn after the style's references (the Consumer
+ * Aesthetics Research Institute, which named it, the Aesthetics Wiki, and
+ * the wallpapers and MSN-era emoticons of 2005-2012): saturated sky blue,
+ * turquoise and grass green; light that blooms (sun glow, lens flare, god
+ * rays, sparkles); glass bubbles with a hard white highlight; glossy "jelly"
+ * shapes lit from above. All of it is original vector drawing, no pictures.
+ * Light is painted additively (add_on): it adds up as it does on a lens. */
+static void add_on(int on) { SDL_SetRenderDrawBlendMode(R, on ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND); }
+
+/* a radial gradient with stops: ring k at t[k] (t[0] = 0, the centre, ..
+ * 1, the edge) in colour c[k]; up to 8 stops. With alpha going to 0 at the
+ * edge it is a soft glow, with a bright last-but-one ring a glass rim. */
+#define RSEG 48
+static void radial(float cx, float cy, float rx, float ry, float rot, const float *t, const Col *c, int ns) {
+    static SDL_Vertex v[1 + 7 * RSEG]; static int idx[3 * RSEG + 6 * 6 * RSEG];
+    if (ns > 8) ns = 8;
+    float cr = cosf(rot), sr = sinf(rot); int nv = 0, ni = 0;
+    v[nv++] = (SDL_Vertex){ { cx, cy }, scol(c[0]), { 0, 0 } };
+    for (int k = 1; k < ns; k++)
+        for (int i = 0; i < RSEG; i++) {
+            float a = (float)(i * 2 * M_PI / RSEG), x = rx * t[k] * cosf(a), y = ry * t[k] * sinf(a);
+            v[nv++] = (SDL_Vertex){ { cx + x * cr - y * sr, cy + x * sr + y * cr }, scol(c[k]), { 0, 0 } };
+        }
+    for (int i = 0; i < RSEG; i++) { idx[ni++] = 0; idx[ni++] = 1 + i; idx[ni++] = 1 + (i + 1) % RSEG; }
+    for (int k = 1; k + 1 < ns; k++)
+        for (int i = 0; i < RSEG; i++) {
+            int a = 1 + (k - 1) * RSEG, b = a + RSEG, i1 = (i + 1) % RSEG;
+            idx[ni++] = a + i; idx[ni++] = b + i; idx[ni++] = b + i1;
+            idx[ni++] = a + i; idx[ni++] = b + i1; idx[ni++] = a + i1;
+        }
+    SDL_RenderGeometry(R, NULL, v, nv, idx, ni);
+}
+static void glow(float cx, float cy, float rx, float ry, Col c) {      /* soft: alpha falls as (1 - t)^2 */
+    static const float t[6] = { 0, 0.2f, 0.4f, 0.6f, 0.8f, 1 };
+    Col s[6];
+    for (int k = 0; k < 6; k++) { s[k] = c; s[k].a = (Uint8)(c.a * (1 - t[k]) * (1 - t[k])); }
+    radial(cx, cy, rx, ry, 0, t, s, 6);
+}
+static void puff(float cx, float cy, float rx, float ry, Col c0, Col c1) {   /* a disc c0 -> c1 with a soft rim */
+    static const float t[4] = { 0, 0.72f, 0.9f, 1 };
+    Col s[4] = { c0, mixc(c0, c1, 0.7f), c1, c1 }; s[3].a = 0;
+    radial(cx, cy, rx, ry, 0, t, s, 4);
+}
+/* an ellipse filled top to bottom: the glossy cap of jelly shapes, hills */
+static void vellipse(float cx, float cy, float rx, float ry, Col top, Col bot) {
+    SDL_Vertex v[50]; int idx[144], ni = 0;
+    for (int k = 0; k < 25; k++) {
+        float ct = cosf((float)M_PI * k / 24.f), y = cy - ry * ct, hw = rx * sqrtf(fmaxf(0.f, 1 - ct * ct));
+        SDL_Color c = scol(mixc(top, bot, (1 - ct) / 2));
+        v[2 * k] = (SDL_Vertex){ { cx - hw, y }, c, { 0, 0 } }; v[2 * k + 1] = (SDL_Vertex){ { cx + hw, y }, c, { 0, 0 } };
+        if (k) { int q = 2 * (k - 1); idx[ni++] = q; idx[ni++] = q + 1; idx[ni++] = q + 3; idx[ni++] = q; idx[ni++] = q + 3; idx[ni++] = q + 2; }
+    }
+    SDL_RenderGeometry(R, NULL, v, 50, idx, ni);
+}
+/* a crescent along an ellipse's rim, angles a0 .. a1, widest in the middle */
+static void crescent(float cx, float cy, float rx, float ry, float a0, float a1, float w, Col c0, Col c1) {
+    P2 p[24]; float ww[24];
+    for (int i = 0; i < 24; i++) {
+        float s = i / 23.f, a = a0 + (a1 - a0) * s;
+        p[i].x = cx + cosf(a) * rx; p[i].y = cy + sinf(a) * ry; ww[i] = w * fmaxf(0.f, sinf((float)M_PI * s));
+    }
+    ribbon(p, ww, 24, c0, c1);
+}
+/* sun rays: n thin wedges out of (cx, cy), lengths r0 .. r1, fading out */
+static void rays(float cx, float cy, int n, float r0, float r1, float w, Col c) {
+    SDL_Color z = { c.r, c.g, c.b, 0 };
+    for (int i = 0; i < n; i++) {
+        float a = (float)(i * 2 * M_PI / n) + 0.12f * sinf(i * 2.7f), dx = cosf(a), dy = sinf(a);
+        float L = r0 + (r1 - r0) * (0.5f + 0.5f * sinf(i * 1.9f + 0.7f)), hw = w * (0.6f + 0.4f * cosf(i * 3.1f));
+        SDL_Vertex v[3] = { { { cx, cy }, scol(c), { 0, 0 } },
+                            { { cx + dx * L - dy * hw, cy + dy * L + dx * hw }, z, { 0, 0 } },
+                            { { cx + dx * L + dy * hw, cy + dy * L - dx * hw }, z, { 0, 0 } } };
+        SDL_RenderGeometry(R, NULL, v, 3, NULL, 0);
+    }
+}
+/* the Aero sun: a wide bloom, rays, a white-hot core */
+static void sun(float cx, float cy, float s) {
+    add_on(1);
+    glow(cx, cy, 340 * s, 340 * s, rgba(255, 236, 170, 120));
+    rays(cx, cy, 24, 170 * s, 430 * s, 9 * s, rgba(255, 255, 225, 60));
+    glow(cx, cy, 120 * s, 120 * s, rgba(255, 255, 230, 210));
+    add_on(0);
+    puff(cx, cy, 40 * s, 40 * s, rgba(255, 255, 255, 255), rgba(255, 252, 225, 255));
+}
+/* a lens flare: faint discs, one hexagon (the iris), on the line from the
+ * sun through the middle of the screen, as a camera lens makes them */
+static void flare(float sx, float sy) {
+    static const float FT[7] = { 0.2f, 0.36f, 0.48f, 0.64f, 0.78f, 0.94f, 1.1f }, FR[7] = { 14, 30, 7, 46, 18, 70, 32 };
+    static const Uint8 FC[7][4] = { { 140, 255, 170, 70 }, { 90, 200, 255, 45 }, { 255, 255, 255, 120 }, { 255, 130, 230, 30 },
+                                    { 160, 255, 230, 55 }, { 110, 170, 255, 26 }, { 255, 230, 120, 40 } };
+    static const float t[4] = { 0, 0.75f, 0.92f, 1 };
+    float dx = 2 * (X(0.5f) - sx), dy = 2 * (Y(0.5f) - sy);
+    add_on(1);
+    for (int k = 0; k < 7; k++) {
+        float x = sx + dx * FT[k], y = sy + dy * FT[k], r = FR[k] * U;
+        Col c = rgba(FC[k][0], FC[k][1], FC[k][2], FC[k][3]), e = c;
+        e.a = (Uint8)fminf(255.f, c.a * 1.8f);
+        Col s[4] = { c, c, e, c }; s[0].a /= 2; s[3].a = 0;
+        if (k == 3) {
+            P2 h[6];
+            for (int i = 0; i < 6; i++) { float a = (float)(i * M_PI / 3) + 0.3f; h[i].x = x + r * cosf(a); h[i].y = y + r * sinf(a); }
+            fan(x, y, h, 6, s[0], e);
+        } else radial(x, y, r, r, 0, t, s, 4);
+    }
+    add_on(0);
+}
+static void sparkle(float x, float y, float s, Uint8 a) {               /* a four-point twinkle */
+    Col c = rgba(255, 255, 255, a), z = rgba(255, 255, 255, 0);
+    P2 h[4] = { { x - s, y }, { x, y - s * 0.07f }, { x + s, y }, { x, y + s * 0.07f } };
+    P2 v[4] = { { x, y - s }, { x + s * 0.07f, y }, { x, y + s }, { x - s * 0.07f, y } };
+    add_on(1); fan(x, y, h, 4, c, z); fan(x, y, v, 4, c, z); glow(x, y, s * 0.45f, s * 0.45f, c); add_on(0);
+}
+/* a glass bubble, THE Aero motif: a see-through body, a bright rim, a hard
+ * white crescent at the top left and a small glint at the bottom right */
+static void aero_bubble(float cx, float cy, float r, Col tint) {
+    static const float t[5] = { 0, 0.6f, 0.86f, 0.97f, 1 };
+    Col c[5] = { tint, tint, tint, rgba(255, 255, 255, 170), rgba(255, 255, 255, 70) };
+    c[0].a = 12; c[1].a = 26; c[2].a = 80;
+    radial(cx, cy, r, r, 0, t, c, 5);
+    crescent(cx, cy, r * 0.72f, r * 0.72f, (float)M_PI * 1.05f, (float)M_PI * 1.62f, r * 0.2f, rgba(255, 255, 255, 240), rgba(255, 255, 255, 210));
+    add_on(1); glow(cx + r * 0.48f, cy + r * 0.5f, r * 0.2f, r * 0.14f, rgba(255, 255, 255, 190)); add_on(0);
+}
+/* a cumulus cloud: a cool underside, white puffs on top, a soft glow */
+static void cloud(float cx, float cy, float s) {
+    static const float PF[9][3] = { { -96, 14, 32 }, { -60, -8, 44 }, { -14, -32, 56 }, { 36, -22, 50 }, { 80, 0, 40 },
+                                    { 112, 16, 26 }, { -34, 14, 38 }, { 16, 12, 44 }, { 62, 18, 34 } };
+    add_on(1); glow(cx, cy - 10 * s, 210 * s, 120 * s, rgba(255, 255, 255, 70)); add_on(0);
+    puff(cx + 8 * s, cy + 30 * s, 128 * s, 22 * s, rgba(196, 214, 240, 255), rgba(186, 206, 236, 255));
+    for (int k = 0; k < 9; k++)
+        puff(cx + PF[k][0] * s, cy + (PF[k][1] + 9) * s, PF[k][2] * s, PF[k][2] * s, rgba(214, 228, 246, 255), rgba(188, 208, 238, 255));
+    for (int k = 0; k < 9; k++)
+        puff(cx + (PF[k][0] - 4) * s, cy + (PF[k][1] - 5) * s, PF[k][2] * 0.88f * s, PF[k][2] * 0.88f * s, rgba(255, 255, 255, 255), rgba(248, 251, 255, 255));
+}
+/* a glossy grass hill (green hill, blue sky: the era's desktop): a
+ * gradient, a shine along the crest, blades of grass on the skyline */
+static void hill(float cx, float cy, float rx, float ry, Col top, Col low, int blades) {
+    vellipse(cx, cy, rx, ry, top, low);
+    crescent(cx, cy, rx * 0.99f, ry * 0.95f, (float)M_PI * 1.08f, (float)M_PI * 1.92f, ry * 0.06f, rgba(255, 255, 255, 70), rgba(255, 255, 255, 70));
+    static SDL_Vertex v[3 * 400]; int nv = 0;
+    SDL_Color base = scol(top), tipa = scol(mixc(top, rgba(240, 255, 170, 255), 0.5f)), tipb = scol(mixc(top, low, 0.25f));
+    for (int i = 0; i < blades && nv + 3 <= 3 * 400; i++) {
+        float a = (float)M_PI * (1.0f + (i + 0.5f) / blades), ca = cosf(a), sa = sinf(a);
+        float bx = cx + ca * rx, by = cy + sa * ry;
+        if (bx < -20 || bx > SCREEN_W + 20 || by > SCREEN_H) continue;
+        float nx = ca / rx, ny = sa / ry, L = sqrtf(nx * nx + ny * ny); nx /= L; ny /= L;   /* outward normal */
+        float tx = -ny, ty = nx, h = 0.5f + 0.5f * sinf(i * 12.9898f) * sinf(i * 4.1414f);     /* h: a fixed pseudo-random 0..1 */
+        float len = (7 + 15 * h) * U, bw = 2.4f * U, lean = (h - 0.5f) * 12 * U;
+        v[nv++] = (SDL_Vertex){ { bx - tx * bw + nx * 2 * U, by - ty * bw + ny * 2 * U }, base, { 0, 0 } };
+        v[nv++] = (SDL_Vertex){ { bx + tx * bw + nx * 2 * U, by + ty * bw + ny * 2 * U }, base, { 0, 0 } };
+        v[nv++] = (SDL_Vertex){ { bx + nx * len + tx * lean, by + ny * len + ty * lean }, (i & 1) ? tipa : tipb, { 0, 0 } };
+    }
+    SDL_RenderGeometry(R, NULL, v, nv, NULL, 0);
+}
+/* tropical fish, glossy: kind 0 clownfish, 1 blue tang, 2 yellow tang;
+ * dir +1 swims right, -1 left */
+static void fish(float cx, float cy, float s, float dir, int kind) {
+    static const Uint8 FB[3][3][3] = { { { 255, 176, 70 }, { 236, 88, 0 }, { 255, 120, 10 } },
+                                       { { 80, 160, 255 }, { 10, 48, 170 }, { 255, 214, 0 } },
+                                       { { 255, 248, 130 }, { 238, 176, 0 }, { 255, 222, 40 } } };
+    Col b0 = rgba(FB[kind][0][0], FB[kind][0][1], FB[kind][0][2], 255), b1 = rgba(FB[kind][1][0], FB[kind][1][1], FB[kind][1][2], 255),
+        fin = rgba(FB[kind][2][0], FB[kind][2][1], FB[kind][2][2], 255), find = mixc(fin, BLACK_, 0.3f);
+    float rx = (kind == 2 ? 30 : 40) * s, ry = (kind == 2 ? 27 : 21) * s;
+    P2 t[3] = { { cx - dir * rx * 0.75f, cy }, { cx - dir * (rx + 24 * s), cy - 18 * s }, { cx - dir * (rx + 24 * s), cy + 18 * s } };
+    fan(cx - dir * (rx + 6 * s), cy, t, 3, fin, find);                                   /* tail */
+    P2 d[3] = { { cx - dir * rx * 0.55f, cy - ry * 0.7f }, { cx + dir * rx * 0.35f, cy - ry * 0.85f }, { cx - dir * rx * 0.45f, cy - ry - 13 * s } };
+    fan(cx - dir * rx * 0.2f, cy - ry * 0.9f, d, 3, fin, find);                          /* back fin */
+    P2 e[3] = { { cx - dir * rx * 0.5f, cy + ry * 0.7f }, { cx + dir * rx * 0.1f, cy + ry * 0.85f }, { cx - dir * rx * 0.4f, cy + ry + 9 * s } };
+    fan(cx - dir * rx * 0.25f, cy + ry * 0.9f, e, 3, fin, find);                         /* belly fin */
+    ball(cx, cy, rx, ry, dir * 0.15f, -0.45f, b0, b1);
+    if (kind == 0)                                                                       /* clownfish bands */
+        for (int k = 0; k < 3; k++) {
+            float ox = (k == 0 ? 0.45f : k == 1 ? -0.05f : -0.62f) * rx, h = ry * sqrtf(fmaxf(0.f, 1 - (ox / rx) * (ox / rx))) * 0.97f;
+            rball(cx + dir * ox, cy, 6.5f * s, h, 0, rgba(20, 16, 20, 255), rgba(20, 16, 20, 255));
+            rball(cx + dir * ox, cy, 4.2f * s, h * 0.93f, 0, rgba(255, 255, 255, 255), rgba(236, 240, 246, 255));
+        }
+    else if (kind == 1) {                                                                /* the tang's dark sweep */
+        P2 p[10]; float w[10];
+        for (int i = 0; i < 10; i++) { float u = i / 9.f; p[i].x = cx + dir * (0.5f - u) * rx * 1.5f; p[i].y = cy - ry * 0.3f + sinf(u * 3.1f) * ry * 0.35f; w[i] = ry * 0.28f * sinf((float)M_PI * fminf(1.f, u * 1.1f)); }
+        ribbon(p, w, 10, rgba(10, 14, 40, 210), rgba(10, 14, 40, 160));
+    }
+    vellipse(cx + dir * rx * 0.05f, cy - ry * 0.5f, rx * 0.68f, ry * 0.36f, rgba(255, 255, 255, 170), rgba(255, 255, 255, 0));   /* gloss */
+    float ex = cx + dir * rx * 0.6f, ey = cy - ry * 0.2f;
+    ball(ex, ey, 5.5f * s, 5.5f * s, 0, 0, rgba(255, 255, 255, 255), rgba(225, 228, 236, 255));
+    ball(ex + dir * 0.8f * s, ey, 3.2f * s, 3.2f * s, 0, 0, rgba(12, 12, 24, 255), rgba(12, 12, 24, 255));
+    ball(ex + dir * 0.2f * s, ey - 1.3f * s, 1.2f * s, 1.2f * s, 0, 0, rgba(255, 255, 255, 255), rgba(255, 255, 255, 255));
+}
+/* a dolphin seen from the side, dir +1 swims right: a body thick in the
+ * middle, a pale belly, a shine along the back, fins and flukes */
+static void dolphin(float cx, float cy, float s, float dir) {
+    enum { N = 26 };
+    static const float T[9] = { 0, 0.04f, 0.1f, 0.2f, 0.36f, 0.52f, 0.7f, 0.86f, 1 },
+                       WD[9] = { 0.1f, 0.13f, 0.32f, 0.45f, 0.48f, 0.42f, 0.26f, 0.12f, 0.08f };
+    P2 p[N], q[N]; float w[N], wq[N], nx[N], ny[N];
+    for (int i = 0; i < N; i++) {
+        float t = i / (N - 1.f); int k = 0;
+        p[i].x = cx + dir * (0.5f - t) * 205 * s;
+        p[i].y = cy - sinf((float)M_PI * t) * 20 * s + t * t * 26 * s;                 /* an arched back, the tail a little low */
+        while (k < 7 && t > T[k + 1]) k++;
+        float f = (t - T[k]) / (T[k + 1] - T[k]);
+        w[i] = (WD[k] + (WD[k + 1] - WD[k]) * (0.5f - 0.5f * cosf((float)M_PI * f))) * 118 * s;
+    }
+    for (int i = 0; i < N; i++) {                                                        /* the normal towards the belly */
+        int a = i ? i - 1 : i, b = i < N - 1 ? i + 1 : i;
+        float dx = p[b].x - p[a].x, dy = p[b].y - p[a].y, L = sqrtf(dx * dx + dy * dy);
+        nx[i] = -dy / L; ny[i] = dx / L; if (ny[i] < 0) { nx[i] = -nx[i]; ny[i] = -ny[i]; }
+    }
+    Col back = rgba(62, 112, 178, 255), mid = rgba(104, 156, 214, 255), belly = rgba(228, 240, 250, 255);
+    /* back fin, behind the body: curved back like a hook */
+    { float bx = p[15].x - p[14].x, by = p[15].y - p[14].y, L = sqrtf(bx * bx + by * by); bx /= L; by /= L;
+      #define UPB(i, up, bk) { p[i].x - nx[i] * (w[i] * 0.5f + (up) * s) + bx * (bk) * s, p[i].y - ny[i] * (w[i] * 0.5f + (up) * s) + by * (bk) * s }
+      P2 f[6] = { UPB(10, -6, 0), UPB(11, 12, 0), UPB(13, 26, 4), UPB(15, 34, 18), UPB(15, 14, 4), UPB(16, -6, 0) };
+      #undef UPB
+      fan((f[0].x + f[5].x) / 2, (f[0].y + f[5].y) / 2, f, 6, back, mixc(back, BLACK_, 0.25f)); }
+    /* flukes */
+    { float ex = p[N - 1].x, ey = p[N - 1].y, bx = ex - p[N - 2].x, by = ey - p[N - 2].y, L = sqrtf(bx * bx + by * by); bx /= L; by /= L;
+      float mx = -by, my = bx;
+      P2 f[5] = { { ex + mx * 4 * s, ey + my * 4 * s }, { ex + bx * 32 * s + mx * 30 * s, ey + by * 32 * s + my * 30 * s },
+                  { ex + bx * 16 * s, ey + by * 16 * s },
+                  { ex + bx * 32 * s - mx * 30 * s, ey + by * 32 * s - my * 30 * s }, { ex - mx * 4 * s, ey - my * 4 * s } };
+      fan(ex + bx * 8 * s, ey + by * 8 * s, f, 5, mid, back); }
+    ribbon(p, w, N, mid, back);                                                          /* body */
+    ball(p[0].x, p[0].y, w[0] * 0.5f, w[0] * 0.5f, 0, 0, mid, mid);                     /* a round nose */
+    for (int i = 0; i < N; i++) { q[i].x = p[i].x + nx[i] * w[i] * 0.22f; q[i].y = p[i].y + ny[i] * w[i] * 0.22f; wq[i] = w[i] * 0.52f; }
+    ribbon(q, wq, N, belly, rgba(186, 208, 232, 255));                                   /* belly */
+    for (int i = 0; i < N; i++) { q[i].x = p[i].x - nx[i] * w[i] * 0.3f; q[i].y = p[i].y - ny[i] * w[i] * 0.3f; wq[i] = w[i] * 0.1f; }
+    ribbon(q, wq, N, rgba(255, 255, 255, 150), rgba(255, 255, 255, 30));                 /* shine along the back */
+    /* the flipper, in front */
+    { P2 f[3] = { { p[7].x + nx[7] * w[7] * 0.15f, p[7].y + ny[7] * w[7] * 0.15f },
+                  { p[11].x + nx[11] * (w[11] * 0.5f + 24 * s), p[11].y + ny[11] * (w[11] * 0.5f + 24 * s) },
+                  { p[9].x + nx[9] * w[9] * 0.2f, p[9].y + ny[9] * w[9] * 0.2f } };
+      fan(p[8].x + nx[8] * w[8] * 0.3f, p[8].y + ny[8] * w[8] * 0.3f, f, 3, mid, back); }
+    ball(p[3].x - nx[3] * w[3] * 0.08f, p[3].y - ny[3] * w[3] * 0.08f, 3.4f * s, 3.4f * s, 0, 0, rgba(16, 24, 40, 255), rgba(16, 24, 40, 255));   /* eye */
+    line2(p[0].x + nx[0] * w[0] * 0.15f, p[0].y + ny[0] * w[0] * 0.15f, p[2].x + nx[2] * w[2] * 0.2f, p[2].y + ny[2] * w[2] * 0.2f, 1.6f * s, rgba(40, 70, 110, 150));   /* mouth */
+}
+/* branching coral: rounded fingers from one root */
+static void coral(float x, float y, float s, Col c) {
+    static const float A[6] = { -2.45f, -2.05f, -1.72f, -1.4f, -1.05f, -0.7f }, L[6] = { 46, 68, 82, 74, 60, 42 };
+    Col hi = mixc(c, WHITE_, 0.45f), lo = mixc(c, BLACK_, 0.28f);
+    for (int k = 0; k < 6; k++) {
+        float x1 = x + cosf(A[k]) * L[k] * s, y1 = y + sinf(A[k]) * L[k] * s;
+        blob(x, y, x1, y1, 8 * s, hi, lo);
+        ball(x1, y1, 9.5f * s, 9.5f * s, -0.3f, -0.45f, hi, c);
+    }
+}
+/* the palette's veil over a fixed-colour scene. A light palette: a faint
+ * frost of its background. A dark one (NEON NIGHT): night falls -- the scene
+ * is multiplied by the palette's hue (so it keeps its contrast and colour,
+ * where a dark veil would only grey it), then a light veil. */
+static void tint(void) {
+    if (lum(BG) < 0.3f) {
+        int m = BG.r > BG.g ? BG.r : BG.g; if (BG.b > m) m = BG.b; if (m < 1) m = 1;
+        float k = 150.f / m;                                             /* the hue at full strength, then 40 % white */
+        col(mixc(rgba((int)(BG.r * k), (int)(BG.g * k), (int)(BG.b * k), 255), WHITE_, 0.4f));
+        SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_MOD); fill(0, 0, SCREEN_W, SCREEN_H);
+        SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND);
+        cola(BG, 70);
+    } else cola(BG, 45);
+    fill(0, 0, SCREEN_W, SCREEN_H);
+}
+
+/* BEACH: a tropical lagoon -- deep blue sky, a sun with a lens flare,
+ * clouds, a turquoise sea glittering, white sand, a palm, glass bubbles */
+static void scene_beach(void) {
+    const float W = SCREEN_W, H = SCREEN_H, hz = H * 0.5f, shore = H * 0.75f, sx = X(0.8f), sy = Y(0.14f);
+    grad(0, 0, (int)W, (int)(hz * 0.55f) + 1, rgba(0, 78, 210, 255), rgba(24, 146, 246, 255));
+    grad(0, (int)(hz * 0.55f), (int)W, (int)(hz * 0.45f) + 1, rgba(24, 146, 246, 255), rgba(196, 238, 255, 255));
+    sun(sx, sy, U);
+    cloud(X(0.2f), Y(0.17f), 0.95f * U); cloud(X(0.52f), Y(0.38f), 0.55f * U); cloud(X(1.0f), Y(0.4f), 0.5f * U);
+    /* a green island on the horizon */
+    vellipse(X(0.12f), hz + 4 * U, 150 * U, 34 * U, rgba(90, 190, 70, 255), rgba(20, 100, 40, 255));
+    /* the sea: deep blue at the horizon, turquoise, then the lagoon over the sand */
+    grad(0, (int)hz, (int)W, (int)((shore - hz) * 0.55f) + 1, rgba(0, 92, 196, 255), rgba(0, 176, 214, 255));
+    grad(0, (int)(hz + (shore - hz) * 0.55f), (int)W, (int)((shore - hz) * 0.45f) + 1, rgba(0, 176, 214, 255), rgba(70, 232, 222, 255));
+    grad(0, (int)hz, (int)W, (int)(6 * U), rgba(220, 245, 255, 200), rgba(220, 245, 255, 0));    /* haze on the horizon */
+    add_on(1);
+    glow(sx, hz + 40 * U, 150 * U, 40 * U, rgba(255, 255, 220, 120));                            /* the sun on the water */
+    add_on(0);
+    for (int i = 0; i < 12; i++) {
+        float y = hz + (8 + i * i * 1.6f) * U, x = sx + ((i * 53) % 37 - 18) * 3 * U;
+        sparkle(x, y, (10 + (i % 4) * 5) * U, 200);
+    }
+    /* sand, a wet band, the foam line with a glow */
+    grad(0, (int)shore, (int)W, (int)(H - shore) + 1, rgba(255, 246, 216, 255), rgba(246, 224, 172, 255));
+    grad(0, (int)shore, (int)W, (int)(16 * U), rgba(150, 210, 200, 170), rgba(150, 210, 200, 0));
+    {
+        P2 f[MAXPTS]; float fw[MAXPTS]; int n = 48;
+        for (int i = 0; i < n; i++) { f[i].x = W * i / (n - 1); f[i].y = shore + 2 * U + sinf(i * 0.9f) * 3 * U; fw[i] = (7 + 3 * sinf(i * 1.7f)) * U; }
+        add_on(1); glow(X(0.5f), shore, W * 0.7f, 22 * U, rgba(255, 255, 255, 90)); add_on(0);
+        ribbon(f, fw, n, rgba(255, 255, 255, 240), rgba(255, 255, 255, 240));
+    }
+    /* palm: a curved trunk with rings, glossy fronds, coconuts */
+    float bx = W * 0.1f, by = H * 1.0f, tx = 0, ty = 0;
+    {
+        P2 t[14]; float tw[14];
+        for (int i = 0; i < 14; i++) { float s = i / 13.f; t[i].x = bx + s * s * 120 * U + s * 20 * U; t[i].y = by - s * H * 0.56f; tw[i] = (34 - 16 * s) * U; }
+        ribbon(t, tw, 14, rgba(150, 104, 58, 255), rgba(196, 150, 94, 255));
+        for (int i = 1; i < 13; i++) {
+            float dx = t[i + 1].x - t[i - 1].x, dy = t[i + 1].y - t[i - 1].y, L = sqrtf(dx * dx + dy * dy), nx = -dy / L * tw[i] / 2, ny = dx / L * tw[i] / 2;
+            line2(t[i].x - nx, t[i].y - ny, t[i].x + nx, t[i].y + ny, 2.5f * U, rgba(110, 72, 38, 140));
+        }
+        for (int i = 0; i < 14; i++) { t[i].x -= tw[i] * 0.22f; tw[i] *= 0.18f; }
+        ribbon(t, tw, 14, rgba(255, 230, 180, 90), rgba(255, 240, 200, 120));          /* the lit side */
+        tx = t[13].x + 3 * U; ty = t[13].y;
+    }
+    static const float FA[7] = { -2.9f, -2.3f, -1.75f, -1.2f, -0.6f, -0.05f, 0.45f }, FL[7] = { 150, 170, 120, 140, 175, 160, 120 };
+    for (int k = 0; k < 7; k++) {
+        P2 l[16]; float lw[16], mw[16]; float L = FL[k] * U;
+        for (int j = 0; j < 16; j++) {
+            float s = j / 15.f;
+            l[j].x = tx + cosf(FA[k]) * L * s; l[j].y = ty + sinf(FA[k]) * L * s + 70 * U * s * s;
+            lw[j] = 36 * U * powf(fmaxf(0.f, sinf((float)M_PI * (0.08f + 0.92f * s))), 0.7f);   /* fmaxf: sinf(pi) is a hair below 0 -> NaN */
+            mw[j] = 3 * U * (1 - s);
+        }
+        ribbon(l, lw, 16, rgba(20, 140, 52, 255), rgba(130, 226, 70, 255));
+        ribbon(l, mw, 16, rgba(220, 255, 150, 200), rgba(220, 255, 150, 60));            /* the shiny midrib */
+    }
+    for (int k = 0; k < 3; k++) ball(tx + (k - 1) * 14 * U, ty + (10 + (k & 1) * 8) * U, 11 * U, 11 * U, -0.3f, -0.45f, rgba(176, 124, 70, 255), rgba(92, 56, 26, 255));
+    /* glass bubbles drifting over the sea */
+    static const float BX[8] = { 0.6f, 0.68f, 0.9f, 0.47f, 0.82f, 0.4f, 0.95f, 0.74f }, BY[8] = { 0.62f, 0.5f, 0.6f, 0.8f, 0.86f, 0.24f, 0.28f, 0.71f },
+                       BR[8] = { 34, 16, 48, 22, 30, 14, 20, 12 };
+    for (int b = 0; b < 8; b++) aero_bubble(X(BX[b]), Y(BY[b]), BR[b] * U, rgba(150, 236, 255, 255));
+    flare(sx, sy);
+    tint();
+}
+/* UNDERWATER: a bright reef -- the surface glowing above, god rays, white
+ * sand with caustics, coral, sea grass, tropical fish, a dolphin, bubbles */
+static void scene_underwater(void) {
+    const float W = SCREEN_W, H = SCREEN_H, sx = X(0.62f);
+    grad(0, 0, (int)W, (int)(H * 0.45f) + 1, rgba(60, 222, 250, 255), rgba(0, 150, 226, 255));
+    grad(0, (int)(H * 0.45f), (int)W, (int)(H * 0.55f) + 1, rgba(0, 150, 226, 255), rgba(0, 62, 170, 255));
+    /* the surface seen from below: bright and rippled */
+    grad(0, 0, (int)W, (int)(56 * U), rgba(235, 255, 255, 230), rgba(150, 240, 255, 0));
+    for (int k = 0; k < 4; k++) {
+        P2 f[MAXPTS]; float fw[MAXPTS]; int n = 48;
+        for (int i = 0; i < n; i++) { f[i].x = W * i / (n - 1); f[i].y = (6 + k * 12) * U + sinf(i * 0.6f + k * 2.1f) * 4 * U; fw[i] = (3.5f - k * 0.7f) * U * (0.6f + 0.4f * sinf(i * 1.3f + k)); }
+        ribbon(f, fw, n, rgba(255, 255, 255, 150 - 30 * k), rgba(255, 255, 255, 150 - 30 * k));
+    }
+    /* the sun through the surface, and its rays fanning down */
+    add_on(1);
+    glow(sx, 0, 400 * U, 260 * U, rgba(255, 255, 225, 150));
+    for (int i = 0; i < 9; i++) {
+        float f = (i - 4) / 4.f, w0 = (14 + 12 * (i % 3)) * U, xb = sx + f * W * 0.75f, w1 = w0 * 3;
+        SDL_Vertex v[4] = { { { sx + f * 40 * U - w0, 0 }, { 255, 255, 240, 70 }, { 0, 0 } }, { { sx + f * 40 * U + w0, 0 }, { 255, 255, 240, 70 }, { 0, 0 } },
+                            { { xb + w1, H * 0.92f }, { 255, 255, 240, 0 }, { 0, 0 } }, { { xb - w1, H * 0.92f }, { 255, 255, 240, 0 }, { 0, 0 } } };
+        static const int id[6] = { 0, 1, 2, 0, 2, 3 };
+        SDL_RenderGeometry(R, NULL, v, 4, id, 6);
+    }
+    add_on(0);
+    /* white sand: two dunes, light caustics on them */
+    vellipse(W * 0.25f, H * 1.07f, 440 * U, 130 * U, rgba(255, 248, 214, 255), rgba(150, 140, 110, 255));
+    vellipse(W * 0.86f, H * 1.09f, 340 * U, 118 * U, rgba(250, 240, 204, 255), rgba(146, 136, 106, 255));
+    add_on(1);
+    for (int k = 0; k < 6; k++) {
+        P2 f[MAXPTS]; float fw[MAXPTS]; int n = 40;
+        for (int i = 0; i < n; i++) { f[i].x = W * i / (n - 1); f[i].y = H * (0.9f + k * 0.018f) + sinf(i * 0.9f + k * 1.7f) * 6 * U; fw[i] = 2.2f * U * fmaxf(0.f, sinf(i * 0.45f + k)); }
+        ribbon(f, fw, n, rgba(255, 255, 230, 70), rgba(255, 255, 230, 70));
+    }
+    add_on(0);
+    /* sea grass, coral */
+    static const float SX[7] = { 0.04f, 0.08f, 0.13f, 0.66f, 0.9f, 0.94f, 0.98f }, SH[7] = { 0.4f, 0.3f, 0.22f, 0.2f, 0.34f, 0.42f, 0.28f };
+    for (int k = 0; k < 7; k++) {
+        P2 q[18]; float qw[18];
+        for (int j = 0; j < 18; j++) { float s = j / 17.f; q[j].x = X(SX[k]) + sinf(s * 5 + k * 1.3f) * 16 * U * s; q[j].y = H * 1.0f - s * H * SH[k]; qw[j] = (15 - 10 * s) * U; }
+        ribbon(q, qw, 18, rgba(20, 130, 60, 255), rgba(150, 236, 80, 255));
+    }
+    coral(X(0.22f), Y(0.95f), 1.1f * U, rgba(255, 96, 150, 255));
+    coral(X(0.78f), Y(0.96f), 0.9f * U, rgba(255, 140, 50, 255));
+    coral(X(0.36f), Y(0.98f), 0.6f * U, rgba(176, 100, 236, 255));
+    ball(X(0.56f), Y(0.97f), 46 * U, 30 * U, -0.2f, -0.6f, rgba(255, 220, 120, 255), rgba(214, 120, 40, 255));   /* a round sponge */
+    /* fish and a dolphin */
+    dolphin(X(0.42f), Y(0.36f), 1.15f * U, 1);
+    fish(X(0.8f), Y(0.56f), 1.0f * U, -1, 0);
+    fish(X(0.2f), Y(0.6f), 0.9f * U, 1, 1);
+    fish(X(0.6f), Y(0.74f), 0.75f * U, -1, 2);
+    fish(X(0.88f), Y(0.3f), 0.6f * U, -1, 2);
+    /* glass bubbles rising in streams */
+    static const float BCX[3] = { 0.12f, 0.5f, 0.9f };
+    for (int c = 0; c < 3; c++)
+        for (int i = 0; i < 6; i++) {
+            float r = (26 - i * 3.2f) * U * (c == 1 ? 0.8f : 1), x = X(BCX[c]) + sinf(i * 1.9f + c) * 14 * U, y = H * (0.86f - i * 0.13f) - c * 24 * U;
+            aero_bubble(x, y, r, rgba(170, 240, 255, 255));
+        }
+    tint();
+}
+/* SMILEY: a glossy smiley in sunglasses giving a thumbs up, on a green hill
+ * under a deep blue sky with a sun, a lens flare, clouds and bubbles */
+static void scene_smiley(void) {
+    const float W = SCREEN_W, H = SCREEN_H, sx = X(0.14f), sy = Y(0.12f);
+    grad(0, 0, (int)W, (int)(H * 0.38f) + 1, rgba(0, 80, 212, 255), rgba(30, 152, 246, 255));
+    grad(0, (int)(H * 0.38f), (int)W, (int)(H * 0.4f) + 1, rgba(30, 152, 246, 255), rgba(200, 240, 255, 255));
+    sun(sx, sy, 0.9f * U);
+    cloud(X(0.5f), Y(0.18f), 0.8f * U); cloud(X(0.95f), Y(0.1f), 0.55f * U); cloud(X(0.14f), Y(0.5f), 0.5f * U);
+    hill(X(0.12f), Y(0.86f) + 330 * U, 640 * U, 330 * U, rgba(120, 214, 60, 255), rgba(10, 90, 20, 255), 160);
+    hill(X(0.82f), Y(0.74f) + 420 * U, 700 * U, 420 * U, rgba(150, 232, 66, 255), rgba(14, 100, 22, 255), 200);
+    static const float BX[6] = { 0.32f, 0.4f, 0.25f, 0.92f, 0.46f, 0.06f }, BY[6] = { 0.34f, 0.5f, 0.68f, 0.34f, 0.26f, 0.3f }, BR[6] = { 30, 16, 22, 18, 10, 14 };
+    for (int b = 0; b < 6; b++) aero_bubble(X(BX[b]), Y(BY[b]), BR[b] * U, rgba(170, 236, 255, 255));
+    /* the smiley: jelly yellow, lit from above, a glossy cap */
+    const float r = 150 * U, cx = X(0.68f), cy = Y(0.5f);
+    P2 p[MAXPTS];
+    puff(cx + 0.05f * r, cy + 1.0f * r, 0.85f * r, 0.13f * r, rgba(0, 60, 0, 130), rgba(0, 60, 0, 60));      /* shadow on the grass */
+    ball(cx, cy, r, r, 0, -0.35f, rgba(255, 240, 80, 255), rgba(246, 146, 0, 255));
+    { static const float t[3] = { 0, 0.82f, 1 }; Col c[3] = { rgba(200, 90, 0, 0), rgba(200, 90, 0, 0), rgba(200, 90, 0, 120) }; radial(cx, cy, r, r, 0, t, c, 3); }
+    crescent(cx, cy, 0.9f * r, 0.9f * r, (float)M_PI * 0.2f, (float)M_PI * 0.8f, 0.1f * r, rgba(255, 240, 150, 80), rgba(255, 240, 150, 80));   /* light bouncing up */
+    ball(cx - 0.6f * r, cy + 0.2f * r, 0.17f * r, 0.11f * r, 0, 0, rgba(255, 110, 80, 120), rgba(255, 110, 80, 0));   /* cheeks */
+    ball(cx + 0.6f * r, cy + 0.2f * r, 0.17f * r, 0.11f * r, 0, 0, rgba(255, 110, 80, 120), rgba(255, 110, 80, 0));
+    vellipse(cx, cy - 0.68f * r, 0.56f * r, 0.25f * r, rgba(255, 255, 255, 215), rgba(255, 255, 255, 0));   /* the gloss */
+    {   /* the grin: an open mouth, teeth, a tongue */
+        float mx = cx, my = cy + 0.08f * r, rx = 0.55f * r, ry = 0.48f * r; int n = 0;
+        for (int i = 0; i <= 30; i++) { float a = 0.2f + (float)(M_PI - 0.4) * i / 30; p[n].x = mx + rx * cosf(a); p[n].y = my + ry * sinf(a); n++; }
+        fan(mx, my + 0.3f * r, p, n, rgba(150, 40, 30, 255), rgba(90, 20, 14, 255));
+        float ax = rx * cosf(0.2f), ay = my + ry * sinf(0.2f), bx2 = rx * cosf(0.48f), by2 = ay + 0.11f * r;
+        P2 t[4] = { { mx - ax, ay }, { mx + ax, ay }, { mx + bx2, by2 }, { mx - bx2, by2 } };
+        fan(mx, (ay + by2) / 2, t, 4, rgba(255, 255, 255, 255), rgba(225, 225, 230, 255));
+        ball(mx, my + 0.4f * r, 0.2f * r, 0.08f * r, 0, -0.3f, rgba(255, 130, 140, 255), rgba(210, 70, 80, 255));
+    }
+    /* sunglasses: glossy black with the sky in them */
+    for (int s = -1; s <= 1; s += 2) {
+        float lx = cx + s * 0.36f * r, ly = cy - 0.2f * r;
+        rball(lx, ly, 0.37f * r, 0.26f * r, s * 0.1f, rgba(24, 24, 30, 255), rgba(6, 6, 10, 255));
+        P2 q[40]; ellipse_pts(q, lx, ly, 0.32f * r, 0.21f * r, s * 0.1f, 40);
+        fan(lx, ly + 0.08f * r, q, 40, rgba(30, 40, 70, 255), rgba(8, 10, 20, 255));
+        vellipse(lx, ly - 0.08f * r, 0.27f * r, 0.12f * r, rgba(140, 200, 255, 200), rgba(40, 90, 200, 20));   /* the sky, reflected */
+        line2(lx - 0.2f * r, ly + 0.08f * r, lx - 0.06f * r, ly - 0.14f * r, 0.05f * r, rgba(255, 255, 255, 170));
+        line2(lx - 0.07f * r, ly + 0.11f * r, lx + 0.02f * r, ly - 0.01f * r, 0.03f * r, rgba(255, 255, 255, 120));
+        line2(cx + s * 0.7f * r, cy - 0.3f * r, cx + s * 0.97f * r, cy - 0.2f * r, 0.06f * r, rgba(14, 14, 20, 255));   /* arm */
+    }
+    {
+        P2 b[9]; float bw[9];
+        for (int i = 0; i < 9; i++) { float s2 = i / 8.f; b[i].x = cx - 0.72f * r + 1.44f * r * s2; b[i].y = cy - 0.42f * r - sinf((float)M_PI * s2) * 0.04f * r; bw[i] = 0.07f * r; }
+        ribbon(b, bw, 9, rgba(14, 14, 20, 255), rgba(14, 14, 20, 255));
+        for (int i = 0; i < 9; i++) { b[i].y -= 0.012f * r; bw[i] = 0.018f * r; }
+        ribbon(b, bw, 9, rgba(255, 255, 255, 90), rgba(255, 255, 255, 30));              /* shine on the frame */
+    }
+    /* thumbs up, the same jelly: a fist, four curled fingers, the thumb, a white cuff */
+    {
+        const float h = 0.62f * r, hx = cx - 0.98f * r, hy = cy + 0.5f * r;
+        Col sk0 = rgba(255, 238, 96, 255), sk1 = rgba(236, 146, 8, 255), ln = rgba(196, 110, 0, 255);
+        ball(hx, hy, 0.44f * h, 0.38f * h, -0.3f, -0.45f, sk0, sk1);
+        for (int k = 0; k < 4; k++) {
+            float fy = hy - 0.21f * h + k * 0.17f * h;
+            blob(hx - 0.02f * h, fy, hx + 0.36f * h, fy, 0.1f * h, ln, ln);
+            blob(hx - 0.02f * h, fy, hx + 0.36f * h, fy, 0.085f * h, sk0, sk1);
+            line2(hx + 0.04f * h, fy - 0.04f * h, hx + 0.28f * h, fy - 0.04f * h, 0.03f * h, rgba(255, 255, 255, 140));   /* shine */
+        }
+        blob(hx - 0.16f * h, hy - 0.22f * h, hx - 0.1f * h, hy - 0.86f * h, 0.155f * h, ln, ln);
+        blob(hx - 0.16f * h, hy - 0.22f * h, hx - 0.1f * h, hy - 0.86f * h, 0.14f * h, sk0, sk1);
+        line2(hx - 0.2f * h, hy - 0.32f * h, hx - 0.16f * h, hy - 0.8f * h, 0.045f * h, rgba(255, 255, 255, 150));   /* shine */
+        rball(hx - 0.1f * h, hy - 0.88f * h, 0.07f * h, 0.05f * h, -0.1f, rgba(255, 246, 200, 220), rgba(255, 246, 200, 60));   /* thumbnail */
+        blob(hx - 0.32f * h, hy + 0.42f * h, hx + 0.26f * h, hy + 0.42f * h, 0.14f * h, rgba(255, 255, 255, 255), rgba(200, 210, 224, 255));   /* cuff */
+    }
+    sparkle(cx + 0.62f * r, cy - 0.72f * r, 34 * U, 230);
+    sparkle(cx - 0.9f * r, cy - 0.5f * r, 20 * U, 200);
+    flare(sx, sy);
+    tint();
+}
+
+static void backdrop_paint(void) {
+    switch (g_set.backdrop) {
+    case BACKDROP_GRADIENT:   scene_gradient(); break;
+    case BACKDROP_BUBBLES:    scene_bubbles(); break;
+    case BACKDROP_BEACH:      scene_beach(); break;
+    case BACKDROP_UNDERWATER: scene_underwater(); break;
+    case BACKDROP_SMILEY:     scene_smiley(); break;
+    default:                  scene_pills(); break;
+    }
+}
+static SDL_Texture *g_bd_tex;            /* the painted background, SCREEN_W x SCREEN_H */
+static SDL_Renderer *g_bd_r;
+static int g_bd_key = -1, g_bd_w, g_bd_h, g_bd_fail;
+void ui_backdrop_lost(void) { g_bd_key = -1; }   /* SDL_RENDER_TARGETS_RESET: paint it again */
+
+static int g_halo;                       /* text gets a halo this frame (see text()) */
+
 /* a whole-screen background */
 static void backdrop(void) {
+    g_halo = STYLE == STYLE_GLOSS && g_set.backdrop >= BACKDROP_BEACH;    /* the busy scenes: text gets a halo */
     if (STYLE == STYLE_GLOSS) {
-        Col top = mixc(BG, BLACK_, 0.18f), bot = mixc(BG, WHITE_, 0.55f);
-        grad(0, 0, SCREEN_W, SCREEN_H, top, bot);
-        /* a few soft bubbles, fixed places */
-        static const float BX[6] = { 0.08f, 0.9f, 0.82f, 0.15f, 0.5f, 0.68f }, BY[6] = { 0.85f, 0.15f, 0.78f, 0.3f, 0.92f, 0.45f }, BR[6] = { 40, 28, 54, 18, 24, 14 };
-        for (int b = 0; b < 6; b++) {
-            float cx = BX[b] * SCREEN_W, cy = BY[b] * SCREEN_H, r = BR[b] * SCREEN_H / 720.f;
-            SDL_Vertex v[26]; int idx[72], ni = 0;
-            v[0] = (SDL_Vertex){ { cx - r * 0.3f, cy - r * 0.3f }, { 255, 255, 255, 70 }, { 0, 0 } };
-            for (int i = 0; i <= 24; i++) {
-                float a = (float)(i * 2 * M_PI / 24);
-                v[i + 1] = (SDL_Vertex){ { cx + r * cosf(a), cy + r * sinf(a) }, { 255, 255, 255, 14 }, { 0, 0 } };
-                if (i < 24) { idx[ni++] = 0; idx[ni++] = i + 1; idx[ni++] = i + 2; }
-            }
-            SDL_RenderGeometry(R, NULL, v, 26, idx, ni);
+        int key = g_skin_gen * NBACKDROPS + g_set.backdrop;
+        if (g_bd_r != R || g_bd_w != SCREEN_W || g_bd_h != SCREEN_H) {      /* new renderer or size: a new texture */
+            if (g_bd_tex && g_bd_r == R) SDL_DestroyTexture(g_bd_tex);   /* (another renderer's texture died with it) */
+            g_bd_tex = NULL; g_bd_r = R; g_bd_w = SCREEN_W; g_bd_h = SCREEN_H; g_bd_key = -1; g_bd_fail = 0;
         }
+        if (!g_bd_tex && !g_bd_fail) {
+            g_bd_tex = SDL_RenderTargetSupported(R) ? SDL_CreateTexture(R, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, SCREEN_W, SCREEN_H) : NULL;
+            if (g_bd_tex) SDL_SetTextureBlendMode(g_bd_tex, SDL_BLENDMODE_NONE);   /* opaque: the cheapest copy */
+            else g_bd_fail = 1;
+        }
+        if (!g_bd_tex) { backdrop_paint(); return; }                    /* no render targets: paint every frame */
+        if (key != g_bd_key) {
+            SDL_Texture *was = SDL_GetRenderTarget(R);
+            if (SDL_SetRenderTarget(R, g_bd_tex) == 0) {
+                col(BG); SDL_RenderClear(R);
+                backdrop_paint();
+                SDL_SetRenderTarget(R, was);
+                g_bd_key = key;
+            } else { SDL_DestroyTexture(g_bd_tex); g_bd_tex = NULL; g_bd_fail = 1; backdrop_paint(); return; }
+        }
+        SDL_RenderCopy(R, g_bd_tex, NULL, NULL);
     } else if (STYLE == STYLE_BEVEL) { col(PANEL); fill(0, 0, SCREEN_W, SCREEN_H); }   /* a window face; the desk shows behind the waveforms */
     else { col(BG); fill(0, 0, SCREEN_W, SCREEN_H); }
 }
@@ -200,6 +966,12 @@ static SDL_Texture *g_atlas;
 /* layout sizes that follow the screen (set in ui_init) */
 #define RING_MAX 4096           /* wide layouts: 2 x width + 3 columns at +100 % */
 static int g_ring = 2048, g_wave_h = 150, g_edwave_h = 270, g_dw = 228;
+/* Compact layout for short screens (480x320 and alike, drawn at 720x480):
+ * slimmer deck headers and mixer, no hint lines on the deck screen (hold
+ * SELECT to see them), no drift check in the grid editor. */
+static int g_compact, g_hints_on = 1;
+#define HDR_H   (g_compact ? 56 : 74)
+#define MIX_H   (g_compact ? 92 : 116)
 #define RING      g_ring
 #define WAVE_H    g_wave_h       /* deck waveforms: (height - 420) / 2, 150 at 720 */
 #define ED_WAVE_H g_edwave_h     /* grid editor: 270 + (height - 720) */
@@ -216,11 +988,14 @@ static void textures_reset(void);
 int ui_init(SDL_Renderer *r) {
     R = r;
     g_ring = SCREEN_W * 2 + 3 <= 2048 ? 2048 : RING_MAX;
-    g_wave_h = (SCREEN_H - 420) / 2;
-    g_edwave_h = 270 + (SCREEN_H - 720);
+    g_compact = SCREEN_H < 560;
+    /* fixed rows: 2 headers, 2 overviews, phase row, mixer, hint bar */
+    g_hints_on = g_set.lay_hints;
+    g_wave_h = (SCREEN_H - (HDR_H + 2) - 36 - 2 - 28 - 4 - 34 - (HDR_H + 4) - MIX_H - (g_hints_on ? 46 : 0)) / 2;   /* 150 at 720 */
+    g_edwave_h = g_compact ? SCREEN_H - 112 - 44 - 46 : 270 + (SCREEN_H - 720);
     g_dw = (SCREEN_W - 36) / 3;
     if (g_ui.zoom <= 0) g_ui.zoom = 6.f;
-    if (g_skin < 0) ui_apply_skin(0);
+    if (g_skin < 0) ui_apply_look();
     textures_reset();
     unsigned char *bmp = calloc(ATLAS * ATLAS, 1);
     stbtt_pack_context pc;
@@ -306,7 +1081,7 @@ static void text_flush(void) {
 }
 
 /* draws s with its top-left at (x, y); returns the advance */
-static float text(int font, int px, float x, float y, Col c, const char *s) {
+static float text_quads(int font, int px, float x, float y, Col c, const char *s) {
     FontSize *fs = &g_fs[font][size_idx(px)];
     float x0 = x, base = y + fs->ascent;
     const float ia = 1.f / ATLAS;
@@ -329,6 +1104,18 @@ static float text(int font, int px, float x, float y, Col c, const char *s) {
     return x - x0;
 }
 
+/* Text over a busy background (BEACH, UNDERWATER, SMILEY: backdrop() turns
+ * g_halo on) gets a soft halo of the palette's background, as Vista put a
+ * glow behind title text on glass: four offset copies queued in the same
+ * batch, so no extra draw calls. */
+static float text(int font, int px, float x, float y, Col c, const char *s) {
+    if (g_halo) {
+        static const float O[4][2] = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } };
+        Col h = BG; h.a = (Uint8)(150 * c.a / 255);
+        for (int k = 0; k < 4; k++) text_quads(font, px, x + O[k][0], y + O[k][1], h, s);
+    }
+    return text_quads(font, px, x, y, c, s);
+}
 static void text_r(int font, int px, float xr, float y, Col c, const char *s) { text(font, px, xr - text_w(font, px, s), y, c, s); }
 static void text_c(int font, int px, float xc, float y, Col c, const char *s) { text(font, px, xc - text_w(font, px, s) / 2, y, c, s); }
 
@@ -417,6 +1204,25 @@ static void wave_column(Uint32 *p, int pitch, int h, int cy, int half, const uin
     }
 }
 
+/* Stem lanes: the waveform split in four rows, top to bottom vocals, drums,
+ * bass, other -- each row its stem's level, mirrored around the row's centre.
+ * Colours come from the skin: bass the low band's, drums the mid's, vocals
+ * the high's, other the HPF colour. A muted stem's row turns grey. */
+static Col lane_col(int st) { return st == STEM_VOC ? W_HIGH : st == STEM_DRM ? W_MID : st == STEM_BAS ? W_LOW : HPFC; }
+static void lane_column(Uint32 *p, int pitch, int h, const uint8_t lv[NSTEMS], int muted) {
+    Uint32 cb = argb(BG), cl = argb(LINE);
+    for (int st = 0; st < NSTEMS; st++) {
+        int y0 = h * st / NSTEMS, y1 = h * (st + 1) / NSTEMS, lh = y1 - y0, cy = y0 + lh / 2;
+        int half = lh / 2 - 1; if (half < 1) half = 1;
+        int a = lv[st] * half / 255;
+        Uint32 c = (muted >> st & 1) ? cl : argb(lane_col(st));
+        for (int y = y0; y < y1; y++) {
+            int d = y > cy ? y - cy : cy - y;
+            p[y * pitch] = d <= a && lv[st] > 6 ? c : (y == y0 && st ? cl : cb);
+        }
+    }
+}
+
 /* ---- GPU caches ---------------------------------------------------------
  * The scrolling waveforms live in a ring texture per deck, indexed by
  * absolute pixel column at the current zoom. A frame only computes the few
@@ -433,6 +1239,7 @@ typedef struct {
     int     comp[RING_MAX];      /* wave columns available when computed */
     uint8_t dirty[RING_MAX];
     const Track *t; float zoom; int gen;
+    int lanes;                   /* -1 the 3-band waveform, else stem lanes (bits: muted stems) */
 } WaveRing;
 static WaveRing g_wr[3];         /* deck A, deck B, grid editor */
 
@@ -448,8 +1255,9 @@ static void textures_reset(void) {
         WaveRing *w = &g_wr[k];
         if (w->tex) SDL_DestroyTexture(w->tex);
         if (g_ovt[k].tex) SDL_DestroyTexture(g_ovt[k].tex);
-        w->h = k == 2 ? ED_WAVE_H : WAVE_H;
-        if (!w->px) w->px = calloc((size_t)w->h * RING, sizeof(Uint32));
+        int nh = k == 2 ? ED_WAVE_H : WAVE_H;
+        if (!w->px || nh != w->h) { free(w->px); w->px = calloc((size_t)nh * RING, sizeof(Uint32)); }
+        w->h = nh;
         w->tex = SDL_CreateTexture(R, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, RING, w->h);
         g_ovt[k].tex = SDL_CreateTexture(R, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, OVW, 32);
         if (w->tex) { SDL_SetTextureBlendMode(w->tex, SDL_BLENDMODE_NONE); SDL_SetTextureScaleMode(w->tex, SDL_ScaleModeLinear); }
@@ -485,14 +1293,15 @@ static void ring_upload(WaveRing *w) {
  * speed s shows its source audio squeezed by 1/s, so two synced decks show
  * their beats at the same screen spacing across the whole width -- not just
  * at the playhead. Source time t lands at x = cx + (t - pos) * pps / speed. */
-static void ring_draw(WaveRing *w, const Track *t, double pos, float zoom, double speed, int y0) {
+static void ring_draw(WaveRing *w, const Track *t, double pos, float zoom, double speed, int y0, int lanes) {
     const int cx = SCREEN_W / 2, h = w->h, half = h / 2 - 2;
     double spp = zoom / SCREEN_W, pps = SCREEN_W / zoom;
-    int cols = atomic_load_explicit(&((Track *)t)->wave_cols, memory_order_acquire);
+    int cols = lanes >= 0 ? atomic_load_explicit(&((Track *)t)->swave_cols, memory_order_acquire)
+                          : atomic_load_explicit(&((Track *)t)->wave_cols, memory_order_acquire);
     float gain = t->wave_gain;
-    if (w->t != t || w->zoom != zoom || w->gen != g_skin_gen) {
+    if (w->t != t || w->zoom != zoom || w->gen != g_skin_gen || w->lanes != lanes) {
         for (int s = 0; s < RING; s++) w->tag[s] = INT64_MIN;
-        w->t = t; w->zoom = zoom; w->gen = g_skin_gen;
+        w->t = t; w->zoom = zoom; w->gen = g_skin_gen; w->lanes = lanes;
     }
     double P = pos * pps;                              /* playhead, absolute source pixels */
     int64_t X0 = (int64_t)floor(P - cx * speed);
@@ -503,10 +1312,17 @@ static void ring_draw(WaveRing *w, const Track *t, double pos, float zoom, doubl
         if (w->tag[s] == X && (w->comp[s] < 0 || w->comp[s] >= cols)) continue;
         int c0 = (int)floor(X * spp * WAVE_CPS), c1 = (int)floor((X + 1) * spp * WAVE_CPS);
         if (c1 <= c0) c1 = c0 + 1;
-        uint8_t m[NBANDS] = { 0, 0, 0 };
-        for (int c = c0 < 0 ? 0 : c0; c < c1 && c < cols; c++)
-            for (int b = 0; b < NBANDS; b++) if (t->wave[c * NBANDS + b] > m[b]) m[b] = t->wave[c * NBANDS + b];
-        wave_column(w->px + s, RING, h, h / 2, half, m, gain);
+        if (lanes >= 0) {
+            uint8_t lv[NSTEMS] = { 0 };
+            for (int c = c0 < 0 ? 0 : c0; c < c1 && c < cols; c++)
+                for (int st = 0; st < NSTEMS; st++) if (t->swave[c * NSTEMS + st] > lv[st]) lv[st] = t->swave[c * NSTEMS + st];
+            lane_column(w->px + s, RING, h, lv, lanes);
+        } else {
+            uint8_t m[NBANDS] = { 0, 0, 0 };
+            for (int c = c0 < 0 ? 0 : c0; c < c1 && c < cols; c++)
+                for (int b = 0; b < NBANDS; b++) if (t->wave[c * NBANDS + b] > m[b]) m[b] = t->wave[c * NBANDS + b];
+            wave_column(w->px + s, RING, h, h / 2, half, m, gain);
+        }
         w->tag[s] = X; w->comp[s] = c1 > cols && c0 >= 0 ? cols : -1;
         w->dirty[s] = 1;
     }
@@ -537,23 +1353,31 @@ static double deck_view_speed(const Deck *d) {
 static void draw_header(const Deck *d, int y0) {
     const Track *t = d->track;
     Col dc = DECKC[d->id];
-    surface(0, y0, SCREEN_W, 74);
+    const int cp = g_compact;
+    surface(0, y0, SCREEN_W, HDR_H);
     /* badge */
-    col(dc); fill(8, y0 + 12, 46, 46);
     char L[2] = { (char)('A' + d->id), 0 };
-    text_c(F_BOLD, 30, 31, y0 + 17, BG, L);
+    if (cp) { col(dc); fill(8, y0 + 8, 40, 40); text_c(F_BOLD, 26, 28, y0 + 12, BG, L); }
+    else { col(dc); fill(8, y0 + 12, 46, 46); text_c(F_BOLD, 30, 31, y0 + 17, BG, L); }
+    const int tx = cp ? 56 : 64;
 
     char b[64];
     if (!t) {
-        text(F_SEMI, 24, 64, y0 + 8, FAINT, "No track");
-        text(F_SEMI, 17, 64, y0 + 38, FAINT, "START to browse");
+        text(F_SEMI, cp ? 20 : 24, tx, y0 + (cp ? 4 : 8), FAINT, "No track");
+        text(F_SEMI, cp ? 15 : 17, tx, y0 + (cp ? 30 : 38), FAINT, "START to browse");
         return;
     }
-    text_fit(F_SEMI, 24, 64, y0 + 4, SCREEN_W - 370, TEXT, t->title[0] ? t->title : "Untitled");
-    text_fit(F_SEMI, 17, 64, y0 + 32, SCREEN_W - 370, DIM, t->artist[0] ? t->artist : "");
+    if (cp) {                                   /* title, then "artist" after it in the dim colour */
+        float tw = text_w(F_SEMI, 20, t->title[0] ? t->title : "Untitled"), mw = SCREEN_W - 330;
+        text_fit(F_SEMI, 20, tx, y0 + 2, mw, TEXT, t->title[0] ? t->title : "Untitled");
+        if (t->artist[0] && tw + 40 < mw) text_fit(F_SEMI, 15, tx + tw + 10, y0 + 6, mw - tw - 10, DIM, t->artist);
+    } else {
+        text_fit(F_SEMI, 24, tx, y0 + 4, SCREEN_W - 370, TEXT, t->title[0] ? t->title : "Untitled");
+        text_fit(F_SEMI, 17, tx, y0 + 32, SCREEN_W - 370, DIM, t->artist[0] ? t->artist : "");
+    }
 
     /* pills */
-    float px = 64; float py = y0 + 54;
+    float px = tx; float py = y0 + (cp ? 32 : 54);
     int an = atomic_load(&((Track *)t)->analysed);
     int st = atomic_load(&((Track *)t)->decode_state);
     const Deck *other = &g_eng.deck[!d->id];
@@ -571,6 +1395,13 @@ static void draw_header(const Deck *d, int y0) {
         px += pill(px, py, b, LOOPC, BG);
     }
     { char kb[48]; key_label(t->key, t->key_det, kb, sizeof kb); if (kb[0]) px += pill(px, py, kb, LINE, TEXT); }
+    {   /* stems: on, loading, or why not */
+        int ss = atomic_load(&((Track *)t)->stem_state);
+        if (ss == STEMS_ON) px += pill(px, py, "STEMS", LOOPC, BG);
+        else if (ss == STEMS_LOADING) px += pill(px, py, "STEMS...", LINE, LOOPC);
+        else if (ss == STEMS_NO_MEMORY) px += pill(px, py, "STEMS: NO MEMORY", MTC, TEXT);
+        else if (ss == STEMS_NO_MATCH) px += pill(px, py, "STEMS DON'T MATCH", MTC, TEXT);
+    }
     if (st == 0) px += pill(px, py, "LOADING", LINE, DIM);
     else if (an == 0) px += pill(px, py, "ANALYSING", LINE, DIM);
     else if (an < 0) px += pill(px, py, "NO GRID", LINE, DIM);
@@ -578,6 +1409,25 @@ static void draw_header(const Deck *d, int y0) {
 
     /* time */
     double len = deck_length(d), pos = g_disp[d->id];
+    if (cp) {
+        int rx = SCREEN_W - 128;
+        if (st == 0) { snprintf(b, sizeof b, "%02d:%02d", (int)(len / 60), (int)len % 60); text_r(F_BOLD, 20, rx, y0 + 4, DIM, b); text_r(F_SEMI, 13, rx, y0 + 30, DIM, "DECODED"); }
+        else {
+            fmt_time(b, sizeof b, len - pos, 1);
+            int warn = len - pos < 30 && d->playing && ((SDL_GetTicks() / 400) & 1);
+            text_r(F_BOLD, 20, rx, y0 + 4, warn ? BARC : TEXT, b);
+            fmt_time(b, sizeof b, pos, 0);
+            text_r(F_SEMI, 13, rx, y0 + 30, DIM, b);
+        }
+        double bpm = deck_bpm(d);
+        if (bpm > 0) snprintf(b, sizeof b, "%.2f", bpm); else snprintf(b, sizeof b, "--.--");
+        text_r(F_BOLD, 26, SCREEN_W - 8, y0 + 0, bpm > 0 ? TEXT : FAINT, b);
+        snprintf(b, sizeof b, "%+.2f%%", d->tempo * 100);
+        text_r(F_SEMI, 15, SCREEN_W - 8, y0 + 32, fabs(d->tempo) < 0.00005 ? DIM : TEXT, b);
+        snprintf(b, sizeof b, "\xC2\xB1%.0f", d->range * 100);
+        text_r(F_SEMI, 13, SCREEN_W - 8 - text_w(F_SEMI, 15, "+0.00%") - 6, y0 + 34, FAINT, b);
+        return;
+    }
     if (st == 0) {
         snprintf(b, sizeof b, "%02d:%02d", (int)(len / 60), (int)len % 60);
         text_r(F_SEMI, 15, SCREEN_W - 164, y0 + 10, DIM, "DECODED");
@@ -667,7 +1517,13 @@ static void draw_wave(const Deck *d, int y0, int h) {
     double speed = deck_view_speed(d);
     double spp = g_ui.zoom / SCREEN_W * speed;         /* source seconds per screen pixel */
     double pps = SCREEN_W / g_ui.zoom / speed;         /* screen pixels per source second */
-    ring_draw(&g_wr[d->id], t, pos, g_ui.zoom, speed, y0);
+    /* a stem deck: lanes (Settings > Layout), once the stems' levels are in */
+    int lanes = -1;
+    if (g_set.lay_lanes && t->stem && t->swave && atomic_load(&((Track *)t)->stem_state) >= STEMS_ON) {
+        lanes = 0;
+        for (int st = 0; st < NSTEMS; st++) if (d->stem_mute[st] || !(t->stem_mask >> st & 1)) lanes |= 1 << st;
+    }
+    ring_draw(&g_wr[d->id], t, pos, g_ui.zoom, speed, y0, lanes);
 
     /* beat grid */
     if (deck_has_grid(d)) {
@@ -707,6 +1563,13 @@ static void draw_wave(const Deck *d, int y0, int h) {
     /* deck letter */
     col(dc); fill(0, y0, 4, h);
     text(F_BOLD, 20, 10, y0 + 4, dc, L);
+    if (lanes >= 0 && h / NSTEMS >= 18)                 /* lane names on a dark chip, right of the deck letter */
+        for (int st = 0; st < NSTEMS; st++) {
+            int ly = y0 + h * st / NSTEMS + (h / NSTEMS - 15) / 2;
+            int m = lanes >> st & 1;
+            cola(BG, 190); fill(30, ly - 1, 34, 17);
+            text(F_BOLD, 13, 34, ly, m ? (d->stem_mute[st] ? MTC : FAINT) : lane_col(st), STEM_SHORT[st]);
+        }
     if (!d->playing && d->cue_preview == 0 && d->track) {
         float a = fabsf(d->jog);
         if (a > 0.1f) text(F_SEMI, 13, 10, y0 + h - 20, DIM, a > 0.7f ? "SEARCH >>" : "SCRUB");
@@ -792,6 +1655,16 @@ static void eq_bar(int x, int y, int w, int h, float knob, int killed, Col c, co
     text_c(F_BOLD, 13, x + w / 2.f, y + h + 1, kill ? BARC : DIM, lab);
 }
 
+/* stem fader: the stem's level from the bottom (full = as split), in its
+ * lane colour; muted: a red cap, red label, the level greyed */
+static void stem_bar(int x, int y, int w, int h, float vol, int muted, Col c, const char *lab) {
+    col(BG); fill(x, y, w, h); col(LINE); frame(x, y, w, h);
+    int len = (int)(vol * (h - 4) + 0.5f);
+    if (len > 0) { if (muted) cola(FAINT, 120); else col(c); fill(x + 2, y + h - 2 - len, w - 4, len); }
+    if (muted) { col(BARC); fill(x + 2, y + 2, w - 4, 4); }
+    text_c(F_BOLD, 13, x + w / 2.f, y + h + 1, muted ? BARC : DIM, lab);
+}
+
 /* GAIN meter, centre-zero like the EQ: the bar is the total input gain
  * (auto + GAIN knob, full scale +-12 dB, clamped), the white tick on it the
  * auto part alone, so a knob move shows as the gap between the two. Label
@@ -813,19 +1686,23 @@ static void gain_bar(int x, int y, int w, int h, float total, float aut, int on,
 }
 
 static void draw_mixer(int y0) {
-    const int h = 116;
+    const int h = MIX_H, cp = g_compact;
     surface(0, y0, SCREEN_W, h);
     col(LINE); SDL_RenderDrawLine(R, 0, y0, SCREEN_W, y0);
     char b[48];
+    /* a stem deck shows four stem faders where the EQ was (Settings > Layout):
+     * its labels move out by one fader and the crossfader gets shorter */
+    int stemv[2], any_stem = 0;
+    for (int k = 0; k < 2; k++) { stemv[k] = g_set.lay_stem_faders && deck_stem_mode(k); any_stem |= stemv[k]; }
     for (int k = 0; k < 2; k++) {
         const Deck *d = &g_eng.deck[k];
         Col dc = DECKC[k];
         int left = k == 0;
-        /* from the screen edge inwards: VOL, level meter, GAIN, HI MID LOW, labels */
-        const int o_fx = 12, o_vx = 32, o_gn = 48, o_eq = 74, o_lab = 140;
+        /* from the screen edge inwards: VOL, level meter, GAIN, HI MID LOW (or the stems), labels */
+        const int o_fx = 12, o_vx = 32, o_gn = 48, o_eq = 74, o_lab = stemv[k] ? 162 : 140;
         int fx = left ? o_fx : SCREEN_W - o_fx - 14;
         int vx = left ? o_vx : SCREEN_W - o_vx - 6;
-        int ty = y0 + 8, th = 82;
+        int ty = y0 + (cp ? 6 : 8), th = cp ? 62 : 82, lr = cp ? 16 : 22, lf = cp ? 13 : 15;
         col(BG); fill(fx, ty, 14, th); col(LINE); frame(fx, ty, 14, th);
         int fh = (int)(d->volume * (th - 4));
         col(dc); fill(fx + 2, ty + th - 2 - fh, 10, fh);
@@ -835,6 +1712,14 @@ static void draw_mixer(int y0) {
             gain_bar(gx, ty, 12, th, d->gain_ui, d->ag_ui, g_eng.ag_on && d->track && atomic_load(&d->track->loud_ok) == 1, d->trim_db, dc);
         }
         static const char *BL[3] = { "HI", "MID", "LOW" };
+        if (stemv[k]) {                                     /* same VOC-DRM-BAS-INS order on both sides */
+            for (int st = 0; st < NSTEMS; st++) {
+                int slot = left ? st : NSTEMS - 1 - st;
+                int ex = left ? o_eq + slot * 22 : SCREEN_W - o_eq - slot * 22 - 12;
+                int has = d->track && (d->track->stem_mask >> st & 1);
+                stem_bar(ex, ty, 12, th, has ? d->stem_vol[st] : 0, d->stem_mute[st], lane_col(st), STEM_SHORT[st]);
+            }
+        } else if (g_set.lay_eq)
         for (int bnd = 0; bnd < 3; bnd++) {                 /* same HI-MID-LOW order on both sides */
             int slot = left ? bnd : 2 - bnd;
             int ex = left ? o_eq + slot * 22 : SCREEN_W - o_eq - slot * 22 - 12;
@@ -855,7 +1740,7 @@ static void draw_mixer(int y0) {
         /* labels */
         int lx = left ? o_lab : SCREEN_W - o_lab;
         snprintf(b, sizeof b, "CH %c  %d%%", 'A' + k, (int)lroundf(d->volume * 100));
-        if (left) text(F_SEMI, 15, lx, ty, dc, b); else text_r(F_SEMI, 15, lx, ty, dc, b);
+        if (left) text(F_SEMI, lf, lx, ty, dc, b); else text_r(F_SEMI, lf, lx, ty, dc, b);
         int live = fx_label(b, sizeof b, k, d->fx_amt);
         Col fc = live ? TEXT : FAINT;
         if (d->hpf_lock) {
@@ -864,18 +1749,18 @@ static void draw_mixer(int y0) {
             else strncat(b, hb, sizeof b - strlen(b) - 1);
             fc = HPFC;
         }
-        if (left) text(F_SEMI, 15, lx, ty + 22, fc, b); else text_r(F_SEMI, 15, lx, ty + 22, fc, b);
+        if (left) text(F_SEMI, lf, lx, ty + lr, fc, b); else text_r(F_SEMI, lf, lx, ty + lr, fc, b);
         snprintf(b, sizeof b, "LOOP %s%g", d->loop_beats < 1 ? "1/" : "", d->loop_beats < 1 ? 1 / d->loop_beats : d->loop_beats);
-        if (left) text(F_SEMI, 15, lx, ty + 44, d->loop_on ? LOOPC : FAINT, b); else text_r(F_SEMI, 15, lx, ty + 44, d->loop_on ? LOOPC : FAINT, b);
+        if (left) text(F_SEMI, lf, lx, ty + 2 * lr, d->loop_on ? LOOPC : FAINT, b); else text_r(F_SEMI, lf, lx, ty + 2 * lr, d->loop_on ? LOOPC : FAINT, b);
         snprintf(b, sizeof b, "KEY LOCK %s", d->keylock ? "ON" : "OFF");
-        if (left) text(F_SEMI, 15, lx, ty + 66, d->keylock ? MTC : FAINT, b); else text_r(F_SEMI, 15, lx, ty + 66, d->keylock ? MTC : FAINT, b);
+        if (left) text(F_SEMI, lf, lx, ty + 3 * lr, d->keylock ? MTC : FAINT, b); else text_r(F_SEMI, lf, lx, ty + 3 * lr, d->keylock ? MTC : FAINT, b);
     }
     /* crossfader */
-    int xw = SCREEN_W - 500, xx = (SCREEN_W - xw) / 2, xy = y0 + 64;
+    int xw = SCREEN_W - (any_stem ? 580 : 500), xx = (SCREEN_W - xw) / 2, xy = y0 + (cp ? 46 : 64);
     snprintf(b, sizeof b, "CROSSFADER \xC2\xB7 %s", XCURVE_NAMES[g_eng.xcurve]);
-    text_c(F_SEMI, 13, SCREEN_W / 2, y0 + 8, FAINT, b);
+    text_c(F_SEMI, 13, SCREEN_W / 2, y0 + (cp ? 4 : 8), FAINT, b);
     snprintf(b, sizeof b, "QUANTIZE %s", g_eng.quantize ? "ON" : "OFF");
-    text_c(F_SEMI, 13, SCREEN_W / 2, y0 + 26, g_eng.quantize ? DIM : FAINT, b);
+    text_c(F_SEMI, 13, SCREEN_W / 2, y0 + (cp ? 18 : 26), g_eng.quantize ? DIM : FAINT, b);
     col(BG); fill(xx, xy - 3, xw, 6);
     col(FAINT); vline(xx + xw / 2, xy - 8, xy + 8);
     text(F_BOLD, 17, xx - 18, xy - 11, DECKC[0], "A");
@@ -888,7 +1773,7 @@ static void draw_mixer(int y0) {
         float tot = g_eng.master_db + g_eng.mg_auto;
         if (g_eng.mg_on) snprintf(b, sizeof b, "MASTER %+.1f dB  \xC2\xB7  AUTO %+.1f", tot, g_eng.mg_auto);
         else snprintf(b, sizeof b, "MASTER %+.1f dB", tot);
-        text_c(F_SEMI, 13, SCREEN_W / 2, y0 + 84, fabsf(g_eng.master_db) >= 0.5f ? TEXT : FAINT, b);
+        text_c(F_SEMI, 13, SCREEN_W / 2, y0 + (cp ? 68 : 84), fabsf(g_eng.master_db) >= 0.5f ? TEXT : FAINT, b);
     }
     /* load / diagnostics */
     if (g_set.show_stats) {
@@ -972,7 +1857,34 @@ static void hcat(char *o, size_t n, const char *sep, const char *item) {
     strncat(o, item, n - strlen(o) - 1);
 }
 
+/* the START layer: whatever is on it, deck A's then deck B's, short names */
+static const char *start_name(int a) {
+    switch (a) {
+    case ACT_A_STEM_VOC: case ACT_B_STEM_VOC: return "vocals";
+    case ACT_A_STEM_DRM: case ACT_B_STEM_DRM: return "drums";
+    case ACT_A_STEM_BAS: case ACT_B_STEM_BAS: return "bass";
+    case ACT_A_STEM_INS: case ACT_B_STEM_INS: return "other";
+    case ACT_A_STEMS_ALL: case ACT_B_STEMS_ALL: return "all stems";
+    }
+    return NULL;
+}
+static void start_hints(char *l1, char *l2, size_t n) {
+    char ga[300] = "", gb[300] = "", go[400] = "", it[120];
+    for (int b = 0; b < B_COUNT; b++) {
+        int a = g_pad_map[LAYER_START][b];
+        if (!a) continue;
+        const char *nm = start_name(a);
+        int dk = action_deck(a);
+        if (nm && dk >= 0) { snprintf(it, sizeof it, "%s %s", btn_label(b), nm); hcat(dk ? gb : ga, dk ? sizeof gb : sizeof ga, "  ", it); }
+        else { snprintf(it, sizeof it, "%s %s", btn_label(b), action_name(a)); hcat(go, sizeof go, "   ", it); }
+    }
+    const char *k = g_ui.kb_hints ? "ENTER+  " : "START+  ";
+    snprintf(l1, n, "%s%s%s%s%s%s", k, ga[0] ? "A:  " : "", ga, ga[0] && gb[0] ? "      " : "", gb[0] ? "B:  " : "", gb);
+    snprintf(l2, n, "%s%s", go[0] ? k : "", go[0] ? go : "stems mute / come back as you press  \xC2\xB7  let START go to return");
+}
+
 static void deck_hints(int layer, char *l1, char *l2, size_t n) {
+    if (layer == LAYER_START) { start_hints(l1, l2, n); return; }
     const int off = ACT_B_CUE - ACT_A_CUE, nd = (int)(sizeof HINT_DECK / sizeof HINT_DECK[0]);
     char it[96], ga[300] = "", gb[300] = "";
     l1[0] = l2[0] = 0;
@@ -1013,6 +1925,7 @@ static void deck_hints(int layer, char *l1, char *l2, size_t n) {
     int bb = btn_for(layer, ACT_BROWSER);
     if (bb >= 0) { snprintf(it, sizeof it, "%s browse", btn_label(bb)); hcat(g, sizeof g, "   ", it); }
     if (!layer) { snprintf(it, sizeof it, "hold %s", btn_label(B_SELECT)); hcat(g, sizeof g, "   ", it); }
+    if (!layer && mapping_layer_used(LAYER_START)) { snprintf(it, sizeof it, "hold %s stems", btn_label(B_START)); hcat(g, sizeof g, "   ", it); }
     snprintf(l2, n, "%s%s", layer ? (g_ui.kb_hints ? "SHIFT+  " : "SEL+  ") : "", g);
     if (layer) { char t[640]; snprintf(t, sizeof t, "%s%s", g_ui.kb_hints ? "SHIFT+  " : "SEL+  ", l1); snprintf(l1, n, "%s", t); }
 }
@@ -1025,9 +1938,9 @@ static void draw_hints(int y0) {
      * device or the mapping: build and measure them only then. */
     int screen = g_ed.open && !g_ui.settings ? 1 : g_ui.settings ? 2 + g_ui.sub : g_ui.browser ? 7 : 8;
     uint32_t key = 2166136261u;
-    int parts[4] = { screen, g_ui.select_held, g_ui.kb_hints, SCREEN_W };
+    int parts[4] = { screen, g_ui.select_held + 2 * g_ui.start_held, g_ui.kb_hints, SCREEN_W };
     for (int i = 0; i < 4; i++) { key ^= (uint32_t)parts[i]; key *= 16777619u; }
-    if (screen == 8) for (int i = 0; i < 2 * B_COUNT; i++) { key ^= (uint32_t)g_pad_map[i / B_COUNT][i % B_COUNT]; key *= 16777619u; }
+    if (screen == 8) for (int i = 0; i < NLAYERS * B_COUNT; i++) { key ^= (uint32_t)g_pad_map[i / B_COUNT][i % B_COUNT]; key *= 16777619u; }
     static uint32_t ckey; static int cfs, cvalid; static float cw[2]; static char l1[640], l2[640];
     if (!cvalid || key != ckey) {
     const char *t1, *t2;
@@ -1045,7 +1958,7 @@ static void draw_hints(int y0) {
     } else if (g_ui.settings && g_ui.sub == 3) {
         t1 = "@UP / @DOWN scroll";
         t2 = "@B back    @SELECT + @START quit";
-    } else if (g_ui.settings && (g_ui.sub == 2 || g_ui.sub == 4)) {
+    } else if (g_ui.settings && (g_ui.sub == 2 || g_ui.sub == 4 || g_ui.sub == 5 || g_ui.sub == 6)) {
         t1 = "@UP / @DOWN choose    @LEFT / @RIGHT change (applies at once)";
         t2 = "@B back (saves)    @SELECT + @START quit";
     } else if (g_ui.settings) {
@@ -1055,7 +1968,7 @@ static void draw_hints(int y0) {
         t1 = "@DPAD[ / L-STICK] select    @LEFT / @RIGHT folder up / open    @L1 / @R1 page    @Y / @B load A / B";
         t2 = "@X / @A play A / B    @L2 GRID EDITOR    @R2 SETTINGS    @SEL+@UP/@DOWN sort    @START close";
     } else {
-        deck_hints(g_ui.select_held ? 1 : 0, l1, l2, sizeof l1);
+        deck_hints(g_ui.select_held ? LAYER_SELECT : g_ui.start_held ? LAYER_START : LAYER_PLAIN, l1, l2, sizeof l1);
         t1 = t2 = NULL;
     }
     if (t1) { hint_expand(t1, l1, sizeof l1); hint_expand(t2, l2, sizeof l2); }
@@ -1064,7 +1977,7 @@ static void draw_hints(int y0) {
     ckey = key; cvalid = 1;
     }
     int fs = cfs;
-    Col c = g_ui.select_held ? LOOPC : DIM;
+    Col c = g_ui.select_held || (g_ui.start_held && screen == 8) ? LOOPC : DIM;
     for (int k = 0; k < 2; k++) {
         const char *l = k ? l2 : l1; float y = y0 + (k ? 23 : 4);
         float w = cw[k];
@@ -1155,7 +2068,9 @@ static void draw_browser(void) {
         }
         char kb[48]; key_label(e->key, e->key_det, kb, sizeof kb);
         if (kb[0]) text_r(F_SEMI, 15, SCREEN_W - 74, y + 30, DIM, kb);
-        if (e->user_grid) { float gx = SCREEN_W - 122 - (kb[0] ? text_w(F_SEMI, 15, kb) + 8 : 0); text_r(F_BOLD, 13, gx, y + 31, HPFC, "GRID"); }
+        float gx = SCREEN_W - 122 - (kb[0] ? text_w(F_SEMI, 15, kb) + 8 : 0);
+        if (e->user_grid) { text_r(F_BOLD, 13, gx, y + 31, HPFC, "GRID"); gx -= text_w(F_BOLD, 13, "GRID") + 8; }
+        if (e->stems) text_r(F_BOLD, 13, gx, y + 31, LOOPC, "STEMS");
     }
     /* scrollbar */
     if (g_lib.n > rows) {
@@ -1292,7 +2207,7 @@ static void draw_editor(void) {
 
     /* main waveform */
     const int wy = 112, wh = ED_WAVE_H, cx = SCREEN_W / 2;
-    if (atomic_load(&t->wave_cols) > 0) ring_draw(&g_wr[2], t, pos, g_ed.zoom, 1.0, wy);
+    if (atomic_load(&t->wave_cols) > 0) ring_draw(&g_wr[2], t, pos, g_ed.zoom, 1.0, wy, -1);
     else { surface(0, wy, SCREEN_W, wh); text_c(F_SEMI, 17, cx, wy + wh / 2 - 10, DIM, "Loading..."); }
     double pps = SCREEN_W / g_ed.zoom;
     if (grid) {
@@ -1330,14 +2245,16 @@ static void draw_editor(void) {
 
     /* whole track */
     const int dy = SCREEN_H - 720;                 /* below the waveform, rows follow its height */
-    double l2 = overview_strip(2, t, len, 392 + dy);
+    const int oy = wy + wh + 10;                   /* 392 at 720 */
+    double l2 = overview_strip(2, t, len, oy);
     if (len > 2) drift_centres(t, len);
     if (l2 > 0) {
         int px = 8 + (int)(pos / l2 * OVW);
-        cola(BG, 150); fill(8, 392 + dy, px - 8, 32);
-        for (int i = 0; i < 3; i++) { int x = 8 + (int)(g_dc.c[i] / l2 * OVW); col(LOOPC); fill(x - 1, 392 + dy + 24, 3, 8); }
-        col(TEXT); fill(px - 1, 392 + dy, 2, 32);
+        cola(BG, 150); fill(8, oy, px - 8, 32);
+        for (int i = 0; i < 3; i++) { int x = 8 + (int)(g_dc.c[i] / l2 * OVW); col(LOOPC); fill(x - 1, oy + 24, 3, 8); }
+        col(TEXT); fill(px - 1, oy, 2, 32);
     }
+    if (g_compact) { draw_hints(SCREEN_H - 44); return; }   /* no room for the drift check */
 
     text(F_SEMI, 13, 8, 432 + dy, FAINT, "DRIFT CHECK -- early, middle and late in the track: the lines should sit on the kicks in all three");
     if (len > 2) for (int i = 0; i < 3; i++) drift_window(i, t, len, 8 + i * (DW + 10), 472 + dy);
@@ -1414,7 +2331,7 @@ static void draw_mapping(void) {
         text_fit(F_SEMI, 17, 22, ty, SCREEN_W - 390, sel ? TEXT : DIM, action_name(a));
         int l, bt;
         if (action_continuous(a)) snprintf(pb, sizeof pb, "MIDI only");
-        else if (mapping_pad_of(a, &l, &bt)) snprintf(pb, sizeof pb, "%s%s", l ? "SELECT + " : "", BNAME[bt]);
+        else if (mapping_pad_of(a, &l, &bt)) snprintf(pb, sizeof pb, "%s%s", LAYER_PREFIX[l], BNAME[bt]);
         else snprintf(pb, sizeof pb, "--");
         text_r(F_BOLD, 17, SCREEN_W - 200, ty, action_continuous(a) ? FAINT : sel ? DECKC[dk >= 0 ? dk : 0] : TEXT, pb);
         midi_bind_text(&g_midi_map[a], mb, sizeof mb);
@@ -1454,11 +2371,14 @@ static void draw_gain(void) {
     const int top = 56, panel = 92;
     int avail = (SCREEN_H - 44 - 8 - panel - top) / NGAINROWS, row_h = avail > 40 ? 40 : avail < 26 ? 26 : avail;
     int fs = row_h >= 34 ? 18 : 15;
-    for (int i = 0; i < NGAINROWS; i++) {
-        int y = top + i * row_h, sel = i == g_ui.sub_sel;
+    /* short screens: the rows scroll above the readout */
+    int rows = (SCREEN_H - 44 - 8 - panel - top) / row_h; if (rows > NGAINROWS) rows = NGAINROWS;
+    static int scroll; list_window(g_ui.sub_sel, NGAINROWS, rows, &scroll);
+    for (int r = 0; r < rows; r++) {
+        int i = scroll + r, y = top + r * row_h, sel = i == g_ui.sub_sel;
         if (sel) { selbar(0, y, SCREEN_W, row_h - 2); col(TEXT); fill(0, y, 4, row_h - 2); }
         else { col(PANEL); fill(0, y + row_h - 2, SCREEN_W, 1); }
-        if (i == 7) { col(LINE); fill(0, y - 1, SCREEN_W, 2); }           /* deck rows | master rows */
+        if (i == 7 && r > 0) { col(LINE); fill(0, y - 1, SCREEN_W, 2); }  /* deck rows | master rows */
         int ty = y + (row_h - 2 - fs - 4) / 2;
         text(F_SEMI, fs, 22, ty, sel ? TEXT : DIM, gain_row_name(i));
         gain_row_value(i, b, sizeof b);
@@ -1467,7 +2387,8 @@ static void draw_gain(void) {
         text_fit(F_BOLD, fs - 2, (int)(vx - w), ty + 2, (int)mw, sel ? DECKC[0] : TEXT, b);
         if (sel) { text(F_BOLD, fs, (int)(vx - w) - 22, ty, DIM, "<"); text(F_BOLD, fs, (int)vx + 14, ty, DIM, ">"); }
     }
-    int y = top + NGAINROWS * row_h + 6;
+    if (rows < NGAINROWS) scrollbar(top, rows, row_h, NGAINROWS, scroll);
+    int y = top + rows * row_h + 6;
     surface(8, y, SCREEN_W - 16, SCREEN_H - 44 - y - 6);
     for (int k = 0; k < 2; k++) {
         const Deck *d = &g_eng.deck[k];
@@ -1533,6 +2454,55 @@ static void draw_audio(void) {
     }
     text_fit(F_SEMI, 13, 20, y + 76, SCREEN_W - 40, FAINT, devs);
     draw_hints(SCREEN_H - 44);
+}
+
+/* ---- Stems and Layout pages: rows, then an info panel ----------------------------- */
+static void draw_rows_page(const char *title, int n, const char *(*name)(int), void (*value)(int, char *, size_t),
+                           const char *const *info, int ninfo) {
+    char b[300];
+    backdrop();
+    surface(0, 0, SCREEN_W, 50);
+    text(F_BOLD, 24, 14, 10, TEXT, title);
+    const int top = 56, row_h = SCREEN_H < 560 ? 40 : 50;
+    for (int i = 0; i < n; i++) {
+        int y = top + i * row_h, sel = i == g_ui.sub_sel;
+        if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
+        else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
+        int ty = y + (row_h - 3 - 24) / 2;
+        text(F_SEMI, 20, 22, ty, sel ? TEXT : DIM, name(i));
+        value(i, b, sizeof b);
+        float vx = SCREEN_W - 50, w = text_w(F_BOLD, 17, b);
+        text(F_BOLD, 17, vx - w, ty + 2, sel ? DECKC[0] : TEXT, b);
+        if (sel) { text(F_BOLD, 20, vx - w - 22, ty, DIM, "<"); text(F_BOLD, 20, vx + 14, ty, DIM, ">"); }
+    }
+    int y = top + n * row_h + 8;
+    surface(8, y, SCREEN_W - 16, SCREEN_H - 44 - y - 8);
+    for (int i = 0; i < ninfo && y + 8 + i * 22 + 18 < SCREEN_H - 52; i++)
+        text_fit(F_SEMI, 15, 20, y + 8 + i * 22, SCREEN_W - 40, i == 0 ? TEXT : DIM, info[i]);
+    draw_hints(SCREEN_H - 44);
+}
+static void draw_stems_page(void) {
+    static char mem[160], use[160];
+    long av = mem_available_mb();
+    long long pcm = atomic_load(&g_pcm_bytes) >> 20;
+    if (av >= 0) snprintf(mem, sizeof mem, "Memory: %lld MB of decoded audio in use, %ld MB free. Stems use 4x a track (~42 MB a minute).", pcm, av);
+    else snprintf(mem, sizeof mem, "Memory: %lld MB of decoded audio in use (limit %d MB). Stems use 4x a track (~42 MB a minute).", pcm, STEM_MEM_MAX_MB);
+    snprintf(use, sizeof use, "Mute them with START held: Y X L1 L2 deck A, B A R1 R2 deck B, L3 / R3 all back on (Settings > mapping).");
+    const char *info[] = {
+        "Split tracks on a computer (Demucs, UVR, Logic ...), then put the stems next to the track:",
+        "  Track.mp3 + folder Track.stems/ with vocals, drums, bass, other (.wav / .flac / .mp3)",
+        "  or files named Track (Vocals).wav, Track - Drums.wav, Track_bass.wav ...",
+        use, mem,
+    };
+    draw_rows_page("STEMS", NSTEMROWS, stem_row_name, stem_row_value, info, 5);
+}
+static void draw_layout_page(void) {
+    const char *info[] = {
+        "Only what the deck screen shows changes: hidden controls keep working from the pad and MIDI.",
+        "Hiding the hint lines gives the waveforms their room.",
+        "On a deck with stems, the stem faders take the EQ's place (the EQ still works if mapped).",
+    };
+    draw_rows_page("LAYOUT", NLAYOUTROWS, layout_row_name, layout_row_value, info, 3);
 }
 
 /* ---- credits (Settings > Credits) ----------------------------------------------
@@ -1602,6 +2572,8 @@ static void draw_settings(void) {
     if (g_ui.sub == 1) { draw_mapping(); return; }
     if (g_ui.sub == 2) { draw_audio(); return; }
     if (g_ui.sub == 4) { draw_gain(); return; }
+    if (g_ui.sub == 5) { draw_stems_page(); return; }
+    if (g_ui.sub == 6) { draw_layout_page(); return; }
     if (g_ui.sub == 3) { draw_credits(); return; }
     backdrop();
     surface(0, 0, SCREEN_W, 50);
@@ -1621,24 +2593,29 @@ static void draw_settings(void) {
         int y = top + r * row_h, sel = i == g_ui.set_sel;
         if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
         else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
-        int fxrow = i >= 10 && i <= 13;
+        int fxrow = i >= SET_FX_AU && i <= SET_FX_BD;
         if (fxrow) {                                    /* FX rows: deck colour tab */
-            col(DECKC[(i - 10) / 2]); fill(10, y + 10, 4, row_h - 23);
+            col(DECKC[(i - SET_FX_AU) / 2]); fill(10, y + 10, 4, row_h - 23);
         }
         int ty = y + (row_h - 3 - 24) / 2;
         text(F_SEMI, 20, 22, ty, sel ? TEXT : DIM, settings_name(i));
         settings_value(i, b, sizeof b);
         float vw = text_w(F_BOLD, 20, b);
-        Col vc = sel ? DECKC[fxrow ? (i - 10) / 2 : 0] : TEXT;
+        Col vc = sel ? DECKC[fxrow ? (i - SET_FX_AU) / 2 : 0] : TEXT;
         int vx = SCREEN_W - 50;
         text_r(F_BOLD, 20, vx, ty, vc, b);
         if (sel) { text(F_BOLD, 20, vx - vw - 26, ty, DIM, "<"); text(F_BOLD, 20, vx + 14, ty, DIM, ">"); }
-        if (i == 0) {                                   /* skin swatches */
-            const Skin *s = &SKINS[g_set.skin];
-            Col sw[5] = { s->deck[0], s->deck[1], s->wlow, s->wmid, s->whigh };
-            for (int k = 0; k < 5; k++) { col(sw[k]); fill(300 + k * 22, y + 14, 18, 18); col(LINE); frame(300 + k * 22, y + 14, 18, 18); }
+        if (i == SET_PALETTE || i == SET_WAVE) {        /* swatches: decks + background + panel / the three bands */
+            Col sw[4] = { DECKC[0], DECKC[1], BG, PANEL }, ww[3] = { W_LOW, W_MID, W_HIGH };
+            int n = i == SET_PALETTE ? 4 : 3;
+            for (int k = 0; k < n; k++) {
+                int sx = 300 + k * 22;
+                if (i == SET_WAVE) { col(BG); fill(sx, y + 14, 18, 18); }
+                col(i == SET_PALETTE ? sw[k] : ww[k]); if (i == SET_PALETTE) fill(sx, y + 14, 18, 18); else fill(sx + 3, y + 17, 12, 12);
+                col(LINE); frame(sx, y + 14, 18, 18);
+            }
         }
-        if (i == 9) draw_curve(300, y + 5, 110, row_h - 12, g_set.xcurve);
+        if (i == SET_XCURVE) draw_curve(300, y + 5, 110, row_h - 12, g_set.xcurve);
         if (i == SET_MAPPING || i == SET_AUDIO || i == SET_CREDITS || i == SET_GAIN) { col(LINE); fill(10, y + 10, 4, row_h - 23); }
     }
     /* scrollbar + position */
@@ -1662,28 +2639,35 @@ void ui_draw(SDL_Renderer *r) {
         const Deck *d = &g_eng.deck[k];
         g_disp[k] = d->track ? deck_display_pos(k, now) / d->track->rate : 0;
     }
+    if (g_set.lay_hints != g_hints_on) {           /* Settings > Layout: the waveforms take the room */
+        g_hints_on = g_set.lay_hints;
+        g_wave_h = (SCREEN_H - (HDR_H + 2) - 36 - 2 - 28 - 4 - 34 - (HDR_H + 4) - MIX_H - (g_hints_on ? 46 : 0)) / 2;
+        textures_reset();
+    }
     col(BG); SDL_RenderClear(R);
+    g_halo = 0;                                     /* backdrop() turns it on for the busy scenes */
     if (g_ui.settings) { draw_settings(); }
     else if (g_ed.open) { draw_editor(); }
     else if (g_ui.browser) { draw_browser(); }
     else {
         /* rows top to bottom; the two waveforms share the spare height
          * (at 720: 0, 76, 112, 264, 292, 446, 480, 558, 676) */
-        const int wh = WAVE_H, yp = 112 + wh + 2, yb = yp + 28, yo = yb + wh + 4;
+        const int hh = HDR_H + 2, wy = hh + 36;
+        const int wh = WAVE_H, yp = wy + wh + 2, yb = yp + 28, yo = yb + wh + 4;
         draw_header(&g_eng.deck[0], 0);
-        draw_overview(&g_eng.deck[0], 76);
-        draw_wave(&g_eng.deck[0], 112, wh);
+        draw_overview(&g_eng.deck[0], hh);
+        draw_wave(&g_eng.deck[0], wy, wh);
         draw_phase(yp);
         draw_wave(&g_eng.deck[1], yb, wh);
         draw_overview(&g_eng.deck[1], yo);
         draw_header(&g_eng.deck[1], yo + 34);
-        draw_mixer(yo + 112);
-        draw_hints(yo + 230);
+        draw_mixer(yo + 34 + HDR_H + 4);
+        if (g_hints_on) draw_hints(yo + 34 + HDR_H + 4 + MIX_H + 2);
     }
     text_flush();                                   /* everything above lies over text */
     if (g_ui.toast[0] && SDL_GetTicks() < g_ui.toast_until) {
         float w = text_w(F_SEMI, 20, g_ui.toast) + 40;
-        int x = (int)((SCREEN_W - w) / 2), y = 112 + WAVE_H - 10;   /* over the phase row (252 at 720) */
+        int x = (int)((SCREEN_W - w) / 2), y = HDR_H + 38 + WAVE_H - 10;   /* over the phase row (252 at 720) */
         cola(PANEL, 240); fill(x, y, (int)w, 50);
         col(LINE); frame(x, y, (int)w, 50);
         text_c(F_SEMI, 20, SCREEN_W / 2, y + 12, TEXT, g_ui.toast);

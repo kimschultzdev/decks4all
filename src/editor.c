@@ -64,8 +64,11 @@ void editor_open(const char *path, const char *cache_dir) {
     snprintf(g_cache_dir, sizeof g_cache_dir, "%s", cache_dir);
     Track *t = NULL;
     for (int k = 0; k < 2; k++)                      /* already on a deck: share it */
-        if (g_eng.deck[k].track && !strcmp(g_eng.deck[k].track->path, path)) { t = g_eng.deck[k].track; track_retain(t); break; }
-    if (!t) t = track_load(path, g_eng.rate, cache_dir);
+        if (g_eng.deck[k].track && !strcmp(g_eng.deck[k].track->path, path)
+            && atomic_load(&g_eng.deck[k].track->stem_state) != STEMS_LOADING) {   /* (stems may still be dropped while loading) */
+            t = g_eng.deck[k].track; track_retain(t); break;
+        }
+    if (!t) t = track_load(path, g_eng.rate, cache_dir, 0);
     memset(&g_ed, 0, sizeof g_ed);
     g_ed.t = t; g_ed.open = 1; g_ed.zoom = 4.f; g_ed.anchor = -1;
     engine_lock();

@@ -70,11 +70,37 @@ static void scan(const char *dir) {
         struct stat st;
         if (stat(p, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
+            if (stems_is_folder(de->d_name)) { LibEntry *e = add(p, de->d_name, LIB_DIR); e->state = -9; continue; }   /* stems: sorted out below */
             LibEntry *e = add(p, de->d_name, LIB_DIR);
             snprintf(e->title, sizeof e->title, "%s", de->d_name); snprintf(e->artist, sizeof e->artist, "folder");
         } else if (S_ISREG(st.st_mode) && st.st_size > 1024 && is_audio_file(de->d_name)) add(p, de->d_name, LIB_TRACK);
     }
     closedir(d);
+    /* stems: "Track.stems" folders and "Track (Vocals).wav" files belonging to
+     * a track in this folder are not listed; the track gets a STEMS mark */
+    int *drop = calloc((size_t)g_lib.n + 1, sizeof(int));
+    for (int i = 0; i < g_lib.n; i++) {
+        LibEntry *e = &g_lib.e[i];
+        size_t bl = 0;
+        if (e->kind == LIB_DIR && e->state == -9) bl = strlen(e->rel) - 6;
+        else if (e->kind != LIB_TRACK || stems_suffix(e->rel, &bl) < 0) continue;
+        for (int j = 0; j < g_lib.n; j++) {
+            LibEntry *o = &g_lib.e[j];
+            if (j == i || o->kind != LIB_TRACK) continue;
+            const char *dot = strrchr(o->rel, '.');
+            size_t ol = dot ? (size_t)(dot - o->rel) : strlen(o->rel);
+            if (ol == bl && !strncasecmp(o->rel, e->rel, bl) && stems_suffix(o->rel, NULL) < 0) { drop[i] = 1; o->stems = 1; }
+        }
+        if (e->kind == LIB_DIR) { e->state = 0; if (!drop[i]) drop[i] = 1; }   /* a .stems folder without its track: hidden too */
+    }
+    int w = 0;
+    for (int i = 0; i < g_lib.n; i++) {
+        if (drop[i]) { if (g_lib.e[i].kind == LIB_TRACK) g_lib.ntracks--; else if (g_lib.e[i].kind == LIB_DIR) g_lib.ndirs--; continue; }
+        if (w != i) g_lib.e[w] = g_lib.e[i];
+        w++;
+    }
+    g_lib.n = w;
+    free(drop);
 }
 
 static int cmp_entry(const void *a, const void *b) {    /* parent, folders, tracks; by name */

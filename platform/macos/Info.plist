@@ -8,8 +8,8 @@
   <key>CFBundleExecutable</key>        <string>decks4all</string>
   <key>CFBundleIconFile</key>          <string>decks4all.icns</string>
   <key>CFBundlePackageType</key>       <string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1</string>
-  <key>CFBundleVersion</key>           <string>1.1</string>
+  <key>CFBundleShortVersionString</key><string>1.2</string>
+  <key>CFBundleVersion</key>           <string>1.2</string>
   <key>NSHumanReadableCopyright</key>  <string>Kim Schultz - kimschultz.com.br</string>
   <key>LSMinimumSystemVersion</key>    <string>10.13</string>
   <key>LSApplicationCategoryType</key> <string>public.app-category.music</string>

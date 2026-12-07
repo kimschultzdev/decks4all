@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.2 (December 2026)
+- **Stems.** A track with stems split on a computer (Demucs, UVR, Logic ...)
+  in a `Track.stems/` folder or as `Track (Vocals).wav`-style files plays as
+  its four parts: vocals, drums, bass, other. Mute and bring them back with
+  START held (Y X L1 L2 deck A, B A R1 R2 deck B, L3 / R3 all back on), or
+  ride them with MIDI faders. Stems are lined up with the track on their
+  own; ones that don't match it are not used.
+- Stem decks show **stem lanes** in the waveform and **stem faders** where
+  the EQ was (the EQ still works when mapped); the crossfader got shorter to
+  make room.
+- **Memory guard for 1 GB devices:** all decoded audio stays under 700 MB and
+  leaves room for the system; when stems don't fit the deck plays the plain
+  track and says so.
+- **START layer:** a third pad layer (hold START), mappable for any function
+  in Settings > Button & MIDI mapping. START tapped alone still opens BROWSE.
+  1.1 mappings get the stem layer added where the buttons are free.
+- **Settings > Stems:** load stems on / off, mute fade (15 ms up to 2 beats),
+  mutes kept or reset on a new track.
+- **Settings > Layout:** show or hide the stem faders, the EQ bars, the hint
+  lines (more room for the waveforms) and the stem lanes. Functions keep
+  working; only the screen changes.
+- **Skins, colours and waveform colours are three separate choices.**
+  Skins: REGULAR (flat), DESKTOP 95, FRUTIGER AERO (the former SKY GLASS).
+  Each has its own palettes, 17 in all; new: DESKTOP 95 PLUM, SLATE, NEON,
+  CANDY and AERO OCEAN, MEADOW, NEON NIGHT (dark glass), CANDY BUBBLE.
+  Eight waveform colour sets work with any palette and stay readable on
+  light backgrounds. Every 1.1 skin looks exactly the same as before, and a
+  1.1 setting carries over.
+- **Backgrounds for FRUTIGER AERO** (Settings > Background): GRADIENT,
+  BUBBLES, PILLS, BEACH, UNDERWATER, SMILEY -- the last three in the
+  style's own look (sun and lens flare, glass bubbles, glossy jelly shapes),
+  all drawn in code. Drawn once into a texture, so the browser and settings
+  draw half as many calls per frame as before.
+- **Faster track analysis:** the tempo search does the same sums without a
+  slow maths call per sample -- about a quarter less time per track (BPM,
+  grid, key and loudness bit-identical on 41 test tracks), so a library is
+  analysed sooner and the handheld runs cooler meanwhile.
+- **Stems use less CPU:** a small per-deck cache of mixed frames means each
+  frame is mixed once instead of four to five times (key lock re-reads
+  audio); about 20 % less audio CPU with stems, the sound bit-identical.
+- **Sharper text on 480x320 screens:** drawn at 720x480 with slimmer deck
+  headers instead of being shrunk from 900x600. The Gain page scrolls there.
+- `make host` builds on macOS with current Homebrew SDL2; `make aarch64`
+  works without a cross gcc (falls back to zig); `make sd` copies the
+  handheld build onto a mounted SD card. Test mode: `OD2_WAIT_ANALYSIS=1`
+  waits for the decks' analysis before the script runs; `make drawcount`
+  logs draw calls and overdraw per frame. Settings rows are named
+  (`SET_...`), and the code says how to add settings, scenes, formats and
+  engine stages.
+
 ## 1.1
 - **Beat 1 is beat 1.** Tracks that start right on the kick no longer get a
   grid that starts on beat 2.

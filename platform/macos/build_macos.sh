@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds "decks4all.app" on a Mac (Apple Silicon or Intel).
 #
-#   cd decks4all-1.1 && ./platform/macos/build_macos.sh
+#   cd decks4all-1.2 && ./platform/macos/build_macos.sh
 #
 # Needs: Xcode Command Line Tools (the script offers to install them) and
 # Homebrew (https://brew.sh) for SDL2. SDL2 is linked statically, so the
@@ -61,8 +61,9 @@ cp platform/macos/Info.plist "$APP/Contents/"
 cp platform/icons/decks4all.icns "$APP/Contents/Resources/"
 cp port/decks4all/CONTROLS.md THIRD_PARTY.md "$APP/Contents/Resources/" 2>/dev/null || true
 codesign --force --deep -s - "$APP" >/dev/null 2>&1 || true      # ad-hoc signature
-(cd build/mac && rm -f "decks4all-1.1-macOS-$(uname -m).zip" && \
-  ditto -c -k --keepParent "decks4all.app" "decks4all-1.1-macOS-$(uname -m).zip")
+V=$(sed -n 's/^#define OD2_VERSION "\(.*\)"/\1/p' src/od2.h)      # the version, from the source
+(cd build/mac && rm -f "decks4all-$V-macOS-$(uname -m).zip" && \
+  ditto -c -k --keepParent "decks4all.app" "decks4all-$V-macOS-$(uname -m).zip")
 
 echo
 echo "Done: $ROOT/$APP"

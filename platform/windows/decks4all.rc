@@ -3,8 +3,8 @@
 1 ICON "../icons/decks4all.ico"
 1 24 "decks4all.manifest"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,1,0,0
-PRODUCTVERSION 1,1,0,0
+FILEVERSION 1,2,0,0
+PRODUCTVERSION 1,2,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -12,9 +12,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Kim Schultz"
       VALUE "FileDescription", "decks4all"
-      VALUE "FileVersion", "1.1"
+      VALUE "FileVersion", "1.2"
       VALUE "ProductName", "decks4all"
-      VALUE "ProductVersion", "1.1"
+      VALUE "ProductVersion", "1.2"
       VALUE "LegalCopyright", "Kim Schultz - kimschultz.com.br"
     END
   END

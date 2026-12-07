@@ -22,7 +22,7 @@
 #include <stdint.h>
 #include <stdatomic.h>
 
-#define OD2_VERSION "1.1"
+#define OD2_VERSION "1.2"
 
 /* ---- layout ------------------------------------------------------------ */
 /* The layout is drawn in logical pixels. 720x720 is the reference: there
@@ -77,10 +77,41 @@ typedef struct Track {
     _Atomic int loud_ok;
     int      key_det;                   /* detected key, -1 none (key.c) */
 
+    /* Stems (stems.c): when a track has them, the stems REPLACE chunk[] --
+     * the deck plays their sum (each stem with its own level), and the full
+     * mix is never kept in memory, so a stem track costs 4x a plain one, not
+     * 5x. Stem frame f lines up with frame f of the track file (the offset
+     * between them is measured once and cached). */
+    int      want_stems;
+    double   cached_dur;                /* seconds, from the analysis cache (0 unknown) */
+    int16_t *(*stem)[MAX_CHUNKS];       /* NULL, or NSTEMS chunk tables (a missing stem: all NULL) */
+    int      stem_mask;                 /* bit s: stem s present */
+    _Atomic int stem_state;             /* STEMS_* */
+    uint8_t *swave;                     /* NSTEMS bytes per waveform column: each stem's level */
+    _Atomic int swave_cols;
+
     _Atomic int cancel;
     SDL_Thread *thread;
     _Atomic int refs;                   /* freed when it drops to 0 */
 } Track;
+
+/* ---- stems (stems.c) ------------------------------------------------------ */
+enum { STEM_VOC, STEM_DRM, STEM_BAS, STEM_INS, NSTEMS };
+enum { STEMS_NONE, STEMS_ON = 1, STEMS_LOADING = 2, STEMS_NO_MEMORY = -1, STEMS_NO_MATCH = -2 };
+extern const char *STEM_SHORT[NSTEMS];          /* VOC DRM BAS INS */
+extern const char *STEM_LONG[NSTEMS];           /* vocals drums bass other */
+/* the stem files of a track (mask of the ones found; stems need at least two) */
+int     stems_find(const char *track_path, char out[NSTEMS][1024]);
+/* "Track (Vocals).wav" -> STEM_VOC and the length of "Track"; -1 when the
+ * name is not a stem name. Folders named "<track>.stems" are always stems. */
+int     stems_suffix(const char *name, size_t *base_len);
+int     stems_is_folder(const char *name);
+long    mem_available_mb(void);                 /* -1 where the system does not say */
+extern _Atomic long long g_pcm_bytes;           /* decoded audio held by all tracks */
+#define STEM_MEM_MAX_MB 700                     /* every device is treated as a 1 GB one */
+#define STEM_MEM_RESERVE_MB 150                 /* never leave the system less than this */
+int     stems_offset(const char *track_path, char stem_paths[NSTEMS][1024], int mask, int rate, int *offset);
+float   stems_mix_sample(const Track *t, int64_t frame, int ch);   /* unit levels (editor, analysis) */
 
 /* ---- streaming analyser (analysis.c) ----------------------------------- */
 typedef struct Analyzer Analyzer;
@@ -127,7 +158,7 @@ void     decoder_close(Decoder *d);
 int      is_audio_file(const char *name);
 void     read_tags(const char *path, char *title, size_t tn, char *artist, size_t an, char *key, size_t kn);
 
-Track   *track_load(const char *path, int rate, const char *cache_dir);   /* async */
+Track   *track_load(const char *path, int rate, const char *cache_dir, int want_stems);   /* async */
 void     track_retain(Track *t);
 void     track_release(Track *t);
 
@@ -135,6 +166,7 @@ static inline float track_sample(const Track *t, int64_t frame, int ch) {
     if (frame < 0) return 0.f;
     int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     if (frame >= ready) return 0.f;
+    if (t->stem) return stems_mix_sample(t, frame, ch);
     const int16_t *c = t->chunk[frame >> CHUNK_SHIFT];
     return c[((frame & CHUNK_MASK) << 1) + ch] * (1.0f / 32768.0f);
 }
@@ -251,6 +283,12 @@ typedef struct Deck {
     const Track *ag_trk;          /* audio thread: track the auto value belongs to */
     float   ag_ui, gain_ui;       /* published: auto dB, total dB */
 
+    /* stems: level and mute per stem -- written by pad / MIDI; the audio
+     * thread glides stem_g towards vol * !mute (Settings > Stems > mute fade) */
+    float   stem_vol[NSTEMS];     /* 0..1, 1 = as split */
+    int     stem_mute[NSTEMS];
+    float   stem_g[NSTEMS];       /* audio thread */
+
     /* published for the UI after every audio block (seqlock in Engine) */
     double  ui_pos, ui_speed;
     _Atomic int jumps;            /* bumped on every discontinuity */
@@ -291,6 +329,7 @@ typedef struct Engine {
     float   xf_s;                 /* smoothed crossfader position (audio thread) */
     int     fx_type[2][2];        /* [deck][0 up, 1 down] */
     int     play_quant;           /* PLAY quantized while SYNC is on */
+    int     stem_fade;            /* STEM_FADE_*: how fast a stem mutes / comes back */
     /* audio routing (see engine_routing_apply) */
     int     out_mode;             /* OUT_STEREO, OUT_SPLIT, OUT_QUAD, OUT_TWO */
     int     out_channels;         /* channels of the master device as opened */
@@ -377,6 +416,7 @@ typedef struct {
     int    state;                 /* 0 pending, 2 being analysed, 1 analysed, -1 failed */
     int    user_grid;             /* grid edited by hand */
     int    kind;                  /* LIB_TRACK, LIB_DIR (a sub-folder), LIB_UP (the parent folder) */
+    int    stems;                 /* stems found next to it */
 } LibEntry;
 enum { LIB_TRACK, LIB_DIR, LIB_UP };
 
@@ -465,10 +505,19 @@ enum {
     ACT_XFADER, ACT_A_VOL, ACT_B_VOL, ACT_A_FX, ACT_B_FX, ACT_A_TEMPO, ACT_B_TEMPO, ACT_CUE_MIX, ACT_CUE_VOL,
     ACT_A_EQ_HI, ACT_A_EQ_MID, ACT_A_EQ_LOW, ACT_B_EQ_HI, ACT_B_EQ_MID, ACT_B_EQ_LOW,
     ACT_A_GAIN, ACT_B_GAIN, ACT_MASTER_GAIN,
+    /* stems (added in 1.2; buttons, then MIDI faders) */
+    ACT_A_STEM_VOC, ACT_A_STEM_DRM, ACT_A_STEM_BAS, ACT_A_STEM_INS, ACT_A_STEMS_ALL,
+    ACT_B_STEM_VOC, ACT_B_STEM_DRM, ACT_B_STEM_BAS, ACT_B_STEM_INS, ACT_B_STEMS_ALL,
+    ACT_A_STEM_VOC_VOL, ACT_A_STEM_DRM_VOL, ACT_A_STEM_BAS_VOL, ACT_A_STEM_INS_VOL,
+    ACT_B_STEM_VOC_VOL, ACT_B_STEM_DRM_VOL, ACT_B_STEM_BAS_VOL, ACT_B_STEM_INS_VOL,
     NACT
 };
 typedef struct { uint8_t type, ch, num; } MidiBind;      /* type 0 none, 1 note, 2 CC */
-extern int      g_pad_map[2][B_COUNT];                    /* [0 plain, 1 with SELECT][button] */
+/* three pad layers: plain, SELECT held, START held */
+enum { LAYER_PLAIN, LAYER_SELECT, LAYER_START, NLAYERS };
+extern const char *LAYER_PREFIX[NLAYERS];                 /* "", "SELECT + ", "START + " */
+extern int      g_pad_map[NLAYERS][B_COUNT];
+int         mapping_layer_used(int layer);                /* any button on that layer */
 extern MidiBind g_midi_map[NACT];
 extern float    g_midi_fx[2];                             /* MIDI FX knobs, -1..1 */
 const char *action_name(int act);
@@ -477,7 +526,7 @@ int         action_continuous(int act);
 void        mapping_defaults(void);
 void        mapping_load(const char *data_dir);
 void        mapping_save(void);
-void        mapping_pad_press(int btn, int select);       /* deck screen */
+void        mapping_pad_press(int btn, int layer);        /* deck screen */
 void        mapping_pad_release(int btn);
 int         mapping_held_action(int btn);                 /* action a held button triggered */
 int         mapping_pad_of(int act, int *layer, int *btn);/* first pad binding, 0 if none */
@@ -496,6 +545,7 @@ typedef struct {
     int   sel;                    /* selected library row */
     int   scroll;
     int   select_held;
+    int   start_held;             /* the START layer is in use (START down and another button pressed) */
     int   kb_hints;               /* hint bar shows keyboard keys (last input was the keyboard) */
     int   reanalyse;              /* the BPM range changed: re-analyse when Settings closes */
     int   fx_lock[2][2];          /* [deck][0 up, 1 down] stick FX locked (stick + SELECT) */
@@ -519,7 +569,7 @@ typedef struct {
 
 /* ---- settings (main.c) -------------------------------------------------- */
 typedef struct {
-    int skin;                     /* 0 classic, 1 neon, 2 daylight, 3 candy, 4 retro, 5 booth */
+    int skin;                     /* 0 REGULAR, 1 DESKTOP 95, 2 FRUTIGER AERO (palette and wave: at the end) */
     int fps;                      /* 30 / 60 */
     int hpf_hz;
     int headroom_db;              /* manual master gain, dB (-12 .. +6) -- named for the 1.0 setting it replaces */
@@ -546,18 +596,57 @@ typedef struct {
     int lim_knee_db;              /* soft limiter knee, dBFS: -1, -2, -3, -6 */
     int sort;                     /* browser sort, SORT_* */
     int key_src;                  /* key shown: 0 tag first, else detected; 1 detected only */
+    /* stems */
+    int stems_on;                 /* load stems when a track has them */
+    int stem_fade;                /* STEM_FADE_* */
+    int stem_keep;                /* 0 every stem back on for a new track, 1 mutes stay on the deck */
+    /* layout: only what is drawn -- every function keeps working */
+    int lay_stem_faders;          /* stem faders in place of the EQ on a stem deck */
+    int lay_eq;                   /* HI / MID / LOW bars */
+    int lay_hints;                /* the two hint lines (cheat sheet) at the bottom of the deck screen */
+    int lay_lanes;                /* a stem deck's waveform split into stem lanes */
+    /* look: skin (above), its colour palette, the waveform colour set */
+    int palette;                  /* index in the skin's list (ui_palette_name) */
+    int wave;                     /* 0 match the palette, else a set (ui_wave_name) */
+    int backdrop;                 /* FRUTIGER AERO background: BACKDROP_* */
 } Settings;
 extern Settings g_set;
+enum { STEM_FADE_SHORT, STEM_FADE_QUARTER, STEM_FADE_HALF, STEM_FADE_BEAT, STEM_FADE_2BEATS, NSTEMFADE };
+extern const char *STEM_FADE_NAMES[NSTEMFADE];
 enum { AGM_WHOLE, AGM_TOP50, AGM_TOP30, AGM_TOP20, AGM_TOP10, NAGM };
 enum { TRIM_PER_TRACK, TRIM_RESET, TRIM_STAYS, NTRIM };
-#define NSETTINGS 22
-#define SET_GAIN 15                    /* opens Gain & loudness (g_ui.sub 4) */
-#define SET_PLAYED 16
-#define SET_KEYSRC 17
-#define SET_BPM_RANGE 18               /* the folder on screen (folder_range) */
-#define SET_MAPPING 19
-#define SET_AUDIO 20
-#define SET_CREDITS 21                 /* sub-pages: g_ui.sub 1 mapping, 2 audio, 3 credits */
+/* Settings rows, in the order the list shows them (settings.c draws and
+ * changes them by these names). To add a setting:
+ *   1. put its SET_ name here where it should appear in the list,
+ *   2. settings.c: its label in NAMES[], its value text in settings_value(),
+ *      what LEFT / RIGHT do in settings_change(), a load / save key, and a
+ *      default at the end of g_set (and a field at the end of Settings),
+ *   3. anything the engine or UI must pick up goes in apply().
+ * Rows that open a page of their own (Gain, Stems, Layout ...) set g_ui.sub
+ * in settings_change() and get a draw_*_page() in ui.c. */
+enum {
+    SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP,          /* look */
+    SET_FPS, SET_HPF, SET_MASTER_GAIN, SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_STATS, SET_ZOOM, SET_XCURVE,
+    SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,              /* stick FX: deck A / B, stick up / down -- keep these four together */
+    SET_PLAY_QUANT,
+    SET_GAIN,                          /* opens Gain & loudness (g_ui.sub 4) */
+    SET_PLAYED, SET_KEYSRC,
+    SET_BPM_RANGE,                     /* the folder on screen (folder_range) */
+    SET_STEMS,                         /* g_ui.sub 5 */
+    SET_LAYOUT,                        /* g_ui.sub 6 */
+    SET_MAPPING, SET_AUDIO, SET_CREDITS,                     /* g_ui.sub 1, 2, 3 */
+    NSETTINGS
+};
+/* stems and layout submenu rows (settings.c) */
+#define NSTEMROWS 3
+#define NLAYOUTROWS 4
+const char *stem_row_name(int i);
+void        stem_row_value(int i, char *buf, size_t n);
+void        stem_row_change(int i, int dir);
+const char *layout_row_name(int i);
+void        layout_row_value(int i, char *buf, size_t n);
+void        layout_row_change(int i, int dir);
+int         deck_stem_mode(int k);     /* the deck plays stems (deck has them and they loaded) */
 const char *settings_name(int i);
 void        settings_value(int i, char *buf, size_t n);
 void        settings_change(int i, int dir);
@@ -584,9 +673,19 @@ extern _Atomic int g_bpm_lo;
 int  ui_init(SDL_Renderer *r);
 void ui_draw(SDL_Renderer *r);
 void ui_toast(const char *fmt, ...);
-void ui_apply_skin(int skin);
-#define NSKINS 9
+void ui_apply_look(void);                 /* g_set.skin / palette / wave */
+void ui_backdrop_lost(void);              /* SDL_RENDER_TARGETS_RESET: repaint the background */
+#define NSKINS 3
+#define NWAVESETS 8
 extern const char *SKIN_NAMES[NSKINS];
+int  ui_palette_count(int skin);
+const char *ui_palette_name(int skin, int p);
+const char *ui_wave_name(int w);
+void ui_legacy_skin(int old, int *skin, int *pal);   /* 1.1 "skin = n" */
+int  ui_legacy_index(int skin, int pal);             /* -1: no 1.1 equivalent */
+int  ui_palette_follow(int from_skin, int from_pal, int to_skin);
+enum { BACKDROP_GRADIENT, BACKDROP_BUBBLES, BACKDROP_PILLS, BACKDROP_BEACH, BACKDROP_UNDERWATER, BACKDROP_SMILEY, NBACKDROPS };
+extern const char *BACKDROP_NAMES[NBACKDROPS];
 
 /* misc */
 double now_seconds(void);

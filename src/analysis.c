@@ -189,29 +189,41 @@ void analyzer_feed(Analyzer *a, const int16_t *s, int frames) {
 /* Sharpness of the onset curve folded at period P (in envelope samples):
  * peak of a smoothed phase histogram over its mean. Also returns the peak
  * phase in samples. */
+/* fmod(x, b) for x >= 0 and a whole number b, to the last bit, without the
+ * libm call: q is floor(x / b) or one off (x * ib rounds), the remainder
+ * x - q * b is exact (Sterbenz), and one step puts a one-off q right. The
+ * folds below call this for every onset sample, hundreds of times per track
+ * (refine_t): with fmod it was ~15 % of a track's analysis. */
+static inline double fmod_pos(double x, double b, double ib) {
+    double q = floor(x * ib), r = x - q * b;
+    if (r < 0) r = x - (q - 1) * b;
+    else if (r >= b) r = x - (q + 1) * b;
+    return r;
+}
+
 /* smoothed onset histogram over one period P (bins <= 256) */
 static void fold_hist(const float *o, int n, double P, int bins, double *s) {
     double h[256] = {0};
-    double inv = bins / P;
+    double inv = bins / P, fb = bins, ib = 1.0 / bins;
     for (int t = 0; t < n; t++) {
         if (o[t] <= 0) continue;
-        double pos = fmod(t * inv, bins);
+        double pos = fmod_pos(t * inv, fb, ib);
         int b0 = (int)pos; double fr = pos - b0;
         h[b0] += o[t] * (1 - fr);
-        h[(b0 + 1) % bins] += o[t] * fr;
+        h[b0 + 1 == bins ? 0 : b0 + 1] += o[t] * fr;
     }
     for (int b = 0; b < bins; b++) s[b] = 0.25 * h[(b + bins - 1) % bins] + 0.5 * h[b] + 0.25 * h[(b + 1) % bins];
 }
 
 static double fold_score(const float *o, int n, double P, int bins, double *phase_out) {
     double h[256] = {0};
-    double inv = bins / P;
+    double inv = bins / P, fb = bins, ib = 1.0 / bins;
     for (int t = 0; t < n; t++) {
         if (o[t] <= 0) continue;
-        double pos = fmod(t * inv, bins);
+        double pos = fmod_pos(t * inv, fb, ib);
         int b0 = (int)pos; double fr = pos - b0;
         h[b0] += o[t] * (1 - fr);
-        h[(b0 + 1) % bins] += o[t] * fr;
+        h[b0 + 1 == bins ? 0 : b0 + 1] += o[t] * fr;
     }
     double best = -1, mean = 0; int bi = 0;
     double s[256];

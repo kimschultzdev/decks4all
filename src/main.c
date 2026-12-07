@@ -1,8 +1,26 @@
 /* decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
  * SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE */
-/* decks4all: entry point, pad input, frame loop, offline test mode. */
+/* decks4all: entry point, pad input, frame loop, offline test mode.
+ *
+ * Input: press() / release() get every pad button (and the keyboard, mapped
+ * onto the same buttons); on the deck screen they go through the mapping
+ * (mapping.c: three layers, plain / SELECT held / START held), on the other
+ * screens each screen handles its buttons here (browser, settings pages,
+ * editor). continuous() reads the sticks every frame.
+ *
+ * Frame loop: draw only when something changed or plays; idle for 2 s drops
+ * to ~15 fps, 3 s more to ~4 fps (battery and heat on the handheld).
+ *
+ * Test mode (OD2_TEST=1, run_test): no audio device, no window; the engine is
+ * rendered block by block as fast as it goes and a script drives it:
+ * OD2_SCRIPT="0:A.play,5:shot=a.png". run_cmd() is the command list -- a new
+ * command is one more IS("name") line there. See docs/ARCHITECTURE.md. */
 #define _GNU_SOURCE
 #include "od2.h"
+#ifdef OD2_DRAWCOUNT
+#include "../test/drawcount.h"
+DrawCount g_drawcount;                          /* make drawcount: see test/drawcount.h */
+#endif
 #include "plat.h"
 #include "../third_party/stb_image_write.h"
 #include <math.h>
@@ -111,7 +129,7 @@ static void load_to(int k) {
     Deck *d = &g_eng.deck[k];
     if (d->playing) { ui_toast("DECK %c is playing -- pause it to load", 'A' + k); return; }
     LibEntry *e = &g_lib.e[g_ui.sel];
-    Track *t = track_load(e->path, g_eng.rate, g_cache);
+    Track *t = track_load(e->path, g_eng.rate, g_cache, 1);
     deck_load(d, t);
     g_pending_cue[k] = 1;
     g_ui.browser = 0;
@@ -172,9 +190,9 @@ static void mapping_menu_press(int b) {
     char m[200];
     int act = g_ui.sub_sel;                          /* row 0 = reset, row k = action k */
     if (g_ui.map_wait) {
-        if (b == B_SELECT) return;
+        if (b == B_SELECT || b == B_START) return;    /* layer keys: START alone is assigned when let go */
         g_ui.map_wait = 0;
-        mapping_assign_pad(act, g_held[B_SELECT], b, m, sizeof m);
+        mapping_assign_pad(act, g_held[B_SELECT] ? LAYER_SELECT : g_held[B_START] ? LAYER_START : LAYER_PLAIN, b, m, sizeof m);
         if (m[0]) ui_toast("%s", m);
         return;
     }
@@ -244,8 +262,21 @@ static void gain_menu_press(int b) {
     }
 }
 
+/* Stems and Layout: plain row pages */
+static void rows_menu_press(int b, int n, void (*change)(int, int)) {
+    switch (b) {
+    case B_UP:    g_ui.sub_sel = (g_ui.sub_sel + n - 1) % n; break;
+    case B_DOWN:  g_ui.sub_sel = (g_ui.sub_sel + 1) % n; break;
+    case B_LEFT:  change(g_ui.sub_sel, -1); break;
+    case B_RIGHT: case B_A: change(g_ui.sub_sel, +1); break;
+    case B_B: case B_START: g_ui.sub = 0; settings_save(); break;
+    }
+}
+
 static void settings_press(int b) {
     if (g_ui.sub == 1) { mapping_menu_press(b); return; }
+    if (g_ui.sub == 5) { rows_menu_press(b, NSTEMROWS, stem_row_change); return; }
+    if (g_ui.sub == 6) { rows_menu_press(b, NLAYOUTROWS, layout_row_change); return; }
     if (g_ui.sub == 2) { audio_menu_press(b); return; }
     if (g_ui.sub == 4) { gain_menu_press(b); return; }
     if (g_ui.sub == 3) {                               /* credits: scroll, back */
@@ -384,23 +415,48 @@ static void select_gestures(void) {
     }
 }
 
+/* START is a layer key on the deck screen: buttons pressed while it is held
+ * use the START layer (stems by default); START's own action (BROWSE) runs
+ * when it is let go without another button. In the mapping menu, START let
+ * go alone (while waiting for a button) assigns START itself. */
+static int g_start_armed, g_start_used, g_start_map;
+
 static void press(int b) {
     Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
     g_last_input = now_seconds();
     g_held[b] = 1; g_down_at[b] = g_repeat_at[b] = SDL_GetTicks();
+    if (b == B_START && !g_held[B_SELECT] && g_ui.settings && g_ui.sub == 1 && g_ui.map_wait) { g_start_map = 1; return; }
+    if (b != B_START && b != B_SELECT) g_start_map = 0;
     if (b == B_SELECT) { if (!g_ui.settings && !g_ed.open && !g_ui.browser) select_gestures(); return; }
     if (g_held[B_SELECT] && b == B_START) { if (g_ui.settings) settings_save(); g_quit = 1; return; }
     if (g_ui.settings) { settings_press(b); return; }
     if (g_ed.open) { editor_press(b); return; }
     if (g_ui.browser) { browser_press(b); return; }
     /* the deck screen: whatever the mapping says (the default is the original layout) */
-    mapping_pad_press(b, g_held[B_SELECT]);
+    if (b == B_START && !g_held[B_SELECT]) { g_start_armed = 1; g_start_used = 0; return; }
+    int layer = g_held[B_SELECT] ? LAYER_SELECT : g_held[B_START] && g_start_armed ? LAYER_START : LAYER_PLAIN;
+    if (layer == LAYER_START) g_start_used = 1;
+    mapping_pad_press(b, layer);
     (void)A; (void)B;
 }
 
 static void release(int b) {
     g_last_input = now_seconds();
     g_held[b] = 0;
+    if (b == B_START && g_start_map) {                 /* mapping menu: START alone */
+        g_start_map = 0;
+        if (g_ui.settings && g_ui.sub == 1 && g_ui.map_wait) {
+            char m[200]; g_ui.map_wait = 0;
+            mapping_assign_pad(g_ui.sub_sel, LAYER_PLAIN, B_START, m, sizeof m);
+            if (m[0]) ui_toast("%s", m);
+        }
+        return;
+    }
+    if (b == B_START && g_start_armed) {               /* START tapped alone: its own action */
+        g_start_armed = 0;
+        if (!g_start_used && !g_ui.settings && !g_ed.open && !g_ui.browser) { mapping_pad_press(B_START, LAYER_PLAIN); mapping_pad_release(B_START); }
+        return;
+    }
     mapping_pad_release(b);
 }
 
@@ -466,7 +522,7 @@ static void continuous(float dt) {
             for (int b = B_UP; b <= B_RIGHT; b++)
                 if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
                     g_repeat_at[b] = now;
-                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : NAUDIO;
+                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : NAUDIO;
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
                     else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
@@ -495,6 +551,7 @@ static void continuous(float dt) {
         }
     }
     g_ui.select_held = g_held[B_SELECT];
+    g_ui.start_held = g_held[B_START] && g_start_armed && !g_held[B_SELECT];
 }
 
 /* once analysis is known, park a freshly loaded deck on its auto cue */
@@ -580,14 +637,15 @@ static void load_settings(void) { settings_load(g_data); }
 static SDL_Renderer *g_shot_r; static SDL_Surface *g_shot_s;
 
 /* ---- screen size ------------------------------------------------------------
- * Logical size from the physical one. 720x720 stays 720x720 (1:1). Short
- * screens are drawn at 600 logical lines and scaled down (640x480 -> 800x600),
+ * Logical size from the physical one. 720x720 stays 720x720 (1:1). Very
+ * short screens (under 400 lines, e.g. 480x320) are drawn at 480 lines with
+ * the compact layout; short ones at 600 logical lines and scaled down (640x480 -> 800x600),
  * very tall ones at 720 and scaled up (1920x1080 -> 1280x720), so text keeps a
  * sensible size; the width always follows the screen's shape. */
 int g_sw = 720, g_sh = 720;
 void screen_pick(int w, int h) {
     if (w < 64 || h < 64) { w = 720; h = 720; }
-    double lh = h < 600 ? 600 : h > 900 ? 720 : h, lw = w * lh / h;
+    double lh = h < 400 ? 480 : h < 600 ? 600 : h > 900 ? 720 : h, lw = w * lh / h;   /* 480x320 -> 720x480 (compact) */
     if (lw < 640) { lh = lh * 640 / lw; lw = 640; }
     if (lw > 1920) { lh = lh * 1920 / lw; lw = 1920; }
     if (lh > 1200) lh = 1200;
@@ -637,9 +695,12 @@ static void run_cmd(const char *c) {
         else if (IS("killmid")) d->eq_kill[1] = (int)v;
         else if (IS("killlow")) d->eq_kill[2] = (int)v;
         else if (IS("gain")) deck_trim(d, (float)v);
+        else if (IS("mute")) { int q = (int)v; if (q >= 0 && q < NSTEMS) d->stem_mute[q] = !d->stem_mute[q]; }
+        else if (IS("stemvol")) { int q = (int)v; if (q >= 0 && q < NSTEMS) d->stem_vol[q] = (float)(v - q); }   /* "2.5" = stem 2 at 0.5 */
     } else if (IS("xfade")) g_eng.xfade = (float)v;
     else if (IS("browser")) g_ui.browser = (int)v;
     else if (IS("select")) g_ui.select_held = (int)v;
+    else if (IS("start")) g_ui.start_held = (int)v;
     else if (IS("zoom")) g_ui.zoom = (float)v;
     else if (IS("sel")) g_ui.sel = (int)v;
     else if (IS("settings")) { if (!v && g_ui.settings) settings_close(); else g_ui.settings = (int)v; }
@@ -687,7 +748,11 @@ static void run_cmd(const char *c) {
                                   g_eng.deck[0].playing, g_eng.deck[0].keylock, g_eng.deck[0].hpf_lock, g_eng.deck[0].sync, g_eng.deck[0].loop_on,
                                   g_eng.deck[1].playing, g_eng.deck[1].keylock, g_eng.deck[1].sync, g_eng.xfade, g_ui.zoom, g_eng.quantize, g_ui.browser);
     else if (IS("range")) { g_set.range_pct = (int)v; for (int k = 0; k < 2; k++) g_eng.deck[k].range = v / 100.0; }
-    else if (IS("skin")) { g_set.skin = (int)v; ui_apply_skin((int)v); }
+    else if (IS("skin")) { ui_legacy_skin((int)v, &g_set.skin, &g_set.palette); ui_apply_look(); }   /* 1.1 numbers */
+    else if (IS("look")) { g_set.skin = (int)v; ui_apply_look(); }
+    else if (IS("pal")) { g_set.palette = (int)v; ui_apply_look(); }
+    else if (IS("wave")) { g_set.wave = (int)v; ui_apply_look(); }
+    else if (IS("bg")) g_set.backdrop = (int)v;                    /* FRUTIGER AERO background, BACKDROP_* */
     else if (IS("fxAu")) g_eng.fx_type[0][0] = g_set.fx[0][0] = (int)v;
     else if (IS("fxAd")) g_eng.fx_type[0][1] = g_set.fx[0][1] = (int)v;
     else if (IS("fxBu")) g_eng.fx_type[1][0] = g_set.fx[1][0] = (int)v;
@@ -695,16 +760,22 @@ static void run_cmd(const char *c) {
     else if (IS("hpfA")) deck_hpf_toggle(&g_eng.deck[0]);
     else if (IS("hpfB")) deck_hpf_toggle(&g_eng.deck[1]);
     else if (IS("bench")) {
-#ifdef OD2_WRAP
-        { extern void wrap_report(int); wrap_report(1); }
-#endif
-        /* draw N frames as fast as possible; report ms per frame */
+        /* draw N frames as fast as possible; report ms per frame. Needs a
+         * shot= earlier in the script (it creates the offscreen renderer). */
+        if (!g_shot_r) { od2_log("bench: put a shot= before bench= (no renderer yet)"); return; }
         int nf = (int)v; double t0 = now_seconds();
         static float bb[1470 * 2];
+#ifdef OD2_DRAWCOUNT
+        memset(&g_drawcount, 0, sizeof g_drawcount);
+#endif
         for (int i = 0; i < nf; i++) { engine_render(bb, 1470); ui_draw(g_shot_r); SDL_RenderPresent(g_shot_r); }
         od2_log("bench: %d frames, %.3f ms/frame", nf, (now_seconds() - t0) * 1000 / nf);
-#ifdef OD2_WRAP
-        { extern void wrap_report(int); wrap_report(nf); }
+#ifdef OD2_DRAWCOUNT
+        double scr = (double)SCREEN_W * SCREEN_H * nf;
+        od2_log("drawcount: per frame %.0f calls (%.0f fills, %.0f blended fills, %.0f textures, %.0f geometry) -- "
+                "%.2f screens of pixels (fills %.2f, blended %.2f, textures %.2f, geometry %.2f)",
+                g_drawcount.calls / (double)nf, g_drawcount.fills / (double)nf, g_drawcount.blends / (double)nf, g_drawcount.copies / (double)nf, g_drawcount.geoms / (double)nf,
+                (g_drawcount.px_fill + g_drawcount.px_blend + g_drawcount.px_copy + g_drawcount.px_geom) / scr, g_drawcount.px_fill / scr, g_drawcount.px_blend / scr, g_drawcount.px_copy / scr, g_drawcount.px_geom / scr);
 #endif
     }
     else if (IS("shot")) screenshot(eq + 1);
@@ -765,20 +836,32 @@ static int run_test(void) {
     setup_paths(NULL);
     engine_open(envi("OD2_RATE", 44100), 512, 1);
     load_settings();
-    if (getenv("OD2_SKIN")) { g_set.skin = envi("OD2_SKIN", 0); ui_apply_skin(g_set.skin); }
+    if (getenv("OD2_SKIN")) ui_legacy_skin(envi("OD2_SKIN", 0), &g_set.skin, &g_set.palette);   /* 1.1 numbers */
+    if (getenv("OD2_LOOK")) g_set.skin = envi("OD2_LOOK", 0);
+    if (getenv("OD2_PAL")) g_set.palette = envi("OD2_PAL", 0);
+    if (getenv("OD2_WAVE")) g_set.wave = envi("OD2_WAVE", 0);
+    if (getenv("OD2_BACKDROP")) g_set.backdrop = envi("OD2_BACKDROP", 0);
+    ui_apply_look();
     mapping_load(g_data);
     library_setup();
     library_open(g_music, g_cache, g_eng.rate);
     if (envi("OD2_WAIT_LIBRARY", 0)) while (!atomic_load(&g_lib.done)) SDL_Delay(50);
     const char *la = getenv("OD2_LOAD_A"), *lb = getenv("OD2_LOAD_B");
-    if (la) { deck_load(&g_eng.deck[0], track_load(la, g_eng.rate, g_cache)); g_pending_cue[0] = 1; }
-    if (lb) { deck_load(&g_eng.deck[1], track_load(lb, g_eng.rate, g_cache)); g_pending_cue[1] = 1; }
+    if (la) { deck_load(&g_eng.deck[0], track_load(la, g_eng.rate, g_cache, 1)); g_pending_cue[0] = 1; }
+    if (lb) { deck_load(&g_eng.deck[1], track_load(lb, g_eng.rate, g_cache, 1)); g_pending_cue[1] = 1; }
     for (int i = 0; i < 2000; i++) {
         int busy = 0;
         for (int k = 0; k < 2; k++) if (g_eng.deck[k].track && atomic_load(&g_eng.deck[k].track->decode_state) == 0) busy = 1;
         if (!busy) break;
         SDL_Delay(20);
     }
+    if (envi("OD2_WAIT_ANALYSIS", 0))                  /* screenshots of finished decks: wait for BPM / grid / waveform (2 min at most) */
+        for (int i = 0; i < 6000; i++) {
+            int busy = 0;
+            for (int k = 0; k < 2; k++) { Track *t = g_eng.deck[k].track; if (t && atomic_load(&t->decode_state) >= 0 && !atomic_load(&t->analysed)) busy = 1; }
+            if (!busy) break;
+            SDL_Delay(20);
+        }
     apply_pending_cues();
 
     char script[4096]; snprintf(script, sizeof script, "%s", envs("OD2_SCRIPT", ""));
@@ -970,6 +1053,7 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
             case SDL_QUIT: g_quit = 1; break;
+            case SDL_RENDER_TARGETS_RESET: case SDL_RENDER_DEVICE_RESET: ui_backdrop_lost(); break;
             case SDL_JOYBUTTONDOWN:
             case SDL_JOYBUTTONUP: {
                 if (g_gc) break;                       /* the same pad, read as a game controller */

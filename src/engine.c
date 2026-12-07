@@ -5,6 +5,29 @@
  * engine_render() is the whole signal path. It runs in SDL's audio thread,
  * or directly in offline test mode. Work is done in 64-frame sub-blocks so
  * that sync, filter and jog respond within ~1.5 ms.
+ *
+ * Rules for anything that runs in here (a dropout on stage is the worst bug):
+ *   - no malloc / free, no file or log I/O, no locks, no waiting: buffers are
+ *     static or live in Deck / Engine, and the UI talks to the engine through
+ *     plain fields (or atomics) it writes, which are read once per sub-block;
+ *   - the UI thread changes a deck's track only inside engine_lock() (that is
+ *     SDL_LockAudioDevice: the callback is not running then);
+ *   - decoded audio is int16 in 64k-frame chunks that only ever grow while a
+ *     track loads (frames_ready, acquire / release): read it with the read_*
+ *     helpers, which turn anything not decoded yet into silence;
+ *   - cost: a Cortex-A35 runs this. Per-sample work is a few multiply-adds;
+ *     anything heavier works per sub-block or per grain (see ws_step).
+ *
+ * Where things are, in signal order: deck_render() (play position, scratch /
+ * backspin, loops, key lock or cubic resampling, stem levels) -> per deck in
+ * engine_render(): gain stage, 3-band EQ, stick FX, HPF lock, cue tap, channel
+ * fader -> crossfader -> master gain, leveler, soft limiter -> routing.
+ * A new per-deck stage: state in Deck (od2.h), reset in deck_load(), run it
+ * in engine_render()'s per-deck loop at the place it belongs.
+ *
+ * Checking a change to the sound: render the same test script before and
+ * after with OD2_WAV=out.wav (docs/ARCHITECTURE.md, Testing) and compare the
+ * files; an optimisation must give a byte-identical file.
  */
 #include "od2.h"
 #include <math.h>
@@ -220,10 +243,82 @@ static void ws_reset(Wsola *w, double pos) {
     w->in_pos = pos;
 }
 
+/* Stems: the deck plays the sum of its stems, each at its own level. The
+ * readers below take the levels from g_rg and the deck from g_rgd (set by
+ * deck_render for the deck being rendered; audio thread only).
+ *
+ * Mix cache: key lock reads every frame about five times (search window,
+ * template and grain overlap) and the cubic resampler four times, and each
+ * read of a stem track mixes four stems. So each deck keeps its last
+ * STEM_MIXC mixed frames (32 KB), tagged with the frame number and an
+ * "epoch" that moves on whenever the levels change (a mute fading, a stem
+ * fader moving): a stale frame can never be used, and while the levels sit
+ * still -- nearly all the time -- a frame is mixed once. The values are the
+ * very same floats a fresh mix gives, so the sound is bit-identical. */
+static const float *g_rg;
+static int g_rgd;
+#define STEM_MIXC 4096                  /* frames per deck, a power of two */
+typedef struct {
+    uint64_t tag[STEM_MIXC];            /* frame | epoch << 40; 0 = empty */
+    float    lr[STEM_MIXC][2];
+    float    lv[NSTEMS];                /* the levels this epoch was mixed with */
+    const Track *t;
+    uint64_t epoch;
+} StemMix;
+static StemMix g_stemmix[2];
+/* call once before a batch of stem_frame()s: starts a new epoch when the
+ * track or the levels changed since the cache was filled */
+static inline StemMix *stem_mix_sync(const Track *t) {
+    StemMix *m = &g_stemmix[g_rgd];
+    if (m->t != t || memcmp(m->lv, g_rg, sizeof m->lv)) {
+        m->t = t; memcpy(m->lv, g_rg, sizeof m->lv);
+        if (((++m->epoch) & 0xFFFFFF) == 0) { memset(m->tag, 0, sizeof m->tag); m->epoch++; }   /* 24-bit wrap: forget all */
+    }
+    return m;
+}
+static inline __attribute__((always_inline)) void stem_frame(StemMix *m, const Track *t, int64_t f, float *l, float *r) {
+    uint64_t key = (uint64_t)f | (m->epoch & 0xFFFFFF) << 40;
+    int slot = (int)(f & (STEM_MIXC - 1));
+    if (m->tag[slot] == key) { *l = m->lr[slot][0]; *r = m->lr[slot][1]; return; }
+    int ci = (int)(f >> CHUNK_SHIFT), o = (int)(f & CHUNK_MASK) * 2;
+    float L = 0, R = 0;
+    for (int k = 0; k < NSTEMS; k++) {
+        const int16_t *c = t->stem[k][ci]; float g = g_rg[k];
+        if (c && g != 0.f) { L += c[o] * g; R += c[o + 1] * g; }
+    }
+    *l = L * (1.f / 32768.f); *r = R * (1.f / 32768.f);
+    m->tag[slot] = key; m->lr[slot][0] = *l; m->lr[slot][1] = *r;
+}
+/* one loop per mode: `mode` is a constant in each call below, so the
+ * compiler drops the switch out of the per-frame loop */
+static inline __attribute__((always_inline))
+void stem_read_m(StemMix *m, const Track *t, int64_t ready, int64_t start, int n, float *out, const int mode, int stride) {
+    for (int i = 0; i < n; i++) {
+        int64_t f = mode == 2 ? start + 4 * (int64_t)i : start + i;
+        float l = 0, r = 0;
+        if (f >= 0 && f < ready) stem_frame(m, t, f, &l, &r);   /* only decoded frames go in the cache */
+        if (mode == 0 || mode == 2) out[i] = (l + r) * 0.5f;
+        else if (mode == 1) { out[2 * i] = l; out[2 * i + 1] = r; }
+        else out[(i & 3) * stride + (i >> 2)] = (l + r) * 0.5f;
+    }
+}
+static void stem_read(const Track *t, int64_t start, int n, float *out, int mode, int stride) {
+    /* mode 0 mono, 1 stereo, 2 mono every 4th frame, 3 mono split in 4 phases */
+    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
+    StemMix *m = stem_mix_sync(t);
+    switch (mode) {
+    case 0:  stem_read_m(m, t, ready, start, n, out, 0, stride); break;
+    case 1:  stem_read_m(m, t, ready, start, n, out, 1, stride); break;
+    case 2:  stem_read_m(m, t, ready, start, n, out, 2, stride); break;
+    default: stem_read_m(m, t, ready, start, n, out, 3, stride); break;
+    }
+}
+
 /* Readers for spans of decoded PCM: whole runs straight out of a chunk,
  * one acquire load per call instead of per sample. Undecoded or negative
  * frames read as silence, exactly like track_sample(). */
 static void read_mono(const Track *t, int64_t start, int n, float *out) {
+    if (t->stem) { stem_read(t, start, n, out, 0, 0); return; }
     int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 0.5f / 32768.f;
     int i = 0;
@@ -239,6 +334,7 @@ static void read_mono(const Track *t, int64_t start, int n, float *out) {
     }
 }
 static void read_stereo_f(const Track *t, int64_t start, int n, float *out) {
+    if (t->stem) { stem_read(t, start, n, out, 1, 0); return; }
     int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 1.f / 32768.f;
     int i = 0;
@@ -256,6 +352,7 @@ static void read_stereo_f(const Track *t, int64_t start, int n, float *out) {
 
 /* mono, but only every 4th frame (the correlation template) */
 static void read_mono4(const Track *t, int64_t start, int n, float *out) {
+    if (t->stem) { stem_read(t, start, n, out, 2, 0); return; }
     int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 0.5f / 32768.f;
     for (int i = 0; i < n; i++) {
@@ -267,6 +364,7 @@ static void read_mono4(const Track *t, int64_t start, int n, float *out) {
 }
 /* mono span written straight into its four sample phases: out[ph][j] = frame 4j+ph */
 static void read_mono_split4(const Track *t, int64_t start, int n, float *out, int stride) {
+    if (t->stem) { stem_read(t, start, n, out, 3, stride); return; }
     int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 0.5f / 32768.f;
     int i = 0;
@@ -389,6 +487,25 @@ static void deck_render(Deck *d, float *o, int n) {
     }
     if (d->spin && !d->playing) d->spin = 0;              /* PLAY pressed during the spin */
 
+    /* stem levels glide towards level x mute, over the mute fade */
+    float sg0[NSTEMS];
+    if (t->stem) {
+        double fade = 0.015 * g_eng.rate;
+        if (g_eng.stem_fade != STEM_FADE_SHORT) {
+            static const double BEATS[NSTEMFADE] = { 0, 0.25, 0.5, 1, 2 };
+            double bpm = deck_bpm(d) > 0 ? deck_bpm(d) : 120;
+            fade = BEATS[g_eng.stem_fade] * 60.0 / bpm * g_eng.rate;
+        }
+        float stp = (float)(n / fade);
+        for (int k = 0; k < NSTEMS; k++) {
+            float tg = d->stem_mute[k] ? 0.f : d->stem_vol[k];
+            sg0[k] = d->stem_g[k];
+            if (d->stem_g[k] < tg) { d->stem_g[k] += stp; if (d->stem_g[k] > tg) d->stem_g[k] = tg; }
+            else if (d->stem_g[k] > tg) { d->stem_g[k] -= stp; if (d->stem_g[k] < tg) d->stem_g[k] = tg; }
+        }
+        g_rg = d->stem_g; g_rgd = d->id;
+    }
+
     float j = d->jog, aj = fabsf(j);
     int scrub = !d->playing && aj > 0.10f;
     if (!d->playing && !scrub) { d->ws_active = 0; d->cur_speed = 0; return; }
@@ -436,6 +553,25 @@ static void deck_render(Deck *d, float *o, int n) {
             double p = d->pos;
             int64_t ip = (int64_t)floor(p);
             float fr = (float)(p - ip);
+            if (t->stem) {                              /* stems: levels move sample by sample */
+                float gk[NSTEMS], u = (float)(i + 1) / n;
+                for (int k = 0; k < NSTEMS; k++) gk[k] = sg0[k] + (d->stem_g[k] - sg0[k]) * u;
+                g_rg = gk;
+                StemMix *m = stem_mix_sync(t);          /* steady levels: gk == stem_g, the cache holds */
+                float y[4][2];
+                for (int q = 0; q < 4; q++) {
+                    int64_t f = ip - 1 + q;
+                    if (f >= 0 && f < ready) stem_frame(m, t, f, &y[q][0], &y[q][1]); else y[q][0] = y[q][1] = 0;
+                }
+                g_rg = d->stem_g;
+                for (int ch = 0; ch < 2; ch++) {
+                    float a = -0.5f * y[0][ch] + 1.5f * y[1][ch] - 1.5f * y[2][ch] + 0.5f * y[3][ch];
+                    float b = y[0][ch] - 2.5f * y[1][ch] + 2.f * y[2][ch] - 0.5f * y[3][ch];
+                    float c = -0.5f * y[0][ch] + 0.5f * y[2][ch];
+                    o[2 * i + ch] = (((a * fr + b) * fr + c) * fr + y[1][ch]) * gain;
+                }
+                goto advance;
+            }
             if (ip >= 1 && ip + 2 < ready && ((ip - 1) >> CHUNK_SHIFT) == ((ip + 2) >> CHUNK_SHIFT)) {
                 const int16_t *c = t->chunk[ip >> CHUNK_SHIFT] + (((ip - 1) & CHUNK_MASK) << 1);
                 const float sc = 1.0f / 32768.0f;
@@ -1022,6 +1158,7 @@ int engine_open(int want_rate, int block, int offline) {
         d->id = k; d->volume = 1.f; d->range = 0.16; d->loop_beats = 4; d->keylock = 1;
         for (int b = 0; b < 3; b++) { d->eq[b] = 0.5f; d->eq_g[b] = 1.f; }
         d->pll = 1; d->declick = 1.f;
+        for (int q = 0; q < NSTEMS; q++) { d->stem_vol[q] = 1.f; d->stem_g[q] = 1.f; }
     }
     g_eng.xfade = 0.5f; g_eng.xf_s = 0.5f; g_eng.quantize = 1;
     g_eng.hpf_hz = 600.f; g_eng.master_gain = 1.f;
@@ -1079,9 +1216,14 @@ void deck_load(Deck *d, Track *t) {
     engine_lock();
     Track *old = d->track;
     d->track = t;
+    g_stemmix[d->id].t = NULL; g_stemmix[d->id].epoch |= 0xFFFFFF; /* stems mix cache: next sync wraps and clears (a new track may reuse the old one's address) */
     d->pos = 0; d->cue = 0; d->playing = 0; d->cue_preview = 0;
     d->loop_on = 0; d->ws_active = 0; d->pll = 1; d->declick = 0; d->play_wait = 0;
     if (g_eng.ag_trim_mode != TRIM_STAYS) { d->trim_db = g; d->trim_cur = g; }
+    for (int q = 0; q < NSTEMS; q++) {                 /* stems: all back on, unless they stay (Settings > Stems) */
+        if (!g_set.stem_keep) { d->stem_vol[q] = 1.f; d->stem_mute[q] = 0; }
+        d->stem_g[q] = d->stem_mute[q] ? 0.f : d->stem_vol[q];
+    }
     engine_unlock();
     track_release(old);
 }
@@ -1238,4 +1380,10 @@ void deck_beat_jump(Deck *d, int beats) {
 void deck_seek_seconds(Deck *d, double s) {
     if (!d->track) return;
     engine_lock(); jump_to(d, s * d->track->rate); engine_unlock();
+}
+
+/* the deck plays stems (they are loading or loaded) */
+int deck_stem_mode(int k) {
+    const Track *t = g_eng.deck[k].track;
+    return t && t->stem != NULL;
 }

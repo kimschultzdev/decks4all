@@ -1,6 +1,20 @@
 /* decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
  * SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE */
-/* Decoding, tags, the per-deck loader thread and the analysis cache. */
+/* Decoding, tags, the per-deck loader thread and the analysis cache.
+ *
+ * A load: track_load() makes the Track and starts a loader thread, which
+ * decodes into 64k-frame int16 chunks (pcm_alloc: every chunk counts towards
+ * g_pcm_bytes, the 1 GB budget) and publishes frames_ready as it goes, so a
+ * deck can play the start while the rest decodes. Then it analyses (BPM,
+ * grid, waveform, loudness, key: analysis.c / key.c) unless the cache file
+ * (<hash>.od2, CACHE_VER) already has it. With stems (stems.c) the four stems
+ * are decoded instead of the track file -- load_stems() -- and they replace
+ * its PCM; if they don't fit or don't match the track, the plain file plays.
+ *
+ * A new audio format: a decoder in decoder_open() / decoder_read() (they
+ * hide dr_mp3 / dr_flac / dr_wav behind one interface) and its extension in
+ * is_audio_file() (here; the browser uses it). Bump CACHE_VER only when the analysis itself
+ * changes: every library is analysed again after that. */
 #define _GNU_SOURCE
 #include "od2.h"
 #include "../third_party/dr_mp3.h"
@@ -322,6 +336,36 @@ void gain_override_save(const char *dir, const char *path, float db) {
     if (fclose(f) == 0) plat_replace_file(tmp, fn); else remove(tmp);
 }
 
+/* stem alignment, cached per set of stems: <hash of the first stem>.stemoff */
+static int stemoff_load(const char *dir, const char *first_stem, const char *track, int rate, int *off) {
+    char fn[1200]; cache_file(dir, first_stem, fn, sizeof fn);
+    size_t l = strlen(fn); if (l > 4) snprintf(fn + l - 4, sizeof fn - (l - 4), ".stemoff");
+    char tk[1200]; cache_file(dir, track, tk, sizeof tk);
+    const char *th = strrchr(tk, '/'); th = th ? th + 1 : tk;
+    FILE *f = fopen(fn, "r");
+    if (!f) return -1;
+    double sec = 0; int match = -1; char line[256], tr[256] = "";
+    while (fgets(line, sizeof line, f)) {
+        sscanf(line, " offset_seconds = %lf", &sec);
+        sscanf(line, " match = %d", &match);
+        sscanf(line, " track = %255s", tr);
+    }
+    fclose(f);
+    if (match < 0 || strcmp(tr, th)) return -1;      /* made for another track file */
+    *off = (int)lround(sec * rate);
+    return match;
+}
+static void stemoff_save(const char *dir, const char *first_stem, const char *track, int rate, int off, int match) {
+    char fn[1200]; cache_file(dir, first_stem, fn, sizeof fn);
+    size_t l = strlen(fn); if (l > 4) snprintf(fn + l - 4, sizeof fn - (l - 4), ".stemoff");
+    char tk[1200]; cache_file(dir, track, tk, sizeof tk);
+    const char *th = strrchr(tk, '/'); th = th ? th + 1 : tk;
+    FILE *f = fopen(fn, "w");
+    if (!f) return;
+    fprintf(f, "# decks4all stems of %s\noffset_seconds = %.6f\nmatch = %d\ntrack = %s\n", track, (double)off / rate, match, th);
+    fclose(f);
+}
+
 void grid_override_clear(const char *dir, const char *path) {
     char fn[1200]; grid_file(dir, path, fn, sizeof fn);
     remove(fn);
@@ -385,10 +429,36 @@ extern _Atomic int g_loaders;          /* library.c pauses while > 0 */
 
 void track_retain(Track *t) { if (t) atomic_fetch_add(&t->refs, 1); }
 
+/* decoded-audio chunks, counted so stems can stay inside the memory budget */
+#define CHUNK_BYTES ((long long)CHUNK_FRAMES * 2 * sizeof(int16_t))
+static int16_t *pcm_alloc(void) {
+    int16_t *c = calloc((size_t)CHUNK_FRAMES * 2, sizeof(int16_t));
+    if (c) atomic_fetch_add(&g_pcm_bytes, CHUNK_BYTES);
+    return c;
+}
+static void pcm_free(int16_t *c) {
+    if (!c) return;
+    free(c); atomic_fetch_sub(&g_pcm_bytes, CHUNK_BYTES);
+}
+static void stems_free(Track *t) {
+    if (!t->stem) return;
+    for (int k = 0; k < NSTEMS; k++) for (int i = 0; i < MAX_CHUNKS; i++) pcm_free(t->stem[k][i]);
+    free(t->stem);
+    t->stem = NULL;
+}
+/* room for `bytes` more decoded audio? (1 GB rule, and what Linux says is free) */
+static int pcm_budget(long long bytes) {
+    if (atomic_load(&g_pcm_bytes) + bytes > (long long)STEM_MEM_MAX_MB << 20) return 0;
+    long av = mem_available_mb();
+    return av < 0 || av - (long)(bytes >> 20) >= STEM_MEM_RESERVE_MB;
+}
+
 void track_release(Track *t) {
     if (!t) return;
     if (atomic_fetch_sub(&t->refs, 1) != 1) { atomic_store(&t->cancel, 1); return; }
-    for (int i = 0; i < MAX_CHUNKS && t->chunk[i]; i++) free(t->chunk[i]);
+    for (int i = 0; i < MAX_CHUNKS && t->chunk[i]; i++) pcm_free(t->chunk[i]);
+    stems_free(t);
+    free(t->swave);
     free(t->wave);
     free(t);
 }
@@ -411,12 +481,147 @@ static void apply_result(Track *t, const AnalysisResult *r) {
     atomic_store_explicit(&t->analysed, r->bpm > 0 ? 1 : -1, memory_order_release);
 }
 
+/* Decode the stems into t->stem (lined up with the track file by `off`
+ * frames), feeding the analyser their sum. 0 done, -1 out of memory (the
+ * caller falls back to the plain track), -2 a stem file cannot be read. */
+static int load_stems(Track *t, char sp[NSTEMS][1024], int mask, int off, Analyzer *an) {
+    Decoder *dec[NSTEMS] = { 0 };
+    for (int k = 0; k < NSTEMS; k++)
+        if (mask >> k & 1 && !(dec[k] = decoder_open(sp[k], t->rate))) {
+            od2_log("stems: cannot open %s", sp[k]);
+            for (int j = 0; j < NSTEMS; j++) if (dec[j]) decoder_close(dec[j]);
+            return -2;
+        }
+    int16_t (*b)[4096 * 2] = malloc(sizeof(int16_t) * NSTEMS * 4096 * 2);
+    int16_t mix[4096 * 2];
+    if (!b) { for (int j = 0; j < NSTEMS; j++) if (dec[j]) decoder_close(dec[j]); return -1; }
+    if (off > 0)                                       /* stems start late: skip their head */
+        for (int k = 0; k < NSTEMS; k++) {
+            if (!dec[k]) continue;
+            int left = off;
+            while (left > 0) { int r = decoder_read(dec[k], b[k], left < 4096 ? left : 4096); if (r <= 0) break; left -= r; }
+        }
+    t->stem = calloc(NSTEMS, sizeof *t->stem);
+    t->swave = calloc((size_t)MAX_WAVE_COLS, NSTEMS);
+    t->stem_mask = mask;
+    int64_t f = off < 0 ? -off : 0;                    /* stems start early: silence first */
+    int col = 0; float pk[NSTEMS] = { 0 };
+    double cpf = WAVE_CPS / t->rate;
+    int res = 0;
+    while (!atomic_load(&t->cancel)) {
+        int n = 0, got[NSTEMS] = { 0 };
+        for (int k = 0; k < NSTEMS; k++) if (dec[k]) { got[k] = decoder_read(dec[k], b[k], 4096); if (got[k] > n) n = got[k]; }
+        if (n <= 0) break;
+        for (int k = 0; k < NSTEMS; k++) {               /* a shorter stem: silence */
+            if (!dec[k]) continue;
+            if (got[k] < 0) got[k] = 0;
+            if (got[k] < n) memset(b[k] + 2 * got[k], 0, sizeof(int16_t) * 2 * (n - got[k]));
+        }
+        /* chunks for this block, inside the budget */
+        int64_t last = f + n - 1;
+        if ((last >> CHUNK_SHIFT) >= MAX_CHUNKS) break;
+        for (int64_t ci = f >> CHUNK_SHIFT; ci <= last >> CHUNK_SHIFT; ci++)
+            for (int k = 0; k < NSTEMS; k++) {
+                if (!dec[k] || t->stem[k][ci]) continue;
+                if (!pcm_budget(CHUNK_BYTES) || !(t->stem[k][ci] = pcm_alloc())) { res = -1; goto done; }
+            }
+        for (int i = 0; i < n; i++) {
+            int64_t fr = f + i;
+            int ci = (int)(fr >> CHUNK_SHIFT), o = (int)(fr & CHUNK_MASK) * 2;
+            int sl = 0, sr = 0;
+            for (int k = 0; k < NSTEMS; k++) {
+                if (!dec[k]) continue;
+                int16_t l = b[k][2 * i], r = b[k][2 * i + 1];
+                t->stem[k][ci][o] = l; t->stem[k][ci][o + 1] = r;
+                sl += l; sr += r;
+                float a = fabsf((l + r) * (0.5f / 32768.f)); if (a > pk[k]) pk[k] = a;
+            }
+            mix[2 * i] = (int16_t)(sl > 32767 ? 32767 : sl < -32768 ? -32768 : sl);
+            mix[2 * i + 1] = (int16_t)(sr > 32767 ? 32767 : sr < -32768 ? -32768 : sr);
+            int c = (int)(fr * cpf);
+            if (c != col) {                              /* a waveform column is complete */
+                if (col >= 0 && col < MAX_WAVE_COLS)
+                    for (int k = 0; k < NSTEMS; k++) { t->swave[col * NSTEMS + k] = (uint8_t)(255.f * sqrtf(pk[k] > 1 ? 1 : pk[k])); pk[k] = 0; }
+                if (col + 1 <= MAX_WAVE_COLS) atomic_store_explicit(&t->swave_cols, col + 1, memory_order_release);
+                col = c;
+            }
+        }
+        if (an) analyzer_feed(an, mix, n);
+        f += n;
+        atomic_store_explicit(&t->frames_ready, f, memory_order_release);
+    }
+done:
+    free(b);
+    for (int k = 0; k < NSTEMS; k++) if (dec[k]) decoder_close(dec[k]);
+    if (res == 0) t->total_frames = f;
+    return res;
+}
+
 static int loader_main(void *p) {
     Track *t = p;
     lower_priority(8);
     atomic_fetch_add(&g_loaders, 1);
     double t0 = now_seconds();
     int cached = atomic_load(&t->analysed) != 0;
+
+    /* stems first, when the track has them; any trouble falls back to the track itself */
+    if (t->want_stems && g_set.stems_on) {
+        char sp[NSTEMS][1024];
+        int mask = stems_find(t->path, sp);
+        if (mask) {
+            atomic_store(&t->stem_state, STEMS_LOADING);
+            int first = 0; while (!(mask >> first & 1)) first++;
+            int off = 0, match = stemoff_load(g_cache_dir, sp[first], t->path, t->rate, &off);
+            if (match < 0) {
+                match = stems_offset(t->path, sp, mask, t->rate, &off);
+                if (match >= 0) stemoff_save(g_cache_dir, sp[first], t->path, t->rate, off, match);
+            }
+            int nst = 0; for (int k = 0; k < NSTEMS; k++) nst += mask >> k & 1;
+            double dur = t->cached_dur > 0 ? t->cached_dur : 360;
+            long long need = (long long)(nst * dur * t->rate) * 2 * (long long)sizeof(int16_t);
+            if (match <= 0) { atomic_store(&t->stem_state, STEMS_NO_MATCH); od2_log("stems: %s -- stems do not match the track", t->title); }
+            else if (!pcm_budget(need)) { atomic_store(&t->stem_state, STEMS_NO_MEMORY); od2_log("stems: %s -- not enough memory (%lld MB)", t->title, need >> 20); }
+            else {
+                Analyzer *an = cached ? NULL : analyzer_new(t->rate, t);
+                int r = load_stems(t, sp, mask, off, an);
+                if (r == 0) {
+                    atomic_store(&t->stem_state, STEMS_ON);
+                    int cancelled = atomic_load(&t->cancel);
+                    atomic_store_explicit(&t->decode_state, cancelled ? -1 : 1, memory_order_release);
+                    od2_log("load: %s -- %d stems, %.1f s in %.2f s, %lld MB decoded audio in all", t->title, nst,
+                            (double)t->total_frames / t->rate, now_seconds() - t0, atomic_load(&g_pcm_bytes) >> 20);
+                    if (an) {
+                        if (!cancelled) {
+                            AnalysisResult res;
+                            if (analyzer_finish(an, &res) == 0) {
+                                cache_save(g_cache_dir, t->path, &res);
+                                double gb, go;
+                                if (grid_override_load(g_cache_dir, t->path, &gb, &go)) { res.bpm = gb; res.first_beat = go; res.user_grid = 1; }
+                                apply_result(t, &res);
+                                library_note(t->path, &res);
+                            } else { t->audio_start = res.audio_start; t->default_cue = res.audio_start; apply_loudness(t, &res); atomic_store(&t->analysed, -1); }
+                            free(res.wave);
+                        }
+                        analyzer_free(an);
+                    }
+                    atomic_fetch_sub(&g_loaders, 1);
+                    track_release(t);
+                    return 0;
+                }
+                /* out of memory half-way (or a stem would not open): drop the stems and play the track */
+                engine_lock();
+                atomic_store_explicit(&t->frames_ready, 0, memory_order_release);
+                int16_t *(*st)[MAX_CHUNKS] = t->stem; t->stem = NULL;
+                engine_unlock();
+                t->stem = st; stems_free(t);
+                atomic_store(&t->swave_cols, 0);
+                atomic_store(&t->wave_cols, cached ? atomic_load(&t->wave_cols) : 0);
+                if (an) analyzer_free(an);
+                atomic_store(&t->stem_state, r == -1 ? STEMS_NO_MEMORY : STEMS_NONE);
+                od2_log("stems: %s -- %s, playing the track", t->title, r == -1 ? "ran out of memory" : "a stem could not be read");
+            }
+        }
+    }
 
     Decoder *dec = decoder_open(t->path, t->rate);
     if (!dec) {
@@ -437,7 +642,8 @@ static int loader_main(void *p) {
             int64_t fr = f + done;
             int ci = (int)(fr >> CHUNK_SHIFT);
             if (ci >= MAX_CHUNKS) break;
-            if (!t->chunk[ci]) t->chunk[ci] = malloc((size_t)CHUNK_FRAMES * 2 * sizeof(int16_t));
+            if (!t->chunk[ci]) t->chunk[ci] = pcm_alloc();
+            if (!t->chunk[ci]) break;
             int off = (int)(fr & CHUNK_MASK);
             int take = CHUNK_FRAMES - off; if (take > n - done) take = (int)(n - done);
             memcpy(t->chunk[ci] + off * 2, buf + done * 2, (size_t)take * 2 * sizeof(int16_t));
@@ -480,10 +686,13 @@ static int loader_main(void *p) {
     return 0;
 }
 
-Track *track_load(const char *path, int rate, const char *cache_dir) {
+Track *track_load(const char *path, int rate, const char *cache_dir, int want_stems) {
     snprintf(g_cache_dir, sizeof g_cache_dir, "%s", cache_dir);
     Track *t = calloc(1, sizeof *t);
     snprintf(t->path, sizeof t->path, "%s", path);
+    t->want_stems = want_stems;
+    char sp[NSTEMS][1024];                           /* shown as STEMS at once, before they load */
+    if (want_stems && g_set.stems_on && stems_find(path, sp)) atomic_store(&t->stem_state, STEMS_LOADING);
     read_tags(path, t->title, sizeof t->title, t->artist, sizeof t->artist, t->key, sizeof t->key);
     t->rate = rate;
     t->wave_gain = 2.f;
@@ -497,6 +706,7 @@ Track *track_load(const char *path, int rate, const char *cache_dir) {
         memcpy(t->wave, r.wave, (size_t)n * NBANDS);
         atomic_store(&t->wave_cols, n);
         apply_result(t, &r);
+        t->cached_dur = r.duration;
         free(r.wave);
     }
     t->thread = SDL_CreateThread(loader_main, "od2-loader", t);

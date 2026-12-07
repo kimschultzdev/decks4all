@@ -1,6 +1,13 @@
 /* decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
  * SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE */
-/* Settings: opened from the browser with R2, saved to $OD2_DATA/settings.conf. */
+/* Settings: opened from the browser with R2, saved to $OD2_DATA/settings.conf.
+ *
+ * The rows are named in od2.h (SET_SKIN ... SET_CREDITS, in list order); the
+ * comment there says what a new setting needs. Pages of their own (Gain &
+ * loudness, Stems, Layout, Audio routing) have their own row lists further
+ * down (gain_row_*, stem_row_*, layout_row_*, audio_row_*). settings.conf is
+ * "key = value" lines: unknown keys are skipped, missing ones keep their
+ * default, so old and new versions can share one file. */
 #include "od2.h"
 #include <math.h>
 #include <stdio.h>
@@ -9,7 +16,12 @@
 
 Settings g_set = { 0, 60, 600, 0, 1, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_HPF, FX_LPF } }, 0,
                    OUT_STEREO, 0, 0, 80, 1, 0, "", "",
-                   1, -14, AGM_TOP30, 3, 18, 0, TRIM_PER_TRACK, 1, -14, 2, 6, 0, -2, 0 };
+                   1, -14, AGM_TOP30, 3, 18, 0, TRIM_PER_TRACK, 1, -14, 2, 6, 0, -2, 0, 0,
+                   1, STEM_FADE_SHORT, 0,   /* stems: load, mute fade, keep mutes */
+                   1, 1, 1, 1,              /* layout: stem faders, EQ, hint lines, stem lanes */
+                   0, 0,                    /* look: palette, waveform colours (skin is the first field) */
+                   BACKDROP_PILLS };        /* FRUTIGER AERO background */
+const char *STEM_FADE_NAMES[NSTEMFADE] = { "QUICK (15 ms)", "1/4 BEAT", "1/2 BEAT", "1 BEAT", "2 BEATS" };
 static char g_path[1100];
 
 static const int FPS_V[]   = { 30, 60 };
@@ -18,30 +30,38 @@ static const int RANGE_V[] = { 6, 10, 16, 100 };
 static const int ZOOM_V[]  = { 2, 3, 4, 6, 8, 12, 16 };
 #define N(a) ((int)(sizeof a / sizeof a[0]))
 
-static const char *NAMES[NSETTINGS] = {
-    "Skin", "Frame rate", "HPF lock frequency", "Master gain (manual)", "Key lock on new decks",
-    "Pitch range", "Quantize", "Show DSP / FPS", "Default waveform zoom", "Crossfader curve",
-    "Deck A stick UP", "Deck A stick DOWN", "Deck B stick UP", "Deck B stick DOWN",
-    "Play button quantization", "Gain & loudness (auto-gain, master, limiter)",
-    "Played-track marks (this set)", "Key shown", "BPM range for this folder", "Button & MIDI mapping",
-    "Audio routing & headphone cue", "Credits",
+static const char *NAMES[NSETTINGS] = {       /* the list's labels, by row (od2.h) */
+    [SET_SKIN] = "Skin", [SET_PALETTE] = "Colours", [SET_WAVE] = "Waveform colours",
+    [SET_BACKDROP] = "Background (FRUTIGER AERO)",
+    [SET_FPS] = "Frame rate", [SET_HPF] = "HPF lock frequency", [SET_MASTER_GAIN] = "Master gain (manual)",
+    [SET_KEYLOCK] = "Key lock on new decks", [SET_RANGE] = "Pitch range", [SET_QUANTIZE] = "Quantize",
+    [SET_STATS] = "Show DSP / FPS", [SET_ZOOM] = "Default waveform zoom", [SET_XCURVE] = "Crossfader curve",
+    [SET_FX_AU] = "Deck A stick UP", [SET_FX_AD] = "Deck A stick DOWN", [SET_FX_BU] = "Deck B stick UP", [SET_FX_BD] = "Deck B stick DOWN",
+    [SET_PLAY_QUANT] = "Play button quantization", [SET_GAIN] = "Gain & loudness (auto-gain, master, limiter)",
+    [SET_PLAYED] = "Played-track marks (this set)", [SET_KEYSRC] = "Key shown", [SET_BPM_RANGE] = "BPM range for this folder",
+    [SET_STEMS] = "Stems", [SET_LAYOUT] = "Layout (what the deck screen shows)", [SET_MAPPING] = "Button & MIDI mapping",
+    [SET_AUDIO] = "Audio routing & headphone cue", [SET_CREDITS] = "Credits",
 };
+const char *BACKDROP_NAMES[NBACKDROPS] = { "GRADIENT", "BUBBLES", "PILLS", "BEACH", "UNDERWATER", "SMILEY" };
 const char *settings_name(int i) { return i >= 0 && i < NSETTINGS ? NAMES[i] : ""; }
 
 void settings_value(int i, char *b, size_t n) {
     switch (i) {
-    case 0: snprintf(b, n, "%s", SKIN_NAMES[g_set.skin]); break;
-    case 1: snprintf(b, n, "%d fps", g_set.fps); break;
-    case 2: snprintf(b, n, "%d Hz", g_set.hpf_hz); break;
-    case 3: snprintf(b, n, "%+d dB", g_set.headroom_db); break;
-    case 4: snprintf(b, n, "%s", g_set.keylock_default ? "ON" : "OFF"); break;
-    case 5: if (g_set.range_pct >= 100) snprintf(b, n, "WIDE \xC2\xB1" "100 %%"); else snprintf(b, n, "\xC2\xB1%d %%", g_set.range_pct); break;
-    case 6: snprintf(b, n, "%s", g_set.quantize ? "ON" : "OFF"); break;
-    case 7: snprintf(b, n, "%s", g_set.show_stats ? "ON" : "OFF"); break;
-    case 8: snprintf(b, n, "%d s", g_set.zoom_default); break;
-    case 9: snprintf(b, n, "%s", XCURVE_NAMES[g_set.xcurve]); break;
-    case 10: case 11: case 12: case 13: snprintf(b, n, "%s", FX_NAMES[g_set.fx[(i - 10) / 2][(i - 10) % 2]]); break;
-    case 14: snprintf(b, n, "%s", g_set.play_quant ? "QUANTIZED (with SYNC)" : "NOT QUANTIZED"); break;
+    case SET_SKIN: snprintf(b, n, "%s", SKIN_NAMES[g_set.skin]); break;
+    case SET_PALETTE: snprintf(b, n, "%s", ui_palette_name(g_set.skin, g_set.palette)); break;
+    case SET_WAVE: snprintf(b, n, "%s", ui_wave_name(g_set.wave)); break;
+    case SET_BACKDROP: snprintf(b, n, "%s%s", BACKDROP_NAMES[g_set.backdrop], g_set.skin == 2 ? "" : "  (shows on FRUTIGER AERO)"); break;
+    case SET_FPS: snprintf(b, n, "%d fps", g_set.fps); break;
+    case SET_HPF: snprintf(b, n, "%d Hz", g_set.hpf_hz); break;
+    case SET_MASTER_GAIN: snprintf(b, n, "%+d dB", g_set.headroom_db); break;
+    case SET_KEYLOCK: snprintf(b, n, "%s", g_set.keylock_default ? "ON" : "OFF"); break;
+    case SET_RANGE: if (g_set.range_pct >= 100) snprintf(b, n, "WIDE \xC2\xB1" "100 %%"); else snprintf(b, n, "\xC2\xB1%d %%", g_set.range_pct); break;
+    case SET_QUANTIZE: snprintf(b, n, "%s", g_set.quantize ? "ON" : "OFF"); break;
+    case SET_STATS: snprintf(b, n, "%s", g_set.show_stats ? "ON" : "OFF"); break;
+    case SET_ZOOM: snprintf(b, n, "%d s", g_set.zoom_default); break;
+    case SET_XCURVE: snprintf(b, n, "%s", XCURVE_NAMES[g_set.xcurve]); break;
+    case SET_FX_AU: case SET_FX_AD: case SET_FX_BU: case SET_FX_BD: snprintf(b, n, "%s", FX_NAMES[g_set.fx[(i - SET_FX_AU) / 2][(i - SET_FX_AU) % 2]]); break;
+    case SET_PLAY_QUANT: snprintf(b, n, "%s", g_set.play_quant ? "QUANTIZED (with SYNC)" : "NOT QUANTIZED"); break;
     case SET_PLAYED: {
         int c = library_played_count();
         if (c) snprintf(b, n, "%d track%s  \xC2\xB7  RIGHT clears", c, c == 1 ? "" : "s"); else snprintf(b, n, "none yet");
@@ -55,7 +75,7 @@ void settings_value(int i, char *b, size_t n) {
         if (from[0]) snprintf(b, n, "%s  (from %s)", v, from); else snprintf(b, n, "%s", v);
         break;
     }
-    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: snprintf(b, n, "OPEN"); break;
+    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_LAYOUT: snprintf(b, n, "OPEN"); break;
     default: b[0] = 0;
     }
 }
@@ -71,13 +91,14 @@ static int step(const int *v, int nv, int cur, int dir) {
 
 /* push settings into the engine and UI */
 static void apply(int which) {
-    ui_apply_skin(g_set.skin);
+    ui_apply_look();
     g_eng.hpf_hz = (float)g_set.hpf_hz;
     master_manual((float)g_set.headroom_db);
     g_eng.quantize = g_set.quantize;
     g_eng.xcurve = g_set.xcurve;
     for (int k = 0; k < 2; k++) for (int s = 0; s < 2; s++) g_eng.fx_type[k][s] = g_set.fx[k][s];
     g_eng.play_quant = g_set.play_quant;
+    g_eng.stem_fade = g_set.stem_fade;
     gain_apply();
     atomic_store(&g_bpm_lo, g_set.bpm_range ? 50 + 10 * g_set.bpm_range : 0);
     g_eng.out_mode = g_set.out_mode; g_eng.master_mono = g_set.master_mono;
@@ -87,25 +108,29 @@ static void apply(int which) {
         d->range = g_set.range_pct / 100.0;
         if (d->tempo > d->range) d->tempo = d->range;
         if (d->tempo < -d->range) d->tempo = -d->range;
-        if (which == 4 || which < 0) { engine_lock(); d->keylock = g_set.keylock_default; d->ws_active = 0; engine_unlock(); }
+        if (which == SET_KEYLOCK || which < 0) { engine_lock(); d->keylock = g_set.keylock_default; d->ws_active = 0; engine_unlock(); }
     }
-    if (which == 8 || which < 0) g_ui.zoom = (float)g_set.zoom_default;
+    if (which == SET_ZOOM || which < 0) g_ui.zoom = (float)g_set.zoom_default;
 }
 
 void settings_change(int i, int dir) {
     switch (i) {
-    case 0: g_set.skin = (g_set.skin + dir + NSKINS) % NSKINS; break;
-    case 1: g_set.fps = step(FPS_V, N(FPS_V), g_set.fps, dir); break;
-    case 2: g_set.hpf_hz = step(HPF_V, N(HPF_V), g_set.hpf_hz, dir); break;
-    case 3: g_set.headroom_db = clampi(g_set.headroom_db + dir, -12, 6); break;
-    case 4: g_set.keylock_default = !g_set.keylock_default; break;
-    case 5: g_set.range_pct = step(RANGE_V, N(RANGE_V), g_set.range_pct, dir); break;
-    case 6: g_set.quantize = !g_set.quantize; break;
-    case 7: g_set.show_stats = !g_set.show_stats; break;
-    case 8: g_set.zoom_default = step(ZOOM_V, N(ZOOM_V), g_set.zoom_default, dir); break;
-    case 9: g_set.xcurve = (g_set.xcurve + dir + NXCURVES) % NXCURVES; break;
-    case 10: case 11: case 12: case 13: { int *v = &g_set.fx[(i - 10) / 2][(i - 10) % 2]; *v = (*v + dir + NFX) % NFX; break; }
-    case 14: g_set.play_quant = !g_set.play_quant; break;
+    case SET_SKIN: { int to = (g_set.skin + dir + NSKINS) % NSKINS;
+              g_set.palette = ui_palette_follow(g_set.skin, g_set.palette, to); g_set.skin = to; break; }
+    case SET_PALETTE: { int np = ui_palette_count(g_set.skin); g_set.palette = (g_set.palette + dir + np) % np; break; }
+    case SET_WAVE: g_set.wave = (g_set.wave + dir + NWAVESETS) % NWAVESETS; break;
+    case SET_BACKDROP: g_set.backdrop = (g_set.backdrop + dir + NBACKDROPS) % NBACKDROPS; break;
+    case SET_FPS: g_set.fps = step(FPS_V, N(FPS_V), g_set.fps, dir); break;
+    case SET_HPF: g_set.hpf_hz = step(HPF_V, N(HPF_V), g_set.hpf_hz, dir); break;
+    case SET_MASTER_GAIN: g_set.headroom_db = clampi(g_set.headroom_db + dir, -12, 6); break;
+    case SET_KEYLOCK: g_set.keylock_default = !g_set.keylock_default; break;
+    case SET_RANGE: g_set.range_pct = step(RANGE_V, N(RANGE_V), g_set.range_pct, dir); break;
+    case SET_QUANTIZE: g_set.quantize = !g_set.quantize; break;
+    case SET_STATS: g_set.show_stats = !g_set.show_stats; break;
+    case SET_ZOOM: g_set.zoom_default = step(ZOOM_V, N(ZOOM_V), g_set.zoom_default, dir); break;
+    case SET_XCURVE: g_set.xcurve = (g_set.xcurve + dir + NXCURVES) % NXCURVES; break;
+    case SET_FX_AU: case SET_FX_AD: case SET_FX_BU: case SET_FX_BD: { int *v = &g_set.fx[(i - SET_FX_AU) / 2][(i - SET_FX_AU) % 2]; *v = (*v + dir + NFX) % NFX; break; }
+    case SET_PLAY_QUANT: g_set.play_quant = !g_set.play_quant; break;
     case SET_PLAYED: if (dir > 0 && library_played_count()) { library_clear_played(); ui_toast("Played marks cleared -- a new set"); } return;
     case SET_KEYSRC: g_set.key_src = !g_set.key_src; break;
     case SET_BPM_RANGE: {                  /* for the folder on screen (and its sub-folders) */
@@ -113,8 +138,8 @@ void settings_change(int i, int dir) {
         folder_range_set(g_lib.root, k);
         g_set.bpm_range = k; g_ui.reanalyse = 1; break;
     }
-    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN:
-        g_ui.sub = i == SET_MAPPING ? 1 : i == SET_AUDIO ? 2 : i == SET_GAIN ? 4 : 3;
+    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_LAYOUT:
+        g_ui.sub = i == SET_MAPPING ? 1 : i == SET_AUDIO ? 2 : i == SET_GAIN ? 4 : i == SET_STEMS ? 5 : i == SET_LAYOUT ? 6 : 3;
         g_ui.sub_sel = 0; g_ui.sub_scroll = 0; g_ui.map_confirm = 0; return;
     }
     apply(i);
@@ -133,7 +158,11 @@ void settings_load(const char *data_dir) {
             if (!strncmp(line, "out_dev = ", 10)) { snprintf(g_set.out_dev, sizeof g_set.out_dev, "%s", line + 10); continue; }
             if (!strncmp(line, "cue_dev = ", 10)) { snprintf(g_set.cue_dev, sizeof g_set.cue_dev, "%s", line + 10); continue; }
             if (sscanf(line, " %63[a-z_] = %d", k, &v) != 2) continue;
-            if (!strcmp(k, "skin")) g_set.skin = v < 0 || v >= NSKINS ? 0 : v;
+            if (!strcmp(k, "skin")) ui_legacy_skin(v, &g_set.skin, &g_set.palette);       /* 1.1: one list of 9 */
+            else if (!strcmp(k, "look_skin")) g_set.skin = v;
+            else if (!strcmp(k, "look_palette")) g_set.palette = v;
+            else if (!strcmp(k, "wave_colors")) g_set.wave = v;
+            else if (!strcmp(k, "aero_background")) g_set.backdrop = v < 0 || v >= NBACKDROPS ? BACKDROP_PILLS : v;
             else if (!strcmp(k, "fps")) g_set.fps = v >= 45 ? 60 : 30;
             else if (!strcmp(k, "hpf_hz")) g_set.hpf_hz = step(HPF_V, N(HPF_V), v, 0);
             else if (!strcmp(k, "headroom_db") || !strcmp(k, "master_gain_db")) g_set.headroom_db = clampi(v, -12, 6);
@@ -167,6 +196,13 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "master_max_cut")) g_set.mg_cut = clampi(v, 1, 12);
             else if (!strcmp(k, "master_speed")) g_set.mg_speed = clampi(v, 0, 2);
             else if (!strcmp(k, "limiter_knee_db")) g_set.lim_knee_db = clampi(v, -6, -1);
+            else if (!strcmp(k, "stems")) g_set.stems_on = v != 0;
+            else if (!strcmp(k, "stem_mute_fade")) g_set.stem_fade = clampi(v, 0, NSTEMFADE - 1);
+            else if (!strcmp(k, "stem_mutes_stay")) g_set.stem_keep = v != 0;
+            else if (!strcmp(k, "layout_stem_faders")) g_set.lay_stem_faders = v != 0;
+            else if (!strcmp(k, "layout_eq")) g_set.lay_eq = v != 0;
+            else if (!strcmp(k, "layout_hint_lines")) g_set.lay_hints = v != 0;
+            else if (!strcmp(k, "layout_stem_lanes")) g_set.lay_lanes = v != 0;
         }
         fclose(f);
         od2_log("settings: loaded %s", g_path);
@@ -179,9 +215,11 @@ void settings_save(void) {
     FILE *f = fopen(g_path, "w");
     if (!f) { od2_log("settings: cannot write %s", g_path); return; }
     fprintf(f, "# decks4all settings (edit in the app: BROWSE, then R2)\n");
-    fprintf(f, "skin = %d\nfps = %d\nhpf_hz = %d\nmaster_gain_db = %d\nkeylock_default = %d\n"
+    { int old = ui_legacy_index(g_set.skin, g_set.palette);
+      fprintf(f, "skin = %d\nlook_skin = %d\nlook_palette = %d\nwave_colors = %d\naero_background = %d\n", old < 0 ? 0 : old, g_set.skin, g_set.palette, g_set.wave, g_set.backdrop); }
+    fprintf(f, "fps = %d\nhpf_hz = %d\nmaster_gain_db = %d\nkeylock_default = %d\n"
                "range_pct = %d\nquantize = %d\nshow_stats = %d\nzoom_default = %d\nxcurve = %d\n",
-            g_set.skin, g_set.fps, g_set.hpf_hz, g_set.headroom_db, g_set.keylock_default,
+            g_set.fps, g_set.hpf_hz, g_set.headroom_db, g_set.keylock_default,
             g_set.range_pct, g_set.quantize, g_set.show_stats, g_set.zoom_default, g_set.xcurve);
     fprintf(f, "fx_au = %d\nfx_ad = %d\nfx_bu = %d\nfx_bd = %d\n", g_set.fx[0][0], g_set.fx[0][1], g_set.fx[1][0], g_set.fx[1][1]);
     fprintf(f, "# fx: 0 off 1 low-pass 2 high-pass 3 echo 4 reverb 5 roll 6 gate 7 crush 8 flanger 9 noise\n");
@@ -193,6 +231,9 @@ void settings_save(void) {
             g_set.ag_on, g_set.ag_target, g_set.ag_mode, g_set.ag_boost, g_set.ag_cut, g_set.ag_live, g_set.ag_trim_mode);
     fprintf(f, "master_autogain = %d\nmaster_target = %d\nmaster_max_boost = %d\nmaster_max_cut = %d\nmaster_speed = %d\nlimiter_knee_db = %d\n",
             g_set.mg_on, g_set.mg_target, g_set.mg_boost, g_set.mg_cut, g_set.mg_speed, g_set.lim_knee_db);
+    fprintf(f, "stems = %d\nstem_mute_fade = %d\nstem_mutes_stay = %d\n", g_set.stems_on, g_set.stem_fade, g_set.stem_keep);
+    fprintf(f, "layout_stem_faders = %d\nlayout_eq = %d\nlayout_hint_lines = %d\nlayout_stem_lanes = %d\n",
+            g_set.lay_stem_faders, g_set.lay_eq, g_set.lay_hints, g_set.lay_lanes);
     fprintf(f, "out_dev = %s\ncue_dev = %s\n", g_set.out_dev, g_set.cue_dev);
     fclose(f);
     od2_log("settings: saved");
@@ -317,4 +358,40 @@ void audio_row_change(int i, int dir) {
     case 7: g_set.master_mono = !g_set.master_mono; g_eng.master_mono = g_set.master_mono; break;
     case 8: g_set.hp_auto = !g_set.hp_auto; g_eng.hp_auto = g_set.hp_auto; break;
     }
+}
+
+/* ---- stems submenu ----------------------------------------------------------------- */
+static const char *STEM_NAMES[NSTEMROWS] = { "Load stems when a track has them", "Stem mute fade", "Stem mutes on a new track" };
+const char *stem_row_name(int i) { return i >= 0 && i < NSTEMROWS ? STEM_NAMES[i] : ""; }
+void stem_row_value(int i, char *b, size_t n) {
+    switch (i) {
+    case 0: snprintf(b, n, "%s", g_set.stems_on ? "ON" : "OFF (play the track file)"); break;
+    case 1: snprintf(b, n, "%s", STEM_FADE_NAMES[g_set.stem_fade]); break;
+    case 2: snprintf(b, n, "%s", g_set.stem_keep ? "STAY AS THEY WERE" : "ALL STEMS BACK ON"); break;
+    default: b[0] = 0;
+    }
+}
+void stem_row_change(int i, int dir) {
+    switch (i) {
+    case 0: g_set.stems_on = !g_set.stems_on; break;
+    case 1: g_set.stem_fade = (g_set.stem_fade + dir + NSTEMFADE) % NSTEMFADE; break;
+    case 2: g_set.stem_keep = !g_set.stem_keep; break;
+    }
+    g_eng.stem_fade = g_set.stem_fade;
+}
+
+/* ---- layout submenu: only what is drawn ------------------------------------------- */
+static const char *LAYOUT_NAMES[NLAYOUTROWS] = {
+    "Stem faders (in place of the EQ on a stem deck)", "EQ bars (HI / MID / LOW)",
+    "Hint lines at the bottom (cheat sheet)", "Stem lanes in the waveform",
+};
+const char *layout_row_name(int i) { return i >= 0 && i < NLAYOUTROWS ? LAYOUT_NAMES[i] : ""; }
+void layout_row_value(int i, char *b, size_t n) {
+    int v = i == 0 ? g_set.lay_stem_faders : i == 1 ? g_set.lay_eq : i == 2 ? g_set.lay_hints : g_set.lay_lanes;
+    snprintf(b, n, "%s", v ? "SHOWN" : "HIDDEN");
+}
+void layout_row_change(int i, int dir) {
+    (void)dir;
+    int *v = i == 0 ? &g_set.lay_stem_faders : i == 1 ? &g_set.lay_eq : i == 2 ? &g_set.lay_hints : &g_set.lay_lanes;
+    *v = !*v;
 }

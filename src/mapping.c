@@ -3,10 +3,12 @@
 /* Button & MIDI mapping for the deck screen.
  *
  * Every deck-screen function is an action; pad buttons point at actions on
- * two layers (plain, and with SELECT held), and any action can also take one
- * MIDI note or CC. The default table is exactly the original fixed layout.
- * Two things stay fixed so the app can never lock you out: SELECT is the
- * layer key, SELECT + START quits, and BROWSE always keeps a pad button.
+ * three layers (plain, SELECT held, START held), and any action can also take
+ * one MIDI note or CC. The default table is the original fixed layout plus
+ * the stems on the START layer. Things stay fixed so the app can never lock
+ * you out: SELECT and START are the layer keys, SELECT + START quits, and
+ * BROWSE always keeps a pad button. START's own action (BROWSE by default)
+ * happens when START is let go without another button.
  *
  * MIDI bytes come from the platform backend in plat.c (ALSA raw MIDI on
  * Linux, WinMM on Windows, CoreMIDI on macOS) and are parsed here, once per
@@ -21,7 +23,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-int      g_pad_map[2][B_COUNT];
+int      g_pad_map[NLAYERS][B_COUNT];
+const char *LAYER_PREFIX[NLAYERS] = { "", "SELECT + ", "START + " };
 MidiBind g_midi_map[NACT];
 float    g_midi_fx[2];
 static char g_path[1100];
@@ -96,16 +99,41 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_A_GAIN]       = { "A_GAIN", "Deck A  GAIN +-12 dB (MIDI knob)", 0, 1 },
     [ACT_B_GAIN]       = { "B_GAIN", "Deck B  GAIN +-12 dB (MIDI knob)", 1, 1 },
     [ACT_MASTER_GAIN]  = { "MASTER_GAIN", "Master gain -12..+6 dB (MIDI knob)", -1, 1 },
+    [ACT_A_STEM_VOC]   = { "A_STEM_VOC", "Deck A  stem VOCALS mute", 0, 0 },
+    [ACT_A_STEM_DRM]   = { "A_STEM_DRM", "Deck A  stem DRUMS mute", 0, 0 },
+    [ACT_A_STEM_BAS]   = { "A_STEM_BAS", "Deck A  stem BASS mute", 0, 0 },
+    [ACT_A_STEM_INS]   = { "A_STEM_INS", "Deck A  stem OTHER (INS) mute", 0, 0 },
+    [ACT_A_STEMS_ALL]  = { "A_STEMS_ALL", "Deck A  all stems back on", 0, 0 },
+    [ACT_B_STEM_VOC]   = { "B_STEM_VOC", "Deck B  stem VOCALS mute", 1, 0 },
+    [ACT_B_STEM_DRM]   = { "B_STEM_DRM", "Deck B  stem DRUMS mute", 1, 0 },
+    [ACT_B_STEM_BAS]   = { "B_STEM_BAS", "Deck B  stem BASS mute", 1, 0 },
+    [ACT_B_STEM_INS]   = { "B_STEM_INS", "Deck B  stem OTHER (INS) mute", 1, 0 },
+    [ACT_B_STEMS_ALL]  = { "B_STEMS_ALL", "Deck B  all stems back on", 1, 0 },
+    [ACT_A_STEM_VOC_VOL] = { "A_STEM_VOC_VOL", "Deck A  stem VOCALS level (MIDI fader)", 0, 1 },
+    [ACT_A_STEM_DRM_VOL] = { "A_STEM_DRM_VOL", "Deck A  stem DRUMS level (MIDI fader)", 0, 1 },
+    [ACT_A_STEM_BAS_VOL] = { "A_STEM_BAS_VOL", "Deck A  stem BASS level (MIDI fader)", 0, 1 },
+    [ACT_A_STEM_INS_VOL] = { "A_STEM_INS_VOL", "Deck A  stem OTHER level (MIDI fader)", 0, 1 },
+    [ACT_B_STEM_VOC_VOL] = { "B_STEM_VOC_VOL", "Deck B  stem VOCALS level (MIDI fader)", 1, 1 },
+    [ACT_B_STEM_DRM_VOL] = { "B_STEM_DRM_VOL", "Deck B  stem DRUMS level (MIDI fader)", 1, 1 },
+    [ACT_B_STEM_BAS_VOL] = { "B_STEM_BAS_VOL", "Deck B  stem BASS level (MIDI fader)", 1, 1 },
+    [ACT_B_STEM_INS_VOL] = { "B_STEM_INS_VOL", "Deck B  stem OTHER level (MIDI fader)", 1, 1 },
 };
 
 const char *action_name(int a) { return a > 0 && a < NACT ? ACT[a].name : "--"; }
 int action_deck(int a) { return a > 0 && a < NACT ? ACT[a].deck : -1; }
 int action_continuous(int a) { return a > 0 && a < NACT ? ACT[a].cont : 0; }
 
-/* the original fixed layout */
+/* the original fixed layout, plus the stems while START is held */
+static void start_layer_defaults(void) {
+    int *t = g_pad_map[LAYER_START];
+    t[B_Y] = ACT_A_STEM_VOC; t[B_X] = ACT_A_STEM_DRM; t[B_L1] = ACT_A_STEM_BAS; t[B_L2] = ACT_A_STEM_INS;
+    t[B_B] = ACT_B_STEM_VOC; t[B_A] = ACT_B_STEM_DRM; t[B_R1] = ACT_B_STEM_BAS; t[B_R2] = ACT_B_STEM_INS;
+    t[B_L3] = ACT_A_STEMS_ALL; t[B_R3] = ACT_B_STEMS_ALL;
+}
 void mapping_defaults(void) {
     memset(g_pad_map, 0, sizeof g_pad_map);
     int *p = g_pad_map[0], *s = g_pad_map[1];
+    start_layer_defaults();
     p[B_Y] = ACT_A_CUE;  p[B_X] = ACT_A_PLAY;  p[B_B] = ACT_B_CUE;  p[B_A] = ACT_B_PLAY;
     p[B_L1] = ACT_A_SYNC; p[B_R1] = ACT_B_SYNC; p[B_L2] = ACT_A_LOOP; p[B_R2] = ACT_B_LOOP;
     p[B_LEFT] = ACT_XF_LEFT; p[B_RIGHT] = ACT_XF_RIGHT; p[B_UP] = ACT_ZOOM_IN; p[B_DOWN] = ACT_ZOOM_OUT;
@@ -145,6 +173,18 @@ static void eq_reset(int k) {
     ui_toast("DECK %c  EQ FLAT", 'A' + k);
 }
 
+static void stem_toggle(int k, int st) {
+    Deck *d = &g_eng.deck[k];
+    if (!deck_stem_mode(k)) { ui_toast("DECK %c: no stems on this track", 'A' + k); return; }
+    d->stem_mute[st] = !d->stem_mute[st];
+    ui_toast("DECK %c  %s %s", 'A' + k, STEM_SHORT[st], d->stem_mute[st] ? "MUTED" : "ON");
+}
+static void stems_all(int k) {
+    Deck *d = &g_eng.deck[k];
+    for (int s = 0; s < NSTEMS; s++) { d->stem_mute[s] = 0; d->stem_vol[s] = 1.f; }
+    if (deck_stem_mode(k)) ui_toast("DECK %c  ALL STEMS ON", 'A' + k);
+}
+
 static void gain_step(int k, float step) {
     Deck *d = &g_eng.deck[k];
     deck_trim(d, step == 0 ? 0 : roundf(d->trim_db + step));
@@ -180,6 +220,10 @@ static void action_down(int a) {
     case ACT_XF_A: g_eng.xfade = 0.f; ui_toast("CROSSFADER: A"); break;
     case ACT_XF_B: g_eng.xfade = 1.f; ui_toast("CROSSFADER: B"); break;
     case ACT_XF_CENTRE: g_eng.xfade = .5f; ui_toast("CROSSFADER: centre"); break;
+    case ACT_A_STEM_VOC: case ACT_A_STEM_DRM: case ACT_A_STEM_BAS: case ACT_A_STEM_INS: stem_toggle(0, a - ACT_A_STEM_VOC); break;
+    case ACT_B_STEM_VOC: case ACT_B_STEM_DRM: case ACT_B_STEM_BAS: case ACT_B_STEM_INS: stem_toggle(1, a - ACT_B_STEM_VOC); break;
+    case ACT_A_STEMS_ALL: stems_all(0); break;
+    case ACT_B_STEMS_ALL: stems_all(1); break;
     case ACT_ZOOM_IN: zoom_step(-1); break;
     case ACT_ZOOM_OUT: zoom_step(+1); break;
     case ACT_QUANTIZE: g_eng.quantize = !g_eng.quantize; g_set.quantize = g_eng.quantize; ui_toast("QUANTIZE %s", g_eng.quantize ? "ON" : "OFF"); break;
@@ -225,6 +269,10 @@ static void action_value(int a, int v) {
     case ACT_MASTER_GAIN:                              /* centre detent = 0 dB; -12 .. +6 */
         master_manual(abs(v - 64) <= 1 ? 0.f : v < 64 ? (v - 64) / 64.f * 12.f : (v - 64) / 63.f * 6.f);
         g_set.headroom_db = (int)lroundf(g_eng.master_db); break;
+    case ACT_A_STEM_VOC_VOL: case ACT_A_STEM_DRM_VOL: case ACT_A_STEM_BAS_VOL: case ACT_A_STEM_INS_VOL:
+        g_eng.deck[0].stem_vol[a - ACT_A_STEM_VOC_VOL] = x; break;
+    case ACT_B_STEM_VOC_VOL: case ACT_B_STEM_DRM_VOL: case ACT_B_STEM_BAS_VOL: case ACT_B_STEM_INS_VOL:
+        g_eng.deck[1].stem_vol[a - ACT_B_STEM_VOC_VOL] = x; break;
     case ACT_CUE_MIX: g_eng.cue_mix = x; g_set.cue_mix = (int)lroundf(x * 100); break;
     case ACT_CUE_VOL: g_eng.cue_level = x; g_set.cue_level = (int)lroundf(x * 100); break;
     }
@@ -233,8 +281,8 @@ static void action_value(int a, int v) {
 /* ---- pad --------------------------------------------------------------------- */
 static int g_held_act[B_COUNT];
 
-void mapping_pad_press(int btn, int select) {
-    int a = g_pad_map[select ? 1 : 0][btn];
+void mapping_pad_press(int btn, int layer) {
+    int a = g_pad_map[layer >= 0 && layer < NLAYERS ? layer : 0][btn];
     g_held_act[btn] = a;
     if (a) action_down(a);
 }
@@ -246,15 +294,19 @@ void mapping_pad_release(int btn) {
 int mapping_held_action(int btn) { return g_held_act[btn]; }
 
 int mapping_pad_of(int act, int *layer, int *btn) {
-    for (int l = 0; l < 2; l++)
+    for (int l = 0; l < NLAYERS; l++)
         for (int b = 0; b < B_COUNT; b++)
             if (g_pad_map[l][b] == act) { *layer = l; *btn = b; return 1; }
+    return 0;
+}
+int mapping_layer_used(int layer) {
+    for (int b = 0; b < B_COUNT; b++) if (g_pad_map[layer][b]) return 1;
     return 0;
 }
 
 static int pad_count(int act) {
     int n = 0;
-    for (int l = 0; l < 2; l++) for (int b = 0; b < B_COUNT; b++) n += g_pad_map[l][b] == act;
+    for (int l = 0; l < NLAYERS; l++) for (int b = 0; b < B_COUNT; b++) n += g_pad_map[l][b] == act;
     return n;
 }
 
@@ -263,15 +315,16 @@ int mapping_assign_pad(int act, int layer, int btn, char *msg, size_t n) {
     if (act <= 0 || act >= NACT) return 0;
     if (action_continuous(act)) { snprintf(msg, n, "This one is for a MIDI fader or knob"); return 0; }
     if (btn == B_SELECT) { snprintf(msg, n, "SELECT is the layer key -- pick another button"); return 0; }
-    if (layer == 1 && btn == B_START) { snprintf(msg, n, "SELECT + START always quits"); return 0; }
+    if (layer == LAYER_SELECT && btn == B_START) { snprintf(msg, n, "SELECT + START always quits"); return 0; }
+    if (layer == LAYER_START && btn == B_START) { snprintf(msg, n, "START is the START layer key -- pick another button"); return 0; }
     int prev = g_pad_map[layer][btn];
     if (prev == ACT_BROWSER && act != ACT_BROWSER && pad_count(ACT_BROWSER) <= 1) {
         snprintf(msg, n, "That button opens BROWSE -- move BROWSE first"); return 0;
     }
-    for (int l = 0; l < 2; l++) for (int b = 0; b < B_COUNT; b++) if (g_pad_map[l][b] == act) g_pad_map[l][b] = ACT_NONE;
+    for (int l = 0; l < NLAYERS; l++) for (int b = 0; b < B_COUNT; b++) if (g_pad_map[l][b] == act) g_pad_map[l][b] = ACT_NONE;
     g_pad_map[layer][btn] = act;
-    if (prev && prev != act) snprintf(msg, n, "%s%s taken from: %s", layer ? "SELECT + " : "", BNAME[btn], action_name(prev));
-    else snprintf(msg, n, "%s%s -> %s", layer ? "SELECT + " : "", BNAME[btn], action_name(act));
+    if (prev && prev != act) snprintf(msg, n, "%s%s taken from: %s", LAYER_PREFIX[layer], BNAME[btn], action_name(prev));
+    else snprintf(msg, n, "%s%s -> %s", LAYER_PREFIX[layer], BNAME[btn], action_name(act));
     return 1;
 }
 
@@ -279,7 +332,7 @@ void mapping_clear(int act, char *msg, size_t n) {
     msg[0] = 0;
     if (act <= 0 || act >= NACT) return;
     if (act == ACT_BROWSER) snprintf(msg, n, "BROWSE keeps its button (MIDI cleared)");
-    else for (int l = 0; l < 2; l++) for (int b = 0; b < B_COUNT; b++) if (g_pad_map[l][b] == act) g_pad_map[l][b] = ACT_NONE;
+    else for (int l = 0; l < NLAYERS; l++) for (int b = 0; b < B_COUNT; b++) if (g_pad_map[l][b] == act) g_pad_map[l][b] = ACT_NONE;
     memset(&g_midi_map[act], 0, sizeof g_midi_map[act]);
 }
 
@@ -306,9 +359,11 @@ void mapping_save(void) {
     if (!f) { od2_log("mapping: cannot write %s", g_path); return; }
     fprintf(f, "# decks4all button & MIDI mapping. Edit in the app: BROWSE > R2 > Button & MIDI mapping.\n");
     fprintf(f, "# Delete this file to get the default layout back.\n");
-    for (int l = 0; l < 2; l++)
+    static const char *LN[NLAYERS] = { "plain", "select", "start" };
+    for (int l = 0; l < NLAYERS; l++)
         for (int b = 0; b < B_COUNT; b++)
-            if (g_pad_map[l][b]) fprintf(f, "pad %s %s %s\n", l ? "select" : "plain", BNAME[b], ACT[g_pad_map[l][b]].key);
+            if (g_pad_map[l][b]) fprintf(f, "pad %s %s %s\n", LN[l], BNAME[b], ACT[g_pad_map[l][b]].key);
+    fprintf(f, "start_layer_saved 1\n");
     for (int a = 1; a < NACT; a++) {
         MidiBind *m = &g_midi_map[a];
         if (m->type) fprintf(f, "midi %s %d %d %s\n", m->type == 1 ? "note" : "cc", m->ch + 1, m->num, ACT[a].key);
@@ -323,12 +378,13 @@ void mapping_load(const char *data_dir) {
     FILE *f = fopen(g_path, "r");
     if (!f) return;
     memset(g_pad_map, 0, sizeof g_pad_map);
-    char line[256];
+    char line[256]; int start_saved = 0;
     while (fgets(line, sizeof line, f)) {
         char w1[16], w2[16], w3[16], w4[32]; int ch, num;
+        if (!strncmp(line, "start_layer_saved", 17)) { start_saved = 1; continue; }
         if (sscanf(line, "pad %15s %15s %31s", w2, w3, w4) == 3) {
-            int b = btn_by_name(w3), a = act_by_key(w4), l = !strcmp(w2, "select");
-            if (b >= 0 && b != B_SELECT && a && !action_continuous(a) && !(l && b == B_START)) g_pad_map[l][b] = a;
+            int b = btn_by_name(w3), a = act_by_key(w4), l = !strcmp(w2, "select") ? LAYER_SELECT : !strcmp(w2, "start") ? LAYER_START : LAYER_PLAIN;
+            if (b >= 0 && b != B_SELECT && a && !action_continuous(a) && !(l != LAYER_PLAIN && b == B_START)) g_pad_map[l][b] = a;
         } else if (sscanf(line, "midi %15s %d %d %31s", w1, &ch, &num, w4) == 4) {
             int a = act_by_key(w4);
             if (a && ch >= 1 && ch <= 16 && num >= 0 && num <= 127) {
@@ -338,6 +394,15 @@ void mapping_load(const char *data_dir) {
         }
     }
     fclose(f);
+    if (!start_saved) {                               /* a 1.1 mapping: add the stems layer, where free */
+        int keep[B_COUNT]; memcpy(keep, g_pad_map[LAYER_START], sizeof keep);
+        start_layer_defaults();
+        for (int b = 0; b < B_COUNT; b++) {
+            int a = g_pad_map[LAYER_START][b];
+            if (keep[b]) g_pad_map[LAYER_START][b] = keep[b];
+            else if (a && pad_count(a) > 1) g_pad_map[LAYER_START][b] = 0;
+        }
+    }
     if (!pad_count(ACT_BROWSER)) {                    /* never lock the user out */
         int b = g_pad_map[0][B_START] ? -1 : B_START;
         if (b < 0) for (int i = 0; i < B_COUNT && b < 0; i++) if (i != B_SELECT && !g_pad_map[0][i]) b = i;

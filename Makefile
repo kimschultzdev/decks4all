@@ -1,4 +1,4 @@
-# decks4all 1.0 -- a two-deck DJ player (C11 + SDL2)
+# decks4all 1.1 -- a two-deck DJ player (C11 + SDL2)
 # Made for 720x720 Linux handhelds (PortMaster); also runs on Linux, Windows
 # and macOS desktops. See BUILDING.md for the long version.
 #
@@ -6,20 +6,20 @@
 #   make test       offline smoke test of the host build (screenshots, no audio device)
 #
 #   make aarch64    handheld binary   build/decks4all.aarch64        (aarch64-linux-gnu-gcc, SDL2 in cross/)
-#   make port       PortMaster zip    dist/decks4all-1.0-PortMaster.zip
-#   make linux      Linux x86_64      dist/decks4all-1.0-Linux-x86_64.tar.gz
+#   make port       PortMaster zip    dist/decks4all-1.1-PortMaster.zip
+#   make linux      Linux x86_64      dist/decks4all-1.1-Linux-x86_64.tar.gz
 #                   (built with `zig cc` against glibc 2.27 when zig is available, else gcc)
-#   make windows    Windows x64       dist/decks4all-1.0-Windows.zip
+#   make windows    Windows x64       dist/decks4all-1.1-Windows.zip
 #                   (x86_64-w64-mingw32-gcc; run `make fetch-sdl-windows` once first)
-#   make macos      run ON A MAC:     build/mac/decks4all.app + build/mac/decks4all-1.0-macOS-<arch>.zip
-#   make source     source archives   dist/decks4all-1.0-source.zip / .tar.gz, and the Mac build kit
-#                                     dist/decks4all-1.0-macOS.zip (source + "Build on Mac.command")
+#   make macos      run ON A MAC:     build/mac/decks4all.app + build/mac/decks4all-1.1-macOS-<arch>.zip
+#   make source     source archives   dist/decks4all-1.1-source.zip / .tar.gz, and the Mac build kit
+#                                     dist/decks4all-1.1-macOS.zip (source + "Build on Mac.command")
 #   make dist       port + linux + windows + source
 #   make clean
 
-VERSION = 1.0
+VERSION = 1.1
 SRC = src/main.c src/engine.c src/track.c src/analysis.c src/library.c src/ui.c \
-      src/settings.c src/fx.c src/editor.c src/mapping.c src/fonts.c src/third.c src/plat.c
+      src/settings.c src/fx.c src/editor.c src/mapping.c src/fonts.c src/third.c src/plat.c src/key.c
 HDR = src/od2.h src/plat.h
 
 CFLAGS  ?= -O2
@@ -123,13 +123,13 @@ windows: build/win/decks4all.exe
 
 # ---- macOS (run on a Mac) ----------------------------------------------------------
 macos:
-	./platform/macos/build_macos.sh
+	bash ./platform/macos/build_macos.sh
 
 # ---- source archives + the Mac build kit ----------------------------------------
 # Everything needed to build, without build output or downloaded SDL2 for Windows.
 source:
 	rm -rf build/src && mkdir -p build/src/$(NAME) dist
-	tar --exclude=./build --exclude=./dist --exclude=./cross/windows --exclude=./cross/lib/libSDL2.so -cf - . | (cd build/src/$(NAME) && tar xf -)
+	tar --exclude=./.git --exclude=./build --exclude=./dist --exclude=./cross/windows --exclude=./cross/lib/libSDL2.so -cf - . | (cd build/src/$(NAME) && tar xf -)
 	cd build/src && rm -f ../../dist/$(NAME)-source.tar.gz ../../dist/$(NAME)-source.zip ../../dist/$(NAME)-macOS.zip && \
 	  tar --owner=0 --group=0 -czf ../../dist/$(NAME)-source.tar.gz $(NAME) && \
 	  zip -qrX ../../dist/$(NAME)-source.zip $(NAME) && \

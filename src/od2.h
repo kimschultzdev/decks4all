@@ -22,7 +22,7 @@
 #include <stdint.h>
 #include <stdatomic.h>
 
-#define OD2_VERSION "1.0"
+#define OD2_VERSION "1.1"
 
 /* ---- layout ------------------------------------------------------------ */
 /* The layout is drawn in logical pixels. 720x720 is the reference: there
@@ -72,6 +72,10 @@ typedef struct Track {
     double   audio_start;               /* seconds: first audible sound */
     double   default_cue;               /* seconds */
     float    wave_gain;                 /* display normalisation */
+    float    lufs, lufs_loud, peak_db;  /* see AnalysisResult; valid once loud_ok */
+    float    lufs_top[4];
+    _Atomic int loud_ok;
+    int      key_det;                   /* detected key, -1 none (key.c) */
 
     _Atomic int cancel;
     SDL_Thread *thread;
@@ -90,8 +94,27 @@ typedef struct {
     uint8_t *wave; int wave_cols;
     double confidence;
     int    user_grid;             /* bpm / first_beat come from the grid editor */
+    float  lufs, lufs_loud;       /* integrated / loud-part (loudest 30 %) loudness, LUFS (LOUD_UNKNOWN: none) */
+    float  lufs_top[4];           /* power mean of the loudest 50 / 30 / 20 / 10 % of 3 s windows */
+    int    key;                   /* detected key: 0..11 major (root C..B), 12..23 minor, -1 unknown */
+    float  key_conf;
+    float  peak_db;               /* sample peak, dBFS */
 } AnalysisResult;
+#define LOUD_UNKNOWN (-200.f)
 int       analyzer_finish(Analyzer *a, AnalysisResult *r);
+/* key detection (key.c), fed by the analyser */
+typedef struct KeyDet KeyDet;
+KeyDet *keydet_new(int rate);
+void    keydet_feed(KeyDet *k, float mono);
+int     keydet_finish(KeyDet *k, float *confidence);
+void    keydet_free(KeyDet *k);
+int     key_parse(const char *notation);       /* Camelot, Open Key or note names -> key index, -1 */
+int     key_camelot(int key);                  /* 1..12 */
+void    key_name(int key, char *b, size_t n);  /* "8A  A min" */
+void    key_short(int key, char *b, size_t n); /* "8A" */
+void    key_music(int key, char *b, size_t n); /* "A minor" */
+int     key_resolve(const char *tag, int detected);           /* tag or detected, per Settings */
+void    key_label(const char *tag, int detected, char *b, size_t n);   /* "8A \xC2\xB7 A min" */
 void      analyzer_free(Analyzer *a);
 
 /* ---- decoding (track.c) ------------------------------------------------ */
@@ -165,6 +188,8 @@ float fx_filter_hz(int type, float amount);
 float fx_division(float amount);
 
 /* ---- decks & mixer (engine.c) ------------------------------------------ */
+typedef struct { float b0, b1, b2, a1, a2, z1, z2; } Biquad2;   /* float TDF-II biquad */
+
 typedef struct Deck {
     int     id;                   /* 0 = A, 1 = B */
     Track  *track;
@@ -219,6 +244,13 @@ typedef struct Deck {
     float   hpf_wet;              /* ramps 0..1 so engaging never clicks */
     float   hp_ic1[2], hp_ic2[2];
 
+    /* gain stage (deck input, before the EQ): auto-gain + the GAIN knob */
+    float   trim_db;              /* GAIN knob, dB (-12..+12) -- written by pad / MIDI */
+    float   ag_cur, trim_cur;     /* audio thread: applied auto dB, smoothed knob dB */
+    float   g_lin;                /* audio thread: linear gain at the end of the last block */
+    const Track *ag_trk;          /* audio thread: track the auto value belongs to */
+    float   ag_ui, gain_ui;       /* published: auto dB, total dB */
+
     /* published for the UI after every audio block (seqlock in Engine) */
     double  ui_pos, ui_speed;
     _Atomic int jumps;            /* bumped on every discontinuity */
@@ -239,7 +271,22 @@ typedef struct Engine {
     int     offline;
     /* settings */
     float   hpf_hz;               /* HPF lock cutoff */
-    float   master_gain;          /* linear, from the headroom setting */
+    float   master_gain;          /* linear, the manual master gain (Settings / mapping) */
+    float   master_db;            /* the same in dB */
+    /* deck auto-gain (Settings > Gain & loudness) */
+    int     ag_on, ag_mode, ag_live, ag_trim_mode;    /* mode: AGM_*; live 0 glide, 1 wait; trim: TRIM_* */
+    float   ag_target, ag_boost, ag_cut;              /* LUFS, dB, dB (cut > 0) */
+    /* master auto-gain: a slow leveler on the summed decks, gated so quiet
+     * passages and silence never pull it up */
+    int     mg_on, mg_speed;
+    float   mg_target, mg_boost, mg_cut;
+    float   mg_auto;              /* audio thread: current auto dB (published) */
+    float   mg_lufs;              /* audio thread: master short-term loudness before the master gain (published) */
+    float   mg_g;                 /* audio thread: linear master gain at the end of the last block */
+    float   lim_knee;             /* soft limiter knee, linear (0.8 = -1.9 dBFS) */
+    Biquad2 mg_kw[2][2];          /* audio thread: K-weighting [ch][stage] */
+    double  mg_acc; int mg_n;     /* audio thread: 100 ms mean-square accumulator */
+    float   mg_ring[30]; int mg_ri, mg_rn;
     int     xcurve;               /* crossfader curve, see XCURVE_NAMES */
     float   xf_s;                 /* smoothed crossfader position (audio thread) */
     int     fx_type[2][2];        /* [deck][0 up, 1 down] */
@@ -303,6 +350,12 @@ void    deck_beat_jump(Deck *d, int beats);
 void    deck_seek_seconds(Deck *d, double s);
 void    deck_hpf_toggle(Deck *d);
 float   eq_band_gain(float knob);                   /* 0..1 knob -> linear gain */
+float   autogain_db(const Track *t);                /* auto-gain for this track, dB (0 when off / unknown) */
+void    deck_trim(Deck *d, float db);               /* GAIN knob, clamped to +-12 dB */
+void    master_manual(float db);                    /* manual master gain, clamped to -12 .. +6 dB */
+const char *track_cache_dir(void);
+int     gain_override_load(const char *dir, const char *path, float *db);   /* a track's remembered manual GAIN */
+void    gain_override_save(const char *dir, const char *path, float db);
 /* smooth display position in frames (UI thread only) */
 double  deck_display_pos(int k, double now);
 double  editor_display_pos(double now);             /* frames */
@@ -319,8 +372,9 @@ typedef struct {
     char   path[1024];
     char   rel[512];              /* path under the music dir */
     char   title[256], artist[256], key[16];
+    int    key_det;               /* detected key, -1 none */
     double bpm, duration;
-    int    state;                 /* 0 pending, 1 analysed, -1 failed */
+    int    state;                 /* 0 pending, 2 being analysed, 1 analysed, -1 failed */
     int    user_grid;             /* grid edited by hand */
     int    kind;                  /* LIB_TRACK, LIB_DIR (a sub-folder), LIB_UP (the parent folder) */
 } LibEntry;
@@ -346,6 +400,16 @@ void library_reopen(const char *root);   /* browse another folder */
 void library_parent(const char *dir, char *out, size_t n);   /* "" at the top */
 void library_note(const char *path, const AnalysisResult *r);
 void library_set_grid(const char *path, double bpm, int user_grid);
+enum { SORT_NAME, SORT_TITLE, SORT_ARTIST, SORT_BPM, SORT_BPM_DESC, SORT_KEY, SORT_LENGTH, SORT_UNPLAYED, NSORT };
+extern const char *SORT_NAMES[NSORT];
+void library_sort(int mode);                 /* re-sort the folder on screen (folders stay first) */
+void library_data_dir(const char *data);     /* loads per-folder ranges and this set's played tracks */
+int  folder_range(const char *dir, char *from, size_t n);   /* BPM range index for a folder; from = folder it comes from */
+void folder_range_set(const char *dir, int k);
+int  library_played(const char *path);       /* 0, or its place in this set's play order (1 = first) */
+int  library_played_count(void);
+void library_mark_played(const char *path);
+void library_clear_played(void);
 
 /* ---- grid editor (editor.c) -------------------------------------------- */
 typedef struct {
@@ -389,14 +453,18 @@ enum {
     ACT_A_CUE, ACT_A_PLAY, ACT_A_SYNC, ACT_A_LOOP, ACT_A_LOOP_X2, ACT_A_LOOP_HALF,
     ACT_A_KEYLOCK, ACT_A_HPF, ACT_A_TEMPO0, ACT_A_JUMP_FWD, ACT_A_JUMP_BACK, ACT_A_PFL,
     ACT_A_KILL_HI, ACT_A_KILL_MID, ACT_A_KILL_LOW, ACT_A_EQ_RESET,
+    ACT_A_GAIN_UP, ACT_A_GAIN_DOWN, ACT_A_GAIN_RESET,
     ACT_B_CUE, ACT_B_PLAY, ACT_B_SYNC, ACT_B_LOOP, ACT_B_LOOP_X2, ACT_B_LOOP_HALF,
     ACT_B_KEYLOCK, ACT_B_HPF, ACT_B_TEMPO0, ACT_B_JUMP_FWD, ACT_B_JUMP_BACK, ACT_B_PFL,
     ACT_B_KILL_HI, ACT_B_KILL_MID, ACT_B_KILL_LOW, ACT_B_EQ_RESET,
+    ACT_B_GAIN_UP, ACT_B_GAIN_DOWN, ACT_B_GAIN_RESET,
     ACT_XF_LEFT, ACT_XF_RIGHT, ACT_XF_A, ACT_XF_B, ACT_XF_CENTRE,
     ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_QUANTIZE, ACT_BROWSER,
+    ACT_MASTER_UP, ACT_MASTER_DOWN, ACT_MASTER_RESET,
     /* continuous: MIDI faders / knobs only */
     ACT_XFADER, ACT_A_VOL, ACT_B_VOL, ACT_A_FX, ACT_B_FX, ACT_A_TEMPO, ACT_B_TEMPO, ACT_CUE_MIX, ACT_CUE_VOL,
     ACT_A_EQ_HI, ACT_A_EQ_MID, ACT_A_EQ_LOW, ACT_B_EQ_HI, ACT_B_EQ_MID, ACT_B_EQ_LOW,
+    ACT_A_GAIN, ACT_B_GAIN, ACT_MASTER_GAIN,
     NACT
 };
 typedef struct { uint8_t type, ch, num; } MidiBind;      /* type 0 none, 1 note, 2 CC */
@@ -454,7 +522,7 @@ typedef struct {
     int skin;                     /* 0 classic, 1 neon, 2 daylight, 3 candy, 4 retro, 5 booth */
     int fps;                      /* 30 / 60 */
     int hpf_hz;
-    int headroom_db;              /* 0, -3, -6, -9 */
+    int headroom_db;              /* manual master gain, dB (-12 .. +6) -- named for the 1.0 setting it replaces */
     int keylock_default;
     int range_pct;                /* 8, 16, 50 */
     int quantize;
@@ -467,18 +535,40 @@ typedef struct {
     int hp_auto;                  /* headphones play the master while no deck cue is on */
     int bpm_range;                /* tempo analysis range: 0 AUTO, k = (50 + 10k) .. 2x that BPM */
     char out_dev[256], cue_dev[256];                    /* "" = system default */
+    int ag_on;                    /* deck auto-gain */
+    int ag_target;                /* LUFS, -23 .. -8 */
+    int ag_mode;                  /* AGM_* */
+    int ag_boost;                 /* dB, 0 .. 6 */
+    int ag_cut;                   /* dB, 3 .. 24 */
+    int ag_live;                  /* 0 glide while playing, 1 wait until the deck stops */
+    int ag_trim_mode;             /* TRIM_*: the manual deck GAIN */
+    int mg_on, mg_target, mg_boost, mg_cut, mg_speed;   /* master auto-gain: LUFS, dB, dB, 0 slow 1 medium 2 fast */
+    int lim_knee_db;              /* soft limiter knee, dBFS: -1, -2, -3, -6 */
+    int sort;                     /* browser sort, SORT_* */
+    int key_src;                  /* key shown: 0 tag first, else detected; 1 detected only */
 } Settings;
 extern Settings g_set;
-#define NSETTINGS 19
-#define SET_BPM_RANGE 15
-#define SET_MAPPING 16
-#define SET_AUDIO 17
-#define SET_CREDITS 18                 /* sub-pages: g_ui.sub 1 mapping, 2 audio, 3 credits */
+enum { AGM_WHOLE, AGM_TOP50, AGM_TOP30, AGM_TOP20, AGM_TOP10, NAGM };
+enum { TRIM_PER_TRACK, TRIM_RESET, TRIM_STAYS, NTRIM };
+#define NSETTINGS 22
+#define SET_GAIN 15                    /* opens Gain & loudness (g_ui.sub 4) */
+#define SET_PLAYED 16
+#define SET_KEYSRC 17
+#define SET_BPM_RANGE 18               /* the folder on screen (folder_range) */
+#define SET_MAPPING 19
+#define SET_AUDIO 20
+#define SET_CREDITS 21                 /* sub-pages: g_ui.sub 1 mapping, 2 audio, 3 credits */
 const char *settings_name(int i);
 void        settings_value(int i, char *buf, size_t n);
 void        settings_change(int i, int dir);
 void        settings_save(void);
 void        settings_load(const char *data_dir);
+/* gain & loudness submenu rows (settings.c) */
+#define NGAINROWS 14
+const char *gain_row_name(int i);
+void        gain_row_value(int i, char *buf, size_t n);
+void        gain_row_change(int i, int dir);
+void        gain_apply(void);
 /* audio routing submenu rows (settings.c) */
 #define NAUDIO 9
 const char *audio_row_name(int i);
@@ -495,7 +585,7 @@ int  ui_init(SDL_Renderer *r);
 void ui_draw(SDL_Renderer *r);
 void ui_toast(const char *fmt, ...);
 void ui_apply_skin(int skin);
-#define NSKINS 7
+#define NSKINS 9
 extern const char *SKIN_NAMES[NSKINS];
 
 /* misc */

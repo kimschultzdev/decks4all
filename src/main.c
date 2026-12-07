@@ -54,6 +54,15 @@ static float  g_inv[4];
 static SDL_Joystick *g_joy;
 static SDL_GameController *g_gc;          /* desktop: any standard gamepad, by position */
 static int g_desktop;                      /* not started by the PortMaster launcher */
+static int g_pad_native;                   /* raw joystick indices (ROCKNIX map / pad.conf) */
+static int pad_native(void) {
+    const char *p = getenv("OD2_PAD");
+    if (p && !strcmp(p, "native")) return 1;
+    if (p && !strcmp(p, "gc")) return 0;
+    static const char *K[] = { "OD2_BTN_EAST", "OD2_BTN_SOUTH", "OD2_BTN_NORTH", "OD2_BTN_WEST", "OD2_BTN_START", "OD2_BTN_SELECT" };
+    for (size_t i = 0; i < sizeof K / sizeof K[0]; i++) if (getenv(K[i]) && *getenv(K[i])) return 1;
+    return 0;
+}
 
 static void pad_config(void) {
     for (int i = 0; i < 64; i++) g_map[i] = -1;
@@ -109,7 +118,30 @@ static void load_to(int k) {
     ui_toast("DECK %c: %s", 'A' + k, e->title);
 }
 
+/* re-sort the folder, keeping the highlighted entry under the cursor */
+static void browser_sort(int mode) {
+    char keep[1024] = "";
+    if (g_lib.n > 0 && g_ui.sel >= 0 && g_ui.sel < g_lib.n) snprintf(keep, sizeof keep, "%s", g_lib.e[g_ui.sel].path);
+    g_set.sort = mode;
+    library_sort(mode);
+    for (int i = 0; i < g_lib.n; i++) if (!strcmp(g_lib.e[i].path, keep)) { g_ui.sel = i; break; }
+}
+
+/* sorts by analysis results (BPM, length) settle once the folder is analysed */
+static void browser_resort_when_analysed(void) {
+    static int was_done = 1;
+    int done = atomic_load(&g_lib.done);
+    if (done && !was_done && (g_set.sort == SORT_BPM || g_set.sort == SORT_BPM_DESC || g_set.sort == SORT_LENGTH)) browser_sort(g_set.sort);
+    was_done = done;
+}
+
 static void browser_press(int b) {
+    if (g_held[B_SELECT] && (b == B_UP || b == B_DOWN)) {
+        browser_sort((g_set.sort + (b == B_DOWN ? 1 : NSORT - 1)) % NSORT);
+        ui_toast("SORT: %s", SORT_NAMES[g_set.sort]);
+        settings_save();
+        return;
+    }
     switch (b) {
     case B_RIGHT: if (g_lib.n > 0 && g_lib.e[g_ui.sel].kind != LIB_TRACK) load_to(0); break;
     case B_LEFT:
@@ -202,9 +234,20 @@ static void settings_close(void) {
     }
 }
 
+static void gain_menu_press(int b) {
+    switch (b) {
+    case B_UP:    g_ui.sub_sel = (g_ui.sub_sel + NGAINROWS - 1) % NGAINROWS; break;
+    case B_DOWN:  g_ui.sub_sel = (g_ui.sub_sel + 1) % NGAINROWS; break;
+    case B_LEFT:  gain_row_change(g_ui.sub_sel, -1); break;
+    case B_RIGHT: case B_A: gain_row_change(g_ui.sub_sel, +1); break;
+    case B_B: case B_START: g_ui.sub = 0; settings_save(); break;
+    }
+}
+
 static void settings_press(int b) {
     if (g_ui.sub == 1) { mapping_menu_press(b); return; }
     if (g_ui.sub == 2) { audio_menu_press(b); return; }
+    if (g_ui.sub == 4) { gain_menu_press(b); return; }
     if (g_ui.sub == 3) {                               /* credits: scroll, back */
         if (b == B_UP && g_ui.sub_scroll > 0) g_ui.sub_scroll--;
         else if (b == B_DOWN) g_ui.sub_scroll++;       /* clamped when drawn */
@@ -423,10 +466,11 @@ static void continuous(float dt) {
             for (int b = B_UP; b <= B_RIGHT; b++)
                 if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
                     g_repeat_at[b] = now;
-                    int n = g_ui.sub == 1 ? NACT : NAUDIO;
+                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : NAUDIO;
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
                     else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
+                    else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                 }
     } else if (g_ui.settings) {
         for (int b = B_UP; b <= B_RIGHT; b++)
@@ -437,7 +481,7 @@ static void continuous(float dt) {
             }
     } else if (g_ui.browser) {
         for (int b = B_UP; b <= B_DOWN; b++)
-            if (g_held[b] && now - g_down_at[b] > 300 && now - g_repeat_at[b] > 55) {
+            if (g_held[b] && !g_held[B_SELECT] && now - g_down_at[b] > 300 && now - g_repeat_at[b] > 55) {
                 g_repeat_at[b] = now; g_ui.sel += b == B_UP ? -1 : 1;
             }
         if (g_ui.sel < 0) g_ui.sel = 0;
@@ -592,6 +636,7 @@ static void run_cmd(const char *c) {
         else if (IS("killhi")) d->eq_kill[0] = (int)v;
         else if (IS("killmid")) d->eq_kill[1] = (int)v;
         else if (IS("killlow")) d->eq_kill[2] = (int)v;
+        else if (IS("gain")) deck_trim(d, (float)v);
     } else if (IS("xfade")) g_eng.xfade = (float)v;
     else if (IS("browser")) g_ui.browser = (int)v;
     else if (IS("select")) g_ui.select_held = (int)v;
@@ -599,7 +644,9 @@ static void run_cmd(const char *c) {
     else if (IS("sel")) g_ui.sel = (int)v;
     else if (IS("settings")) { if (!v && g_ui.settings) settings_close(); else g_ui.settings = (int)v; }
     else if (IS("waitlib")) { for (int i = 0; i < 1500 && !atomic_load(&g_lib.done); i++) SDL_Delay(20); }
-    else if (IS("bpmrange")) { g_set.bpm_range = (int)v; atomic_store(&g_bpm_lo, v > 0 ? 50 + 10 * (int)v : 0); g_ui.reanalyse = 1; }
+    else if (IS("bpmrange")) { folder_range_set(g_lib.root, (int)v); g_ui.reanalyse = 1; }
+    else if (IS("sort")) browser_sort((int)v);
+    else if (IS("played")) { for (int i = 0, c = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && c++ == (int)v) library_mark_played(g_lib.e[i].path); }
     else if (IS("setsel")) g_ui.set_sel = (int)v;
     else if (IS("xcurve")) { g_set.xcurve = (int)v; g_eng.xcurve = (int)v; }
     else if (IS("pq")) { g_set.play_quant = (int)v; g_eng.play_quant = (int)v; }
@@ -619,11 +666,19 @@ static void run_cmd(const char *c) {
     else if (IS("cuelvl")) { g_set.cue_level = (int)v; g_eng.cue_level = v / 100.f; }
     else if (IS("mono")) { g_set.master_mono = (int)v; g_eng.master_mono = (int)v; }
     else if (IS("subsel")) g_ui.sub_sel = (int)v;
+    else if (IS("sub")) { g_ui.sub = (int)v; g_ui.sub_sel = 0; }
     else if (!strncmp(c, "midi=", 5)) {               /* midi=90 24 64: raw bytes in hex */
         uint8_t mb[64]; int mn = 0; const char *p = c + 5;
         while (*p && mn < 64) { char *e2; long x = strtol(p, &e2, 16); if (e2 == p) break; mb[mn++] = (uint8_t)x; p = e2; while (*p == ' ' || *p == '_') p++; }
         mapping_midi_inject(mb, mn);
     }
+    else if (IS("autogain")) { g_set.ag_on = (int)v; g_eng.ag_on = (int)v; }
+    else if (IS("mautogain")) { g_set.mg_on = (int)v; g_eng.mg_on = (int)v; }
+    else if (IS("mgain")) master_manual((float)v);
+    else if (IS("master")) od2_log("master: short-term %.2f LUFS (before gain), auto %+.2f dB, manual %+.2f dB", g_eng.mg_lufs, g_eng.mg_auto, g_eng.master_db);
+    else if (IS("gains")) od2_log("gains: A auto %+.2f total %+.2f (lufs %.2f loud %.2f ok %d) | B auto %+.2f total %+.2f (lufs %.2f loud %.2f ok %d)",
+        g_eng.deck[0].ag_ui, g_eng.deck[0].gain_ui, g_eng.deck[0].track ? g_eng.deck[0].track->lufs : 0, g_eng.deck[0].track ? g_eng.deck[0].track->lufs_loud : 0, g_eng.deck[0].track ? atomic_load(&g_eng.deck[0].track->loud_ok) : 0,
+        g_eng.deck[1].ag_ui, g_eng.deck[1].gain_ui, g_eng.deck[1].track ? g_eng.deck[1].track->lufs : 0, g_eng.deck[1].track ? g_eng.deck[1].track->lufs_loud : 0, g_eng.deck[1].track ? atomic_load(&g_eng.deck[1].track->loud_ok) : 0);
     else if (IS("vols")) od2_log("vols: A %.3f B %.3f xfade %.3f midi_fx %.2f %.2f", g_eng.deck[0].volume, g_eng.deck[1].volume, g_eng.xfade, g_midi_fx[0], g_midi_fx[1]);
     else if (IS("fxstate")) od2_log("fxstate: A up %.2f dn %.2f lock %d/%d | B up %.2f dn %.2f lock %d/%d",
         g_eng.deck[0].fx_amt[0], g_eng.deck[0].fx_amt[1], g_ui.fx_lock[0][0], g_ui.fx_lock[0][1],
@@ -669,6 +724,41 @@ static void run_cmd(const char *c) {
     const char *m = deck_message(); if (m) { od2_log("msg: %s", m); ui_toast("%s", m); }
 }
 
+/* per-folder data (BPM ranges, played marks); a 1.0 global BPM range becomes the music folder's */
+static void library_setup(void) {
+    library_data_dir(g_data);
+    if (g_set.bpm_range && !folder_range(g_music, NULL, 0)) folder_range_set(g_music, g_set.bpm_range);
+    g_set.bpm_range = 0;
+}
+
+/* the manual deck GAIN, remembered per track: written 1 s after the last change */
+static void gain_persist(void) {
+    static const Track *t0[2]; static float saved[2], last[2]; static double changed_at[2];
+    if (g_eng.ag_trim_mode != TRIM_PER_TRACK) return;
+    double now = now_seconds();
+    for (int k = 0; k < 2; k++) {
+        Deck *d = &g_eng.deck[k];
+        if (d->track != t0[k]) { t0[k] = d->track; saved[k] = last[k] = d->trim_db; continue; }
+        if (!d->track) continue;
+        if (d->trim_db != last[k]) { last[k] = d->trim_db; changed_at[k] = now; }
+        if (last[k] != saved[k] && now - changed_at[k] > 1.0) { gain_override_save(g_cache, d->track->path, last[k]); saved[k] = last[k]; }
+    }
+}
+
+/* played this set: 30 s on the master (deck playing, fader and crossfader open) */
+static void played_update(float dt) {
+    static const Track *seen[2]; static float aired[2]; static int marked[2];
+    float pa, pb; xfade_gains(g_eng.xcurve, g_eng.xfade, &pa, &pb);
+    for (int k = 0; k < 2; k++) {
+        Deck *d = &g_eng.deck[k];
+        if (d->track != seen[k]) { seen[k] = d->track; aired[k] = 0; marked[k] = 0; }
+        if (!d->track || marked[k] || !d->playing) continue;
+        if (d->volume * d->volume * (k ? pb : pa) < 0.1f) continue;
+        aired[k] += dt;
+        if (aired[k] >= 30) { marked[k] = 1; library_mark_played(d->track->path); }
+    }
+}
+
 static int run_test(void) {
     SDL_Init(0);
     { int w = 720, h = 720; env_res(&w, &h); screen_pick(w, h); }
@@ -677,6 +767,7 @@ static int run_test(void) {
     load_settings();
     if (getenv("OD2_SKIN")) { g_set.skin = envi("OD2_SKIN", 0); ui_apply_skin(g_set.skin); }
     mapping_load(g_data);
+    library_setup();
     library_open(g_music, g_cache, g_eng.rate);
     if (envi("OD2_WAIT_LIBRARY", 0)) while (!atomic_load(&g_lib.done)) SDL_Delay(50);
     const char *la = getenv("OD2_LOAD_A"), *lb = getenv("OD2_LOAD_B");
@@ -731,6 +822,7 @@ static int run_test(void) {
         frames_out += 512;
         t += 512.0 / g_eng.rate;
         if (g_fake_on) continuous((float)(512.0 / g_eng.rate));   /* stick tests: run the stick handling */
+        played_update((float)(512.0 / g_eng.rate));
         if (t >= next_log) {
             next_log += 1;
             Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
@@ -794,8 +886,16 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_RENDER_BATCHING, "1");
     SDL_SetHint(SDL_HINT_VIDEO_DOUBLE_BUFFER, "1");
+    /* Pad: on ROCKNIX the launcher passes the firmware's own button map
+     * (OD2_BTN_*), read natively. Everywhere else (Knulli, muOS, ArkOS,
+     * AmberELEC, CrossMix, ... and desktops) the pad is opened as an SDL game
+     * controller with PortMaster's mapping for the device
+     * (SDL_GAMECONTROLLERCONFIG), which names buttons by POSITION -- so the
+     * layout is right on the first try on any handheld PortMaster knows.
+     * OD2_PAD=native / gc in pad.conf forces one or the other. */
+    g_pad_native = pad_native();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS
-                 | (g_desktop ? SDL_INIT_GAMECONTROLLER : 0)) != 0) {
+                 | (g_pad_native ? 0 : SDL_INIT_GAMECONTROLLER)) != 0) {
         od2_log("SDL_Init: %s", SDL_GetError()); return 1;
     }
     setup_paths(arg_music);
@@ -806,6 +906,7 @@ int main(int argc, char **argv) {
     load_settings();
     mapping_load(g_data);
     if (audio_ok && (g_set.out_mode != OUT_STEREO || g_set.out_dev[0] || g_set.cue_dev[0])) audio_apply_routing();
+    library_setup();
     library_open(g_music, g_cache, g_eng.rate);
 
     int pw = 720, ph = 720;                         /* physical screen (handheld) / window (desktop) */
@@ -836,16 +937,21 @@ int main(int argc, char **argv) {
     if (g_desktop) SDL_SetWindowMinimumSize(win, 360, 300);
     if (ui_init(r) != 0) { od2_log("ui init failed"); return 1; }
 
-    if (g_desktop) {
+    if (!g_pad_native) {
         for (int i = 0; i < SDL_NumJoysticks() && !g_gc; i++)
             if (SDL_IsGameController(i)) g_gc = SDL_GameControllerOpen(i);
-        if (g_gc) od2_log("pad: %s (standard gamepad)", SDL_GameControllerName(g_gc));
+        if (g_gc) {
+            char *m = SDL_GameControllerMapping(g_gc);
+            od2_log("pad: %s (game controller, by position)  mapping: %s", SDL_GameControllerName(g_gc), m ? m : "?");
+            SDL_free(m);
+        }
     }
     if (!g_gc && SDL_NumJoysticks() > 0) {
         g_joy = SDL_JoystickOpen(0);
-        if (g_joy) od2_log("pad: %s, %d buttons, %d axes, %d hats", SDL_JoystickName(g_joy),
-                           SDL_JoystickNumButtons(g_joy), SDL_JoystickNumAxes(g_joy), SDL_JoystickNumHats(g_joy));
-    } else od2_log("pad: none found");
+        if (g_joy) od2_log("pad: %s, %d buttons, %d axes, %d hats (native%s)", SDL_JoystickName(g_joy),
+                           SDL_JoystickNumButtons(g_joy), SDL_JoystickNumAxes(g_joy), SDL_JoystickNumHats(g_joy),
+                           g_pad_native ? ", firmware map" : ", no SDL mapping: default indices -- see pad.conf");
+    } else if (!g_gc) od2_log("pad: none found");
     g_ui.show_pad_debug = envi("OD2_PAD_DEBUG", 0);
     g_ui.kb_hints = g_desktop && !g_gc && !g_joy;  /* a computer with no gamepad: key names */
     if (!audio_ok) ui_toast("NO AUDIO DEVICE -- check log.txt");
@@ -921,7 +1027,7 @@ int main(int argc, char **argv) {
                 break;
             }
             case SDL_CONTROLLERDEVICEADDED:
-                if (g_desktop && !g_gc) {
+                if (!g_pad_native && !g_gc) {
                     g_gc = SDL_GameControllerOpen(e.cdevice.which);
                     if (g_gc) { if (g_joy) { SDL_JoystickClose(g_joy); g_joy = NULL; } ui_toast("Gamepad: %s", SDL_GameControllerName(g_gc)); }
                 }
@@ -976,6 +1082,9 @@ int main(int argc, char **argv) {
         float dt = (float)(now - last); last = now;
         if (dt > 0.1f) dt = 0.1f;
         continuous(dt);
+        played_update(dt);
+        gain_persist();
+        browser_resort_when_analysed();
         if (mapping_midi_poll() > 0) g_last_input = now_seconds();
         apply_pending_cues();
         editor_poll();

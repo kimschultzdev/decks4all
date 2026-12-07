@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.1
+- **Beat 1 is beat 1.** Tracks that start right on the kick no longer get a
+  grid that starts on beat 2.
+- **Whole-number BPM first.** When the analysis lands between whole numbers,
+  nearby whole tempos (and their halves / doubles) are tried; one is taken
+  only if the grid stays locked to the kicks over the whole track.
+- **Fast tracks, half-time readings.** 88-116 BPM readings of 176-232 BPM
+  tracks (hardcore, frenchcore, D&B, breakcore) are doubled when the drums
+  say so; 128 house with an off-beat kick stays 128.
+- **BPM range per folder.** Settings > BPM range sets it for the folder on
+  screen; sub-folders follow unless they have their own.
+- **Key detection.** Every track gets a key, shown as Camelot and note name
+  (8A · A min) in the browser and on the deck. Tags (Mixed In Key, rekordbox,
+  Traktor) are shown first when present, or always the detected key
+  (Settings > Key shown).
+- **Auto-gain.** Each track's loudness (ITU BS.1770, its loudest 30 % by
+  default) sets a fixed gain to the target (-14 LUFS by default): loud
+  masters are turned down, quiet ones lifted only a little and never past
+  their peak. Nothing reacts live, so it cannot pump.
+- **GAIN per deck** (manual, remembered per track) with a GAIN meter next to
+  the EQ, mappable to pad buttons or a MIDI knob (not mapped by default).
+- **Master gain**, manual and automatic (a slow, gated leveler), and a
+  tunable soft limiter. Settings > Gain & loudness has every setting and a
+  live readout.
+- **Grid editor plays in the headphones** when a headphone output exists.
+- **Browser:** sorting (SELECT + UP / DOWN: name, title, artist, BPM, key,
+  length, not played first) and played-this-set marks (a tick and the play
+  order, after 30 s on the master; kept across restarts for 8 h).
+- **Two new skins:** SKY GLASS (glossy glass, sky and bubbles) and DESKTOP 95
+  (grey 3D panels on a teal desk). Every skin's waveform now uses three
+  clearly different colours for low / mid / high.
+- **Other handhelds:** away from ROCKNIX the pad is read through PortMaster's
+  controller mapping for the device, by position, so buttons are right on
+  the first try on Knulli, muOS, ArkOS, AmberELEC, CrossMix and others.
+- The analysis cache version went up: every track is analysed once more, in
+  the background. Hand-edited grids are kept.
+
 ## 1.0
 - **Stick + SELECT tricks:** FX lock (stick up / down + SELECT holds that
   FX, the same again releases it; up and down lock independently, so the

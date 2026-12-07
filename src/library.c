@@ -13,6 +13,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include "plat.h"
 
 Library g_lib;
@@ -88,7 +89,7 @@ void library_note(const char *path, const AnalysisResult *r) {
     SDL_LockMutex(g_lib.mu);
     for (int i = 0; i < g_lib.n; i++) {
         if (!strcmp(g_lib.e[i].path, path)) {
-            g_lib.e[i].bpm = r->bpm; g_lib.e[i].duration = r->duration;
+            g_lib.e[i].bpm = r->bpm; g_lib.e[i].duration = r->duration; g_lib.e[i].key_det = r->key;
             g_lib.e[i].state = r->bpm > 0 ? 1 : -1;
             g_lib.e[i].user_grid = r->user_grid;
         }
@@ -107,16 +108,28 @@ void library_set_grid(const char *path, double bpm, int user_grid) {
     SDL_UnlockMutex(g_lib.mu);
 }
 
+/* Background analysis. The browser may re-sort g_lib.e at any time (under
+ * the mutex), so the worker never keeps an index: each round it picks the
+ * first pending track under the mutex, copies its path and marks it busy. */
 static int worker(void *p) {
     (void)p;
     plat_lower_thread(15);
-    for (int i = 0; i < g_lib.n && !atomic_load(&g_lib.stop); i++) {
-        if (g_lib.e[i].kind != LIB_TRACK || g_lib.e[i].state != 0) continue;
+    while (!atomic_load(&g_lib.stop)) {
+        char path[1024], rel[512]; int found = 0;
+        SDL_LockMutex(g_lib.mu);
+        for (int i = 0; i < g_lib.n; i++)
+            if (g_lib.e[i].kind == LIB_TRACK && g_lib.e[i].state == 0) {
+                snprintf(path, sizeof path, "%s", g_lib.e[i].path); snprintf(rel, sizeof rel, "%s", g_lib.e[i].rel);
+                g_lib.e[i].state = 2; found = 1; break;               /* 2: being analysed (drawn as pending) */
+            }
+        SDL_UnlockMutex(g_lib.mu);
+        if (!found) break;
         while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(200);
         if (atomic_load(&g_lib.stop)) break;
         double t0 = now_seconds();
-        Decoder *dec = decoder_open(g_lib.e[i].path, g_lib.rate);
-        if (!dec) { g_lib.e[i].state = -1; continue; }
+        AnalysisResult r; memset(&r, 0, sizeof r);
+        Decoder *dec = decoder_open(path, g_lib.rate);
+        if (!dec) { library_note(path, &r); continue; }
         Analyzer *an = analyzer_new(g_lib.rate, NULL);
         int16_t buf[4096 * 2];
         int n, aborted = 0;
@@ -128,12 +141,11 @@ static int worker(void *p) {
         }
         decoder_close(dec);
         if (!aborted) {
-            AnalysisResult r;
             int ok = analyzer_finish(an, &r) == 0;
-            if (ok) cache_save(g_lib.cache, g_lib.e[i].path, &r);
+            if (ok) cache_save(g_lib.cache, path, &r);
             if (!ok) r.bpm = 0;
-            library_note(g_lib.e[i].path, &r);
-            od2_log("library: %s -> %.2f BPM (%.1f s)", g_lib.e[i].rel, r.bpm, now_seconds() - t0);
+            library_note(path, &r);
+            od2_log("library: %s -> %.2f BPM (%.1f s)", rel, r.bpm, now_seconds() - t0);
             free(r.wave);
         }
         analyzer_free(an);
@@ -142,12 +154,173 @@ static int worker(void *p) {
     return 0;
 }
 
+/* ---- sorting -------------------------------------------------------------------- */
+const char *SORT_NAMES[NSORT] = { "FILE NAME", "TITLE", "ARTIST", "BPM LOW-HIGH", "BPM HIGH-LOW", "KEY (CAMELOT)", "LENGTH", "NOT PLAYED FIRST" };
+
+static int g_sort_mode;
+static int cmp_sorted(const void *a, const void *b) {
+    const LibEntry *x = a, *y = b;
+    int kx = x->kind == LIB_UP ? 0 : x->kind == LIB_DIR ? 1 : 2, ky = y->kind == LIB_UP ? 0 : y->kind == LIB_DIR ? 1 : 2;
+    if (kx != ky) return kx - ky;
+    if (kx == 2) {
+        int c = 0;
+        int ax = x->state == 1, ay = y->state == 1;                   /* not analysed yet: at the end */
+        switch (g_sort_mode) {
+        case SORT_TITLE:  c = strcasecmp(x->title, y->title); break;
+        case SORT_ARTIST: c = strcasecmp(x->artist, y->artist); if (!c) c = strcasecmp(x->title, y->title); break;
+        case SORT_BPM: case SORT_BPM_DESC:
+            if (ax != ay) return ay - ax;
+            c = x->bpm < y->bpm ? -1 : x->bpm > y->bpm;
+            if (g_sort_mode == SORT_BPM_DESC) c = -c;
+            break;
+        case SORT_KEY: {
+            int a = key_resolve(x->key, x->key_det), b = key_resolve(y->key, y->key_det);
+            int ca = a < 0 ? 999 : key_camelot(a) * 2 + (a < 12), cb = b < 0 ? 999 : key_camelot(b) * 2 + (b < 12);
+            c = ca - cb; break;
+        }
+        case SORT_LENGTH:
+            if ((x->duration > 0) != (y->duration > 0)) return (y->duration > 0) - (x->duration > 0);
+            c = x->duration < y->duration ? -1 : x->duration > y->duration; break;
+        case SORT_UNPLAYED: c = (library_played(x->path) > 0) - (library_played(y->path) > 0); break;
+        }
+        if (c) return c;
+    }
+    return strcasecmp(x->rel, y->rel);
+}
+
+void library_sort(int mode) {
+    if (!g_lib.mu || g_lib.n < 2) return;
+    SDL_LockMutex(g_lib.mu);
+    g_sort_mode = mode < 0 || mode >= NSORT ? 0 : mode;
+    qsort(g_lib.e, g_lib.n, sizeof(LibEntry), cmp_sorted);
+    SDL_UnlockMutex(g_lib.mu);
+}
+
+/* ---- per-folder BPM range --------------------------------------------------------
+ * data/folder_bpm_ranges.conf: "<range index> <folder>" per line. A folder
+ * without its own range takes its nearest parent's, else AUTO. */
+#define MAX_FR 256
+static struct { char dir[1024]; int k; } g_fr[MAX_FR];
+static int g_nfr;
+static char g_ldata[1024];
+
+static void norm_dir(const char *d, char *o, size_t n) {
+    snprintf(o, n, "%s", d);
+    size_t l = strlen(o);
+    while (l > 1 && (o[l - 1] == '/' || o[l - 1] == '\\') && !(l == 3 && o[1] == ':')) o[--l] = 0;
+}
+
+int folder_range(const char *dir, char *from, size_t n) {
+    char d[1024]; norm_dir(dir, d, sizeof d);
+    if (from && n) from[0] = 0;
+    for (int depth = 0; d[0] && depth < 64; depth++) {
+        for (int i = 0; i < g_nfr; i++)
+            if (!strcmp(g_fr[i].dir, d)) {
+                if (from && depth) { const char *b = strrchr(d, '/'); snprintf(from, n, "%s", b && b[1] ? b + 1 : d); }
+                return g_fr[i].k;
+            }
+        char up[1024]; library_parent(d, up, sizeof up);
+        if (!strcmp(up, d)) break;
+        snprintf(d, sizeof d, "%s", up);
+    }
+    return 0;
+}
+
+static void fr_save(void) {
+    char p[1100], t[1200]; snprintf(p, sizeof p, "%s/folder_bpm_ranges.conf", g_ldata); snprintf(t, sizeof t, "%s.tmp", p);
+    FILE *f = fopen(t, "w"); if (!f) return;
+    fprintf(f, "# decks4all: BPM range per folder (sub-folders follow). 0 AUTO, k = %d+10k .. 2x that BPM\n", 50);
+    for (int i = 0; i < g_nfr; i++) fprintf(f, "%d %s\n", g_fr[i].k, g_fr[i].dir);
+    if (fclose(f) == 0) plat_replace_file(t, p); else remove(t);
+}
+
+void folder_range_set(const char *dir, int k) {
+    char d[1024]; norm_dir(dir, d, sizeof d);
+    int i = 0; while (i < g_nfr && strcmp(g_fr[i].dir, d)) i++;
+    if (i == g_nfr) { if (g_nfr == MAX_FR) return; g_nfr++; snprintf(g_fr[i].dir, sizeof g_fr[i].dir, "%s", d); }
+    g_fr[i].k = k;
+    /* a folder set back to what its parent gives needs no line of its own */
+    char up[1024]; library_parent(d, up, sizeof up);
+    int saved = g_fr[i].k; g_fr[i].dir[0] = 1;                     /* hide it while asking the parent */
+    int inherited = up[0] && strcmp(up, d) ? folder_range(up, NULL, 0) : 0;
+    snprintf(g_fr[i].dir, sizeof g_fr[i].dir, "%s", d); g_fr[i].k = saved;
+    if (inherited == k) { g_fr[i] = g_fr[--g_nfr]; }
+    fr_save();
+}
+
+/* ---- played this set ------------------------------------------------------------
+ * A track counts as played once it has been on the master (fader and
+ * crossfader open, deck playing) for 30 s. Kept in data/played_this_set.txt,
+ * so a restart in the middle of a set keeps the marks; marks older than 8 h
+ * are dropped when the app starts (a new set). */
+#define MAX_PL 2048
+static struct { char path[1024]; long when; } *g_pl;
+static int g_npl;
+
+int library_played(const char *path) {
+    for (int i = g_npl - 1; i >= 0; i--) if (!strcmp(g_pl[i].path, path)) return i + 1;
+    return 0;
+}
+int library_played_count(void) { return g_npl; }
+
+static void pl_save(void) {
+    char p[1100]; snprintf(p, sizeof p, "%s/played_this_set.txt", g_ldata);
+    FILE *f = fopen(p, "w"); if (!f) return;
+    for (int i = 0; i < g_npl; i++) fprintf(f, "%ld %s\n", g_pl[i].when, g_pl[i].path);
+    fclose(f);
+}
+
+void library_mark_played(const char *path) {
+    if (!path[0] || library_played(path) || g_npl >= MAX_PL) return;
+    snprintf(g_pl[g_npl].path, sizeof g_pl[g_npl].path, "%s", path);
+    g_pl[g_npl].when = (long)time(NULL); g_npl++;
+    pl_save();
+}
+
+void library_clear_played(void) { g_npl = 0; pl_save(); }
+
+void library_data_dir(const char *data) {
+    snprintf(g_ldata, sizeof g_ldata, "%s", data);
+    if (!g_pl) g_pl = calloc(MAX_PL, sizeof *g_pl);
+    char p[1100], line[1200];
+    snprintf(p, sizeof p, "%s/folder_bpm_ranges.conf", data);
+    FILE *f = fopen(p, "r"); g_nfr = 0;
+    if (f) {
+        while (fgets(line, sizeof line, f) && g_nfr < MAX_FR) {
+            line[strcspn(line, "\r\n")] = 0;
+            int k; char *sp = strchr(line, ' ');
+            if (line[0] == '#' || !sp || sscanf(line, "%d", &k) != 1 || k < 0 || k >= NBPMRANGES) continue;
+            norm_dir(sp + 1, g_fr[g_nfr].dir, sizeof g_fr[g_nfr].dir); g_fr[g_nfr].k = k; g_nfr++;
+        }
+        fclose(f);
+    }
+    snprintf(p, sizeof p, "%s/played_this_set.txt", data);
+    f = fopen(p, "r"); g_npl = 0;
+    long now = (long)time(NULL), last = 0;
+    if (f) {
+        while (fgets(line, sizeof line, f) && g_npl < MAX_PL) {
+            line[strcspn(line, "\r\n")] = 0;
+            long w; char *sp = strchr(line, ' ');
+            if (!sp || sscanf(line, "%ld", &w) != 1) continue;
+            snprintf(g_pl[g_npl].path, sizeof g_pl[g_npl].path, "%s", sp + 1); g_pl[g_npl].when = w; g_npl++;
+            if (w > last) last = w;
+        }
+        fclose(f);
+    }
+    if (g_npl && now - last > 8 * 3600) { od2_log("played: last set ended %.1f h ago -- starting a new one", (now - last) / 3600.0); g_npl = 0; pl_save(); }
+    else if (g_npl) od2_log("played: %d tracks already played in this set", g_npl);
+}
+
 void library_open(const char *root, const char *cache, int rate) {
     snprintf(g_lib.root, sizeof g_lib.root, "%s", root);
     snprintf(g_lib.cache, sizeof g_lib.cache, "%s", cache);
     g_lib.rate = rate;
     g_lib.mu = SDL_CreateMutex();
     g_lib.ntracks = g_lib.ndirs = 0;
+    /* the folder's BPM range decides which analysis results are valid here */
+    int k = folder_range(root, NULL, 0);
+    g_set.bpm_range = k;
+    atomic_store(&g_bpm_lo, k ? 50 + 10 * k : 0);
     scan(root);
     if (g_lib.n) qsort(g_lib.e, g_lib.n, sizeof(LibEntry), cmp_entry);
     int cached = 0;
@@ -156,12 +329,16 @@ void library_open(const char *root, const char *cache, int rate) {
         if (e->kind != LIB_TRACK) continue;
         read_tags(e->path, e->title, sizeof e->title, e->artist, sizeof e->artist, e->key, sizeof e->key);
         AnalysisResult r;
+        e->key_det = -1;
         if (cache_load(cache, e->path, &r) == 0) {
+            e->key_det = r.key;
             e->bpm = r.bpm; e->duration = r.duration; e->state = r.bpm > 0 ? 1 : -1; e->user_grid = r.user_grid;
             free(r.wave); cached++;
         }
     }
-    od2_log("library: %s: %d folders, %d tracks (%d already analysed)", root[0] ? root : "(drives)", g_lib.ndirs, g_lib.ntracks, cached);
+    if (g_set.sort) library_sort(g_set.sort);
+    od2_log("library: %s: %d folders, %d tracks (%d already analysed)%s", root[0] ? root : "(drives)", g_lib.ndirs, g_lib.ntracks, cached,
+            k ? "  [folder BPM range set]" : "");
     g_lib.worker = SDL_CreateThread(worker, "od2-library", NULL);
 }
 

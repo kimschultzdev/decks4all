@@ -24,6 +24,8 @@ int main(int argc,char**argv){
     char t[256],ar[256],k[16]; read_tags(argv[i],t,256,ar,256,k,16);
     printf("%-44.44s %7.3f BPM  beats %4d  first %.4fs  start %.4fs  cue %.4fs  dur %.2fs conf %.2f gain %.2f  [%.2fs]\n",
        t, r.bpm, beats, r.first_beat, r.audio_start, r.default_cue, r.duration, r.confidence, r.wave_gain, now_seconds()-t0);
+    if(getenv("KEY")){ char kn[32]; key_name(r.key,kn,32); printf("   KEY %-14s conf %.3f  tag [%s]\n", r.key>=0?kn:"?", r.key_conf, k); }
+    if(getenv("LOUD")) printf("   LUFS int %6.2f  loud %6.2f  peak %6.2f dBFS\n", r.lufs, r.lufs_loud, r.peak_db);
     free(r.wave); analyzer_free(a);
   }
 }

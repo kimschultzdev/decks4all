@@ -537,6 +537,126 @@ void xfade_gains(int c, float x, float *a, float *b) {
 
 /* ---- the whole signal path --------------------------------------------- */
 
+/* ---- auto-gain -------------------------------------------------------------
+ * A static level per track, from the loudness the analyser measured: target
+ * minus the track's loudness (its loud parts by default), cut as far as
+ * needed (to max cut), lifted only a little (max boost) and never past the
+ * track's own sample peak (-1 dBFS), so boosting cannot add clipping.
+ * Nothing is measured live: the value is fixed per track, so the level can
+ * never pump or "react" during a set. */
+float autogain_db(const Track *t) {
+    if (!g_eng.ag_on || !t || atomic_load_explicit(&t->loud_ok, memory_order_acquire) != 1) return 0;
+    int m = g_eng.ag_mode;
+    float L = m == AGM_WHOLE || m < 0 || m >= NAGM ? t->lufs : t->lufs_top[m - AGM_TOP50];
+    float g = g_eng.ag_target - L;
+    if (g > g_eng.ag_boost) g = g_eng.ag_boost;
+    if (g > 0) { float room = -1.f - t->peak_db; if (room < 0) room = 0; if (g > room) g = room; }
+    if (g < -g_eng.ag_cut) g = -g_eng.ag_cut;
+    return g;
+}
+
+void deck_trim(Deck *d, float db) {
+    d->trim_db = db < -12 ? -12 : db > 12 ? 12 : db;
+}
+
+void master_manual(float db) {
+    if (db < -12) db = -12; if (db > 6) db = 6;
+    g_eng.master_db = db;
+    g_eng.master_gain = powf(10.f, db * 0.05f);
+}
+
+/* ---- master stage -------------------------------------------------------------
+ * The summed decks -> manual + auto master gain -> soft limiter.
+ * Master auto-gain is a slow leveler on the 3 s short-term loudness
+ * (BS.1770 K-weighted) of the sum BEFORE the master gain, so it never chases
+ * itself: it moves only when the music is near the target (within 8 LU), so
+ * breakdowns, quiet intros and silence hold the gain where it is; a dead band
+ * of 1 LU keeps it still in normal playing, and it moves at a fixed slow rate
+ * (cuts twice as fast as lifts), so it can never pump or jump. */
+static inline float bq2(Biquad2 *q, float x) {
+    float y = q->b0 * x + q->z1;
+    q->z1 = q->b1 * x - q->a1 * y + q->z2;
+    q->z2 = q->b2 * x - q->a2 * y;
+    return y;
+}
+
+static void master_kw_init(void) {
+    double rate = g_eng.rate;
+    double f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+    double K = tan(M_PI * f0 / rate), Vh = pow(10, G / 20), Vb = pow(Vh, 0.4996667741545416), a0 = 1 + K / Q + K * K;
+    Biquad2 sh = { (float)((Vh + Vb * K / Q + K * K) / a0), (float)(2 * (K * K - Vh) / a0), (float)((Vh - Vb * K / Q + K * K) / a0),
+                   (float)(2 * (K * K - 1) / a0), (float)((1 - K / Q + K * K) / a0), 0, 0 };
+    f0 = 38.13547087602444; Q = 0.5003270373238773; K = tan(M_PI * f0 / rate); a0 = 1 + K / Q + K * K;
+    Biquad2 hp = { 1, -2, 1, (float)(2 * (K * K - 1) / a0), (float)((1 - K / Q + K * K) / a0), 0, 0 };
+    for (int c = 0; c < 2; c++) { g_eng.mg_kw[c][0] = sh; g_eng.mg_kw[c][1] = hp; }
+    g_eng.mg_acc = 0; g_eng.mg_n = 0; g_eng.mg_ri = g_eng.mg_rn = 0;
+}
+
+static void master_stage(float *o, int n, int any_playing) {
+    /* measure (every sample; ~10 float ops) */
+    int blk = g_eng.rate / 10;
+    for (int i = 0; i < n; i++) {
+        float l = bq2(&g_eng.mg_kw[0][1], bq2(&g_eng.mg_kw[0][0], o[2 * i]));
+        float r = bq2(&g_eng.mg_kw[1][1], bq2(&g_eng.mg_kw[1][0], o[2 * i + 1]));
+        g_eng.mg_acc += l * l + r * r;
+        if (++g_eng.mg_n >= blk) {
+            g_eng.mg_ring[g_eng.mg_ri] = (float)(g_eng.mg_acc / g_eng.mg_n);
+            g_eng.mg_ri = (g_eng.mg_ri + 1) % 30; if (g_eng.mg_rn < 30) g_eng.mg_rn++;
+            g_eng.mg_acc = 0; g_eng.mg_n = 0;
+            float z = 0; for (int k = 0; k < g_eng.mg_rn; k++) z += g_eng.mg_ring[k];
+            z /= g_eng.mg_rn > 0 ? g_eng.mg_rn : 1;
+            float L = z > 1e-10f ? -0.691f + 10.f * log10f(z) : -100.f;
+            g_eng.mg_lufs = L;
+            /* leveler step, 10x a second */
+            float cur = g_eng.mg_auto, want = cur;
+            if (!g_eng.mg_on) want = 0;
+            else if (any_playing && g_eng.mg_rn >= 30 && L > g_eng.mg_target - 8) {
+                want = g_eng.mg_target - L;
+                if (want > g_eng.mg_boost) want = g_eng.mg_boost;
+                if (want < -g_eng.mg_cut) want = -g_eng.mg_cut;
+                if (want > cur && L < g_eng.mg_target - 4) want = cur;   /* lift only on full-level music, never a breakdown */
+                if (fabsf(want - cur) < 1.f) want = cur;          /* dead band */
+            }
+            static const float UP[3] = { 0.15f, 0.4f, 1.f };   /* dB per second */
+            float up = UP[g_eng.mg_speed < 0 || g_eng.mg_speed > 2 ? 0 : g_eng.mg_speed] * 0.1f, dn = 2 * up;
+            if (!g_eng.mg_on) up = dn = 0.3f;                    /* switched off: glide home */
+            if (want > cur) cur = cur + up > want ? want : cur + up;
+            else if (want < cur) cur = cur - dn < want ? want : cur - dn;
+            g_eng.mg_auto = cur;
+        }
+    }
+    /* apply manual + auto, ramped */
+    float g1 = powf(10.f, (g_eng.master_db + g_eng.mg_auto) * 0.05f), g0 = g_eng.mg_g;
+    g_eng.mg_g = g1;
+    if (g0 != 1.f || g1 != 1.f) {
+        float gs = (g1 - g0) / n;
+        for (int i = 0; i < n; i++) { float g = g0 + gs * (i + 1); o[2 * i] *= g; o[2 * i + 1] *= g; }
+    }
+}
+
+/* deck input gain, per sub-block: auto part + GAIN knob, ramped per sample.
+ * The auto part only moves while the deck is audible when the track's value
+ * changes under it (analysis finished after loading, settings changed); it
+ * then glides at 3 dB/s, or waits for the deck to stop (Settings). */
+static void gain_stage(Deck *d, float *buf, int n, int audible) {
+    float tgt = autogain_db(d->track);
+    if (d->track != d->ag_trk) { d->ag_trk = d->track; if (!audible) d->ag_cur = tgt; }
+    if (!audible) d->ag_cur = tgt;
+    else if (!g_eng.ag_live && d->ag_cur != tgt) {
+        float st = 3.f * n / g_eng.rate;
+        if (fabsf(tgt - d->ag_cur) <= st) d->ag_cur = tgt; else d->ag_cur += tgt > d->ag_cur ? st : -st;
+    }
+    float tr = d->trim_db, a = 1.f - expf(-(float)n / (0.03f * g_eng.rate));
+    d->trim_cur += (tr - d->trim_cur) * a;
+    if (fabsf(tr - d->trim_cur) < 0.01f) d->trim_cur = tr;
+    float db = d->ag_cur + d->trim_cur;
+    float g1 = db == 0 ? 1.f : powf(10.f, db * 0.05f), g0 = d->g_lin;
+    d->g_lin = g1; d->ag_ui = d->ag_cur; d->gain_ui = db;
+    if (g0 == 1.f && g1 == 1.f) return;
+    float gs = (g1 - g0) / n;
+    for (int i = 0; i < n; i++) { float g = g0 + gs * (i + 1); buf[2 * i] *= g; buf[2 * i + 1] *= g; }
+}
+
 void engine_render(float *out, int frames) {
     Uint64 t0 = SDL_GetPerformanceCounter();
     float db[SUB * 2];
@@ -572,7 +692,8 @@ void engine_render(float *out, int frames) {
                 if (d->playing) d->play_wait = 0;
                 deck_render(d, db, n);
             }
-            eq_run(d, db, n, g_eng.rate);                  /* deck -> EQ -> FX -> cue / fader */
+            gain_stage(d, db, n, d->playing || d->cue_preview);
+            eq_run(d, db, n, g_eng.rate);                  /* deck -> GAIN -> EQ -> FX -> cue / fader */
             double bpm = deck_bpm(d);
             fx_process(&d->fx[0], g_eng.fx_type[k][0], d->fx_amt[0], db, n, bpm, ph0, g_eng.rate);
             fx_process(&d->fx[1], g_eng.fx_type[k][1], d->fx_amt[1], db, n, bpm, ph0, g_eng.rate);
@@ -587,8 +708,8 @@ void engine_render(float *out, int frames) {
                 }
                 g_eng.pfl_g[k] = pg;
             }
-            float g0 = d->volume * d->volume * (k == 0 ? pa : pb) * g_eng.master_gain;
-            float g1 = d->volume * d->volume * (k == 0 ? na : nb) * g_eng.master_gain;
+            float g0 = d->volume * d->volume * (k == 0 ? pa : pb);
+            float g1 = d->volume * d->volume * (k == 0 ? na : nb);
             float gs = (g1 - g0) / n, pk = 0;
             for (int i = 0; i < n; i++) {
                 float g = g0 + gs * (i + 1);
@@ -607,7 +728,11 @@ void engine_render(float *out, int frames) {
             int grid = g_eng.ed_metro && analysed(et);
             double bf = grid ? 60.0 / et->bpm * et->rate : 1, fo = grid ? et->first_beat * et->rate : 0;
             static float cdec; if (cdec == 0) cdec = expf(-1.f / (0.012f * g_eng.rate));
-            float mg = g_eng.master_gain * 0.75f;
+            /* with a headphone output, the preview plays there (the master keeps
+             * playing the decks); a single stereo output plays it on the master */
+            int on_cue = g_eng.out_mode != OUT_STEREO;
+            float *eo = on_cue ? q : o;
+            float mg = 0.75f * powf(10.f, autogain_db(et) * 0.05f);
             for (int i = 0; i < n; i++) {
                 int64_t f = (int64_t)g_eng.ed_pos;
                 if (f >= total) { if (done) g_eng.ed_playing = 0; break; }
@@ -628,16 +753,17 @@ void engine_render(float *out, int frames) {
                     g_eng.ed_ck_ph += g_eng.ed_ck_inc; if (g_eng.ed_ck_ph >= 1) g_eng.ed_ck_ph -= 1;
                     g_eng.ed_ck_env *= cdec;
                 }
-                o[2 * i] += (l * 0.9f + ck) * mg; o[2 * i + 1] += (r * 0.9f + ck) * mg;
+                eo[2 * i] += (l * 0.9f + ck) * mg; eo[2 * i + 1] += (r * 0.9f + ck) * mg;
                 g_eng.ed_pos += 1;
             }
         }
-        /* soft clip the master above -2 dBFS */
-        float mpk = 0;
+        master_stage(o, n, g_eng.deck[0].playing || g_eng.deck[1].playing);
+        /* soft limiter: linear below the knee, tanh above it, never past 0 dBFS */
+        float mpk = 0, kn = g_eng.lim_knee, kr = 1.f - kn, ki = 1.f / kr;
         for (int i = 0; i < n * 2; i++) {
             float x = o[i], ax = fabsf(x);
-            if (ax > 0.8f) { float y = 0.8f + 0.2f * tanhf((ax - 0.8f) / 0.2f); o[i] = x < 0 ? -y : y; }
-            if (fabsf(o[i]) > mpk) mpk = fabsf(o[i]);
+            if (ax > kn) { float y = kn + kr * tanhf((ax - kn) * ki); o[i] = x < 0 ? -y : y; ax = y; }
+            if (ax > mpk) mpk = ax;
         }
         if (mpk > g_eng.master_vu) g_eng.master_vu = mpk;
         /* cue output = cue bus blended with the master, at the headphone level.
@@ -645,7 +771,8 @@ void engine_render(float *out, int frames) {
          * any deck's cue switches to cue listening (blended by the cue / master
          * mix setting). The change glides over 20 ms, so it never clicks. */
         if (g_eng.out_mode != OUT_STEREO) {
-            float mt = g_eng.pfl[0] || g_eng.pfl[1] || !g_eng.hp_auto ? g_eng.cue_mix : 1.f;
+            int ed_cue = g_eng.ed_track && g_eng.ed_playing;     /* grid editor preview counts as a cue */
+            float mt = g_eng.pfl[0] || g_eng.pfl[1] || ed_cue || !g_eng.hp_auto ? g_eng.cue_mix : 1.f;
             float m = g_eng.hp_mix, lv = g_eng.cue_level, ms = 1.f / (0.02f * g_eng.rate);
             for (int i = 0; i < n; i++) {
                 if (m < mt) { m += ms; if (m > mt) m = mt; } else if (m > mt) { m -= ms; if (m < mt) m = mt; }
@@ -898,9 +1025,13 @@ int engine_open(int want_rate, int block, int offline) {
     }
     g_eng.xfade = 0.5f; g_eng.xf_s = 0.5f; g_eng.quantize = 1;
     g_eng.hpf_hz = 600.f; g_eng.master_gain = 1.f;
+    g_eng.master_db = 0; g_eng.mg_g = 1.f; g_eng.lim_knee = 0.8f;
+    g_eng.ag_on = 1; g_eng.ag_target = -14; g_eng.ag_mode = AGM_TOP30; g_eng.ag_boost = 3; g_eng.ag_cut = 18;
+    g_eng.mg_on = 1; g_eng.mg_target = -14; g_eng.mg_boost = 2; g_eng.mg_cut = 6;
+    for (int k = 0; k < 2; k++) g_eng.deck[k].g_lin = 1.f;
     g_eng.cue_mix = 0.f; g_eng.cue_level = 0.8f; g_eng.out_channels = 2; g_eng.hp_mix = 1.f; g_eng.hp_auto = 1;
     g_eng.offline = offline;
-    if (offline) { g_eng.rate = want_rate; g_eng.block = block; g_eng.float_out = 1; fx_setup(); return 0; }
+    if (offline) { g_eng.rate = want_rate; g_eng.block = block; g_eng.float_out = 1; fx_setup(); master_kw_init(); return 0; }
 
     SDL_AudioSpec want, have;
     SDL_zero(want);
@@ -918,7 +1049,7 @@ int engine_open(int want_rate, int block, int offline) {
     g_eng.rate = have.freq; g_eng.block = have.samples;
     g_eng.float_out = have.format == AUDIO_F32SYS;
     g_eng.out_channels = have.channels;
-    fx_setup();
+    fx_setup(); master_kw_init();
     od2_log("audio: driver %s, %d Hz, %s, block %d (%.1f ms)", SDL_GetCurrentAudioDriver(), have.freq,
             g_eng.float_out ? "f32" : "s16", have.samples, 1000.0 * have.samples / have.freq);
     SDL_PauseAudioDevice(g_eng.dev, 0);
@@ -943,11 +1074,14 @@ static void jump_to(Deck *d, double pos) {
 }
 
 void deck_load(Deck *d, Track *t) {
+    float g = 0;                                       /* the track's remembered manual GAIN */
+    if (t && g_eng.ag_trim_mode == TRIM_PER_TRACK) gain_override_load(track_cache_dir(), t->path, &g);
     engine_lock();
     Track *old = d->track;
     d->track = t;
     d->pos = 0; d->cue = 0; d->playing = 0; d->cue_preview = 0;
     d->loop_on = 0; d->ws_active = 0; d->pll = 1; d->declick = 0; d->play_wait = 0;
+    if (g_eng.ag_trim_mode != TRIM_STAYS) { d->trim_db = g; d->trim_cur = g; }
     engine_unlock();
     track_release(old);
 }

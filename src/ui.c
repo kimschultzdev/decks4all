@@ -28,7 +28,9 @@ extern const size_t font_semibold_len, font_bold_len;
 typedef struct { Uint8 r, g, b, a; } Col;
 typedef struct {
     Col bg, panel, line, text, dim, faint, deck[2], wlow, wmid, whigh, cue, loop, bar, good, mt, sel, hpf;
+    int style;                    /* STYLE_FLAT, STYLE_GLOSS (glass panels, sky), STYLE_BEVEL (3D desktop) */
 } Skin;
+enum { STYLE_FLAT, STYLE_GLOSS, STYLE_BEVEL };
 #define C(r, g, b) { r, g, b, 255 }
 static const Skin SKINS[NSKINS] = {
     /* CLASSIC: the XDJ night look */
@@ -39,17 +41,19 @@ static const Skin SKINS[NSKINS] = {
     { C(0,0,4), C(10,8,22), C(38,30,70), C(240,244,255), C(150,140,200), C(80,70,120),
       { C(0,225,255), C(255,40,170) }, C(255,0,120), C(0,200,255), C(255,255,255),
       C(255,120,0), C(255,235,0), C(255,30,90), C(0,255,150), C(255,40,90), C(40,20,80), C(120,255,60) },
-    /* DAYLIGHT: high-contrast light theme for outdoor gigs */
+    /* Waveform bands are always three clearly different hues (low / mid /
+     * high): eyes follow hue changes far better than shades of one colour.
+     * DAYLIGHT: high-contrast light theme for outdoor gigs */
     { C(232,234,238), C(250,251,252), C(196,202,212), C(16,20,28), C(84,92,108), C(150,158,172),
-      { C(0,96,220), C(225,92,0) }, C(14,32,84), C(0,128,200), C(120,196,255),
+      { C(0,96,220), C(225,92,0) }, C(10,70,200), C(230,110,0), C(0,140,90),
       C(232,104,0), C(210,150,0), C(214,30,30), C(10,150,60), C(205,30,40), C(200,216,244), C(0,150,130) },
     /* CANDY: plum night, hot pink and lavender decks, pastel waveform */
     { C(24,8,24), C(44,14,42), C(92,40,84), C(255,236,248), C(232,168,214), C(146,86,132),
-      { C(255,105,185), C(185,135,255) }, C(255,82,170), C(255,175,225), C(255,255,255),
+      { C(255,105,185), C(185,135,255) }, C(255,60,160), C(80,220,230), C(255,240,140),
       C(255,140,205), C(255,214,120), C(255,60,140), C(140,250,200), C(220,60,160), C(92,32,84), C(150,220,255) },
     /* RETRO: warm amber hi-fi, teal second deck, brown chrome */
     { C(20,14,8), C(38,28,16), C(82,62,32), C(255,222,152), C(204,164,96), C(122,92,52),
-      { C(255,170,40), C(80,200,180) }, C(196,88,30), C(255,170,40), C(255,236,182),
+      { C(255,170,40), C(80,200,180) }, C(40,160,150), C(255,170,40), C(255,245,225),
       C(255,120,40), C(240,220,90), C(230,70,40), C(150,210,90), C(210,70,40), C(72,52,26), C(80,200,180) },
     /* BOOTH: club-player look -- black chrome, 3-band blue / amber / white waveform */
     { C(0,0,0), C(18,18,20), C(52,52,56), C(255,255,255), C(172,172,178), C(92,92,98),
@@ -57,12 +61,25 @@ static const Skin SKINS[NSKINS] = {
       C(255,140,0), C(255,205,0), C(255,0,0), C(0,220,90), C(255,60,60), C(44,44,50), C(0,200,255) },
     /* SAKURA: light blush theme, plum text, hot pink / violet decks, raspberry-pink-lilac waveform */
     { C(250,240,244), C(255,250,252), C(236,204,220), C(52,18,40), C(128,84,108), C(196,156,178),
-      { C(226,46,134), C(132,84,214) }, C(150,18,88), C(236,82,152), C(176,126,232),
+      { C(226,46,134), C(132,84,214) }, C(170,20,100), C(60,160,70), C(60,140,230),
       C(236,96,40), C(204,136,0), C(214,28,92), C(18,150,92), C(206,36,112), C(250,212,230), C(0,140,150) },
+    /* SKY GLASS: the mid-2000s "Frutiger Aero" look -- sky gradient, glossy
+     * glass panels, aqua and grass-green decks, water-blue waveform */
+    { C(150,206,240), C(228,243,252), C(150,196,226), C(8,36,70), C(46,92,136), C(110,150,186),
+      { C(0,122,216), C(52,164,38) }, C(0,70,190), C(60,170,30), C(240,130,0),
+      C(255,140,0), C(240,180,0), C(220,40,40), C(30,150,40), C(214,40,60), C(176,224,250), C(0,150,170),
+      STYLE_GLOSS },
+    /* DESKTOP 95: 90s desktop -- teal desk, raised grey panels, navy and
+     * maroon decks, navy / yellow / white waveform */
+    { C(0,128,128), C(192,192,192), C(128,128,128), C(0,0,0), C(64,64,64), C(112,112,112),
+      { C(0,0,160), C(128,0,0) }, C(0,0,128), C(255,255,0), C(255,255,255),
+      C(255,128,0), C(128,128,0), C(255,0,0), C(0,128,0), C(160,0,0), C(255,255,255), C(0,96,96),
+      STYLE_BEVEL },
 };
 #undef C
-const char *SKIN_NAMES[NSKINS] = { "CLASSIC", "NEON", "DAYLIGHT", "CANDY", "RETRO", "BOOTH", "SAKURA" };
+const char *SKIN_NAMES[NSKINS] = { "CLASSIC", "NEON", "DAYLIGHT", "CANDY", "RETRO", "BOOTH", "SAKURA", "SKY GLASS", "DESKTOP 95" };
 static Col BG, PANEL, LINE, TEXT, DIM, FAINT, DECKC[2], W_LOW, W_MID, W_HIGH, CUEC, LOOPC, BARC, GOOD, MTC, SELC, HPFC;
+static int STYLE;
 static int g_skin = -1, g_skin_gen;
 
 void ui_apply_skin(int k) {
@@ -72,6 +89,7 @@ void ui_apply_skin(int k) {
     BG = s->bg; PANEL = s->panel; LINE = s->line; TEXT = s->text; DIM = s->dim; FAINT = s->faint;
     DECKC[0] = s->deck[0]; DECKC[1] = s->deck[1]; W_LOW = s->wlow; W_MID = s->wmid; W_HIGH = s->whigh;
     CUEC = s->cue; LOOPC = s->loop; BARC = s->bar; GOOD = s->good; MTC = s->mt; SELC = s->sel; HPFC = s->hpf;
+    STYLE = s->style;
     g_skin = k; g_skin_gen++;
 }
 static double g_disp[2];               /* smoothed display position, seconds */
@@ -91,6 +109,74 @@ static void tri(float x0, float y0, float x1, float y1, float x2, float y2, Col 
         { { x2, y2 }, { c.r, c.g, c.b, c.a }, { 0, 0 } },
     };
     SDL_RenderGeometry(R, NULL, v, 3, NULL, 0);
+}
+
+/* ---- skin styles: panels, selection bars, backgrounds ---------------------
+ * Flat skins fill; SKY GLASS draws glass (a vertical gradient with a shine on
+ * the upper half); DESKTOP 95 draws raised / sunken 3D bevels. Everything is
+ * a handful of rectangles or one 4-vertex gradient: no textures, no cost. */
+static Col mixc(Col a, Col b, float t) {
+    Col c = { (Uint8)(a.r + (b.r - a.r) * t), (Uint8)(a.g + (b.g - a.g) * t), (Uint8)(a.b + (b.b - a.b) * t), (Uint8)(a.a + (b.a - a.a) * t) };
+    return c;
+}
+static void grad(int x, int y, int w, int h, Col top, Col bot) {
+    if (w <= 0 || h <= 0) return;
+    SDL_Vertex v[4] = {
+        { { (float)x, (float)y }, { top.r, top.g, top.b, top.a }, { 0, 0 } },
+        { { (float)(x + w), (float)y }, { top.r, top.g, top.b, top.a }, { 0, 0 } },
+        { { (float)(x + w), (float)(y + h) }, { bot.r, bot.g, bot.b, bot.a }, { 0, 0 } },
+        { { (float)x, (float)(y + h) }, { bot.r, bot.g, bot.b, bot.a }, { 0, 0 } },
+    };
+    static const int idx[6] = { 0, 1, 2, 0, 2, 3 };
+    SDL_RenderGeometry(R, NULL, v, 4, idx, 6);
+}
+static const Col WHITE_ = { 255, 255, 255, 255 }, BLACK_ = { 0, 0, 0, 255 }, GREY_ = { 128, 128, 128, 255 };
+static void bevel(int x, int y, int w, int h, int raised) {
+    Col hi = raised ? WHITE_ : GREY_, lo = raised ? GREY_ : WHITE_;
+    col(hi); fill(x, y, w, 1); fill(x, y, 1, h);
+    col(lo); fill(x, y + h - 1, w, 1); fill(x + w - 1, y, 1, h);
+    if (raised && h > 6 && w > 6) { col(BLACK_); fill(x + 1, y + h - 1, w - 1, 1); fill(x + w - 1, y + 1, 1, h - 1); col(GREY_); fill(x + 1, y + h - 2, w - 2, 1); fill(x + w - 2, y + 1, 1, h - 2); }
+}
+static void glass(int x, int y, int w, int h, Col base) {
+    Col top = mixc(base, WHITE_, 0.55f), bot = base;
+    grad(x, y, w, h, top, bot);
+    Col s0 = { 255, 255, 255, 120 }, s1 = { 255, 255, 255, 25 };
+    grad(x, y, w, h / 2, s0, s1);                                   /* the shine */
+    cola(WHITE_, 200); fill(x, y, w, 1);
+    Col edge = mixc(base, BLACK_, 0.25f); col(edge); fill(x, y + h - 1, w, 1);
+}
+/* a panel area */
+static void surface(int x, int y, int w, int h) {
+    if (STYLE == STYLE_GLOSS && h > 3) glass(x, y, w, h, PANEL);
+    else if (STYLE == STYLE_BEVEL && h > 3) { col(PANEL); fill(x, y, w, h); bevel(x, y, w, h, 1); }
+    else { col(PANEL); fill(x, y, w, h); }
+}
+/* the highlighted row */
+static void selbar(int x, int y, int w, int h) {
+    if (STYLE == STYLE_GLOSS) glass(x, y, w, h, SELC);
+    else if (STYLE == STYLE_BEVEL) { col(SELC); fill(x, y, w, h); bevel(x, y, w, h, 0); }
+    else { col(SELC); fill(x, y, w, h); }
+}
+/* a whole-screen background */
+static void backdrop(void) {
+    if (STYLE == STYLE_GLOSS) {
+        Col top = mixc(BG, BLACK_, 0.18f), bot = mixc(BG, WHITE_, 0.55f);
+        grad(0, 0, SCREEN_W, SCREEN_H, top, bot);
+        /* a few soft bubbles, fixed places */
+        static const float BX[6] = { 0.08f, 0.9f, 0.82f, 0.15f, 0.5f, 0.68f }, BY[6] = { 0.85f, 0.15f, 0.78f, 0.3f, 0.92f, 0.45f }, BR[6] = { 40, 28, 54, 18, 24, 14 };
+        for (int b = 0; b < 6; b++) {
+            float cx = BX[b] * SCREEN_W, cy = BY[b] * SCREEN_H, r = BR[b] * SCREEN_H / 720.f;
+            SDL_Vertex v[26]; int idx[72], ni = 0;
+            v[0] = (SDL_Vertex){ { cx - r * 0.3f, cy - r * 0.3f }, { 255, 255, 255, 70 }, { 0, 0 } };
+            for (int i = 0; i <= 24; i++) {
+                float a = (float)(i * 2 * M_PI / 24);
+                v[i + 1] = (SDL_Vertex){ { cx + r * cosf(a), cy + r * sinf(a) }, { 255, 255, 255, 14 }, { 0, 0 } };
+                if (i < 24) { idx[ni++] = 0; idx[ni++] = i + 1; idx[ni++] = i + 2; }
+            }
+            SDL_RenderGeometry(R, NULL, v, 26, idx, ni);
+        }
+    } else if (STYLE == STYLE_BEVEL) { col(PANEL); fill(0, 0, SCREEN_W, SCREEN_H); }   /* a window face; the desk shows behind the waveforms */
+    else { col(BG); fill(0, 0, SCREEN_W, SCREEN_H); }
 }
 
 /* ---- fonts ------------------------------------------------------------- */
@@ -451,7 +537,7 @@ static double deck_view_speed(const Deck *d) {
 static void draw_header(const Deck *d, int y0) {
     const Track *t = d->track;
     Col dc = DECKC[d->id];
-    col(PANEL); fill(0, y0, SCREEN_W, 74);
+    surface(0, y0, SCREEN_W, 74);
     /* badge */
     col(dc); fill(8, y0 + 12, 46, 46);
     char L[2] = { (char)('A' + d->id), 0 };
@@ -484,7 +570,7 @@ static void draw_header(const Deck *d, int y0) {
         else snprintf(b, sizeof b, "LOOP %g", d->loop_beats);
         px += pill(px, py, b, LOOPC, BG);
     }
-    if (t->key[0]) px += pill(px, py, t->key, LINE, TEXT);
+    { char kb[48]; key_label(t->key, t->key_det, kb, sizeof kb); if (kb[0]) px += pill(px, py, kb, LINE, TEXT); }
     if (st == 0) px += pill(px, py, "LOADING", LINE, DIM);
     else if (an == 0) px += pill(px, py, "ANALYSING", LINE, DIM);
     else if (an < 0) px += pill(px, py, "NO GRID", LINE, DIM);
@@ -629,7 +715,7 @@ static void draw_wave(const Deck *d, int y0, int h) {
 
 static void draw_phase(int y0) {
     const int h = 26;
-    col(PANEL); fill(0, y0, SCREEN_W, h);
+    surface(0, y0, SCREEN_W, h);
     for (int k = 0; k < 2; k++) {
         const Deck *d = &g_eng.deck[k];
         int x0 = k == 0 ? 10 : SCREEN_W - 10 - 4 * 40;
@@ -706,17 +792,37 @@ static void eq_bar(int x, int y, int w, int h, float knob, int killed, Col c, co
     text_c(F_BOLD, 13, x + w / 2.f, y + h + 1, kill ? BARC : DIM, lab);
 }
 
+/* GAIN meter, centre-zero like the EQ: the bar is the total input gain
+ * (auto + GAIN knob, full scale +-12 dB, clamped), the white tick on it the
+ * auto part alone, so a knob move shows as the gap between the two. Label
+ * turns the deck colour while the knob is off 0 dB, grey "AUTO" when off. */
+static void gain_bar(int x, int y, int w, int h, float total, float aut, int on, float trim, Col c) {
+    col(BG); fill(x, y, w, h); col(LINE); frame(x, y, w, h);
+    int mid = y + h / 2, half = h / 2 - 2;
+    float t = total / 12.f; if (t > 1) t = 1; if (t < -1) t = -1;
+    int len = (int)(fabsf(t) * half + 0.5f);
+    if (len > 0) { cola(c, 150); if (t > 0) fill(x + 2, mid - len, w - 4, len + 1); else fill(x + 2, mid, w - 4, len + 1); }
+    col(TEXT); fill(x - 2, mid, w + 4, 1);                  /* 0 dB */
+    if (on) {
+        float u = aut / 12.f; if (u > 1) u = 1; if (u < -1) u = -1;
+        int ay = mid - (int)(u * half + (u > 0 ? 0.5f : -0.5f));
+        col(TEXT); fill(x + 1, ay - 1, w - 2, 2);
+    }
+    int knob = fabsf(trim) >= 0.5f;
+    text_c(F_BOLD, 13, x + w / 2.f, y + h + 1, knob ? c : DIM, "GAIN");
+}
+
 static void draw_mixer(int y0) {
     const int h = 116;
-    col(PANEL); fill(0, y0, SCREEN_W, h);
+    surface(0, y0, SCREEN_W, h);
     col(LINE); SDL_RenderDrawLine(R, 0, y0, SCREEN_W, y0);
     char b[48];
     for (int k = 0; k < 2; k++) {
         const Deck *d = &g_eng.deck[k];
         Col dc = DECKC[k];
         int left = k == 0;
-        /* from the screen edge inwards: VOL, level meter, HI MID LOW, labels */
-        const int o_fx = 12, o_vx = 32, o_eq = 48, o_lab = 114;
+        /* from the screen edge inwards: VOL, level meter, GAIN, HI MID LOW, labels */
+        const int o_fx = 12, o_vx = 32, o_gn = 48, o_eq = 74, o_lab = 140;
         int fx = left ? o_fx : SCREEN_W - o_fx - 14;
         int vx = left ? o_vx : SCREEN_W - o_vx - 6;
         int ty = y0 + 8, th = 82;
@@ -724,6 +830,10 @@ static void draw_mixer(int y0) {
         int fh = (int)(d->volume * (th - 4));
         col(dc); fill(fx + 2, ty + th - 2 - fh, 10, fh);
         text_c(F_BOLD, 13, fx + 7.f, ty + th + 1, DIM, "VOL");
+        {
+            int gx = left ? o_gn : SCREEN_W - o_gn - 12;
+            gain_bar(gx, ty, 12, th, d->gain_ui, d->ag_ui, g_eng.ag_on && d->track && atomic_load(&d->track->loud_ok) == 1, d->trim_db, dc);
+        }
         static const char *BL[3] = { "HI", "MID", "LOW" };
         for (int bnd = 0; bnd < 3; bnd++) {                 /* same HI-MID-LOW order on both sides */
             int slot = left ? bnd : 2 - bnd;
@@ -773,10 +883,17 @@ static void draw_mixer(int y0) {
     int kx = xx + (int)(g_eng.xfade * xw);
     col(TEXT); fill(kx - 9, xy - 16, 18, 32);
     col(BG); fill(kx - 1, xy - 12, 2, 24);
+    /* master gain: manual + auto */
+    {
+        float tot = g_eng.master_db + g_eng.mg_auto;
+        if (g_eng.mg_on) snprintf(b, sizeof b, "MASTER %+.1f dB  \xC2\xB7  AUTO %+.1f", tot, g_eng.mg_auto);
+        else snprintf(b, sizeof b, "MASTER %+.1f dB", tot);
+        text_c(F_SEMI, 13, SCREEN_W / 2, y0 + 84, fabsf(g_eng.master_db) >= 0.5f ? TEXT : FAINT, b);
+    }
     /* load / diagnostics */
     if (g_set.show_stats) {
         snprintf(b, sizeof b, "DSP %d%%  %d Hz  %.0f fps", (int)(g_eng.cb_load * 100), g_eng.rate, g_ui.fps);
-        text_c(F_SEMI, 13, SCREEN_W / 2, y0 + h - 18, FAINT, b);
+        text_c(F_SEMI, 13, SCREEN_W / 2, y0 + h - 15, FAINT, b);
     }
 }
 
@@ -901,7 +1018,8 @@ static void deck_hints(int layer, char *l1, char *l2, size_t n) {
 }
 
 static void draw_hints(int y0) {
-    col(BG); fill(0, y0, SCREEN_W, SCREEN_H - y0);
+    if (STYLE == STYLE_FLAT) { col(BG); fill(0, y0, SCREEN_W, SCREEN_H - y0); }
+    else surface(0, y0, SCREEN_W, SCREEN_H - y0);                 /* glass / a taskbar */
     col(LINE); SDL_RenderDrawLine(R, 0, y0, SCREEN_W, y0);
     /* The two lines only change with the screen, the SELECT layer, the input
      * device or the mapping: build and measure them only then. */
@@ -927,7 +1045,7 @@ static void draw_hints(int y0) {
     } else if (g_ui.settings && g_ui.sub == 3) {
         t1 = "@UP / @DOWN scroll";
         t2 = "@B back    @SELECT + @START quit";
-    } else if (g_ui.settings && g_ui.sub == 2) {
+    } else if (g_ui.settings && (g_ui.sub == 2 || g_ui.sub == 4)) {
         t1 = "@UP / @DOWN choose    @LEFT / @RIGHT change (applies at once)";
         t2 = "@B back (saves)    @SELECT + @START quit";
     } else if (g_ui.settings) {
@@ -935,7 +1053,7 @@ static void draw_hints(int y0) {
         t2 = "@B or @R2 back to BROWSE (saves)    @SELECT + @START quit";
     } else if (g_ui.browser) {
         t1 = "@DPAD[ / L-STICK] select    @LEFT / @RIGHT folder up / open    @L1 / @R1 page    @Y / @B load A / B";
-        t2 = "@X / @A play A / B    @L2 GRID EDITOR    @R2 SETTINGS    @START close    @SELECT + @START quit";
+        t2 = "@X / @A play A / B    @L2 GRID EDITOR    @R2 SETTINGS    @SEL+@UP/@DOWN sort    @START close";
     } else {
         deck_hints(g_ui.select_held ? 1 : 0, l1, l2, sizeof l1);
         t1 = t2 = NULL;
@@ -958,18 +1076,21 @@ static void draw_hints(int y0) {
 /* ---- browser ----------------------------------------------------------- */
 
 static void draw_browser(void) {
-    col(BG); fill(0, 0, SCREEN_W, SCREEN_H);
-    col(PANEL); fill(0, 0, SCREEN_W, 50);
+    backdrop();
+    surface(0, 0, SCREEN_W, 50);
     text(F_BOLD, 24, 14, 10, TEXT, "BROWSE");
     char b[256];
     int pending = 0;
-    for (int i = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && g_lib.e[i].state == 0) pending++;
+    for (int i = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && (g_lib.e[i].state == 0 || g_lib.e[i].state == 2)) pending++;
     char nd[40] = "";
     if (g_lib.ndirs) snprintf(nd, sizeof nd, "%d folder%s \xC2\xB7 ", g_lib.ndirs, g_lib.ndirs == 1 ? "" : "s");
     if (pending && !atomic_load(&g_lib.done)) snprintf(b, sizeof b, "%s%d tracks \xC2\xB7 analysing %d", nd, g_lib.ntracks, pending);
     else snprintf(b, sizeof b, "%s%d tracks", nd, g_lib.ntracks);
     text_r(F_SEMI, 17, SCREEN_W - 14, 8, DIM, b);
-    text_fit(F_SEMI, 13, 120, 30, SCREEN_W - 134, FAINT, g_lib.root[0] ? g_lib.root : "all drives");
+    snprintf(b, sizeof b, "SORT  %s", SORT_NAMES[g_set.sort]);
+    float sw = text_w(F_BOLD, 13, b);
+    text_r(F_BOLD, 13, SCREEN_W - 14, 30, g_set.sort ? DIM : FAINT, b);
+    text_fit(F_SEMI, 13, 120, 30, SCREEN_W - 150 - (int)sw, FAINT, g_lib.root[0] ? g_lib.root : "all drives");
 
     if (g_lib.n == 0) {
         text_c(F_SEMI, 20, SCREEN_W / 2, SCREEN_H / 2 - 80, TEXT, "No music found");
@@ -988,7 +1109,7 @@ static void draw_browser(void) {
         if (i >= g_lib.n) break;
         LibEntry *e = &g_lib.e[i];
         int y = top + r * row_h;
-        if (i == g_ui.sel) { col(SELC); fill(0, y, SCREEN_W - 8, row_h - 2); col(TEXT); fill(0, y, 4, row_h - 2); }
+        if (i == g_ui.sel) { selbar(0, y, SCREEN_W - 8, row_h - 2); col(TEXT); fill(0, y, 4, row_h - 2); }
         else { col(PANEL); fill(0, y + row_h - 2, SCREEN_W - 8, 1); }
         if (e->kind != LIB_TRACK) {                      /* the parent folder, or a sub-folder */
             col(i == g_ui.sel ? TEXT : DIM);
@@ -1003,6 +1124,16 @@ static void draw_browser(void) {
             if (e->artist[0]) text_fit(F_SEMI, 15, 62, y + 28, SCREEN_W - 90, DIM, e->artist);
             continue;
         }
+        /* played this set: a tick and its place in the set, the title dimmed */
+        int played = library_played(e->path), loaded = 0;
+        for (int k = 0; k < 2; k++) if (g_eng.deck[k].track && !strcmp(g_eng.deck[k].track->path, e->path)) loaded = 1;
+        if (played && !loaded) {
+            col(GOOD);
+            for (int k = 0; k < 4; k++) fill(16 + k, y + 16 + k, 3, 3);        /* the short stroke */
+            for (int k = 0; k < 9; k++) fill(20 + k, y + 19 - k, 3, 3);        /* the long stroke */
+            snprintf(b, sizeof b, "#%d", played);
+            text_c(F_BOLD, 13, 27, y + 27, GOOD, b);
+        }
         /* loaded markers */
         for (int k = 0; k < 2; k++) {
             const Deck *d = &g_eng.deck[k];
@@ -1013,17 +1144,18 @@ static void draw_browser(void) {
                 text_c(F_BOLD, 17, bx + 10, y + 14, BG, L);
             }
         }
-        text_fit(F_SEMI, 20, 62, y + 4, SCREEN_W - 200, TEXT, e->title);
-        text_fit(F_SEMI, 15, 62, y + 28, SCREEN_W - 200, DIM, e->artist);
+        text_fit(F_SEMI, 20, 62, y + 4, SCREEN_W - 200, played && i != g_ui.sel ? DIM : TEXT, e->title);
+        text_fit(F_SEMI, 15, 62, y + 28, SCREEN_W - 200, played && i != g_ui.sel ? FAINT : DIM, e->artist);
         if (e->state == 1) { snprintf(b, sizeof b, "%.2f", e->bpm); text_r(F_BOLD, 24, SCREEN_W - 20, y + 4, TEXT, b); }
-        else if (e->state == 0) text_r(F_SEMI, 17, SCREEN_W - 20, y + 8, FAINT, "\xE2\x80\xA6");
+        else if (e->state == 0 || e->state == 2) text_r(F_SEMI, 17, SCREEN_W - 20, y + 8, FAINT, "\xE2\x80\xA6");
         else text_r(F_SEMI, 15, SCREEN_W - 20, y + 8, FAINT, "no tempo");
         if (e->duration > 0) {
             snprintf(b, sizeof b, "%d:%02d", (int)(e->duration / 60), (int)e->duration % 60);
             text_r(F_SEMI, 15, SCREEN_W - 20, y + 30, DIM, b);
         }
-        if (e->key[0]) text_r(F_SEMI, 15, SCREEN_W - 74, y + 30, DIM, e->key);
-        if (e->user_grid) { float gx = SCREEN_W - 122 - (e->key[0] ? text_w(F_SEMI, 15, e->key) + 8 : 0); text_r(F_BOLD, 13, gx, y + 31, HPFC, "GRID"); }
+        char kb[48]; key_label(e->key, e->key_det, kb, sizeof kb);
+        if (kb[0]) text_r(F_SEMI, 15, SCREEN_W - 74, y + 30, DIM, kb);
+        if (e->user_grid) { float gx = SCREEN_W - 122 - (kb[0] ? text_w(F_SEMI, 15, kb) + 8 : 0); text_r(F_BOLD, 13, gx, y + 31, HPFC, "GRID"); }
     }
     /* scrollbar */
     if (g_lib.n > rows) {
@@ -1121,8 +1253,8 @@ static void drift_window(int i, const Track *t, double len, int x0, int y0) {
 static void draw_editor(void) {
     Track *t = g_ed.t;
     char b[256], tm[24], tl[24];
-    col(BG); fill(0, 0, SCREEN_W, SCREEN_H);
-    col(PANEL); fill(0, 0, SCREEN_W, 62);
+    backdrop();
+    surface(0, 0, SCREEN_W, 62);
     text(F_BOLD, 24, 14, 4, TEXT, "GRID EDITOR");
     if (!t) { draw_hints(SCREEN_H - 44); return; }
     if (t->artist[0]) snprintf(b, sizeof b, "%s - %s", t->artist, t->title); else snprintf(b, sizeof b, "%s", t->title);
@@ -1161,7 +1293,7 @@ static void draw_editor(void) {
     /* main waveform */
     const int wy = 112, wh = ED_WAVE_H, cx = SCREEN_W / 2;
     if (atomic_load(&t->wave_cols) > 0) ring_draw(&g_wr[2], t, pos, g_ed.zoom, 1.0, wy);
-    else { col(PANEL); fill(0, wy, SCREEN_W, wh); text_c(F_SEMI, 17, cx, wy + wh / 2 - 10, DIM, "Loading..."); }
+    else { surface(0, wy, SCREEN_W, wh); text_c(F_SEMI, 17, cx, wy + wh / 2 - 10, DIM, "Loading..."); }
     double pps = SCREEN_W / g_ed.zoom;
     if (grid) {
         double per = 60.0 / t->bpm, fb = t->first_beat;
@@ -1255,8 +1387,8 @@ static void scrollbar(int top, int rows, int row_h, int n, int scroll) {
 
 static void draw_mapping(void) {
     char b[200], pb[48], mb[48];
-    col(BG); fill(0, 0, SCREEN_W, SCREEN_H);
-    col(PANEL); fill(0, 0, SCREEN_W, 74);
+    backdrop();
+    surface(0, 0, SCREEN_W, 74);
     text(F_BOLD, 24, 14, 6, TEXT, "BUTTON & MIDI MAPPING");
     const char *md = mapping_midi_device();
     if (md) { snprintf(b, sizeof b, "MIDI: %s", md); text_r(F_SEMI, 15, SCREEN_W - 14, 12, GOOD, b); }
@@ -1269,7 +1401,7 @@ static void draw_mapping(void) {
     list_window(g_ui.sub_sel, NACT, rows, &g_ui.sub_scroll);
     for (int r = 0; r < rows; r++) {
         int a = g_ui.sub_scroll + r, y = top + r * row_h, sel = a == g_ui.sub_sel;
-        if (sel) { col(SELC); fill(0, y, SCREEN_W - 8, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
+        if (sel) { selbar(0, y, SCREEN_W - 8, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
         else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W - 8, 1); }
         int ty = y + (row_h - 3 - 20) / 2;
         if (a == 0) {
@@ -1313,16 +1445,54 @@ static void draw_mapping(void) {
     draw_hints(hint_y);
 }
 
+/* Settings > Gain & loudness: rows, then what each deck and the master are doing now */
+static void draw_gain(void) {
+    char b[300];
+    backdrop();
+    surface(0, 0, SCREEN_W, 50);
+    text(F_BOLD, 24, 14, 10, TEXT, "GAIN & LOUDNESS");
+    const int top = 56, panel = 92;
+    int avail = (SCREEN_H - 44 - 8 - panel - top) / NGAINROWS, row_h = avail > 40 ? 40 : avail < 26 ? 26 : avail;
+    int fs = row_h >= 34 ? 18 : 15;
+    for (int i = 0; i < NGAINROWS; i++) {
+        int y = top + i * row_h, sel = i == g_ui.sub_sel;
+        if (sel) { selbar(0, y, SCREEN_W, row_h - 2); col(TEXT); fill(0, y, 4, row_h - 2); }
+        else { col(PANEL); fill(0, y + row_h - 2, SCREEN_W, 1); }
+        if (i == 7) { col(LINE); fill(0, y - 1, SCREEN_W, 2); }           /* deck rows | master rows */
+        int ty = y + (row_h - 2 - fs - 4) / 2;
+        text(F_SEMI, fs, 22, ty, sel ? TEXT : DIM, gain_row_name(i));
+        gain_row_value(i, b, sizeof b);
+        float vx = SCREEN_W - 50, mw = SCREEN_W - 50 - 330;
+        float w = text_w(F_BOLD, fs - 2, b); if (w > mw) w = mw;
+        text_fit(F_BOLD, fs - 2, (int)(vx - w), ty + 2, (int)mw, sel ? DECKC[0] : TEXT, b);
+        if (sel) { text(F_BOLD, fs, (int)(vx - w) - 22, ty, DIM, "<"); text(F_BOLD, fs, (int)vx + 14, ty, DIM, ">"); }
+    }
+    int y = top + NGAINROWS * row_h + 6;
+    surface(8, y, SCREEN_W - 16, SCREEN_H - 44 - y - 6);
+    for (int k = 0; k < 2; k++) {
+        const Deck *d = &g_eng.deck[k];
+        const Track *t = d->track;
+        if (!t) snprintf(b, sizeof b, "DECK %c  empty", 'A' + k);
+        else if (atomic_load(&((Track *)t)->loud_ok) != 1) snprintf(b, sizeof b, "DECK %c  measuring...   manual %+.1f dB", 'A' + k, d->trim_db);
+        else snprintf(b, sizeof b, "DECK %c  track %.1f LUFS (whole %.1f, peak %.1f dBFS)   auto %+.1f   manual %+.1f   =  %+.1f dB",
+                      'A' + k, t->lufs_top[1], t->lufs, t->peak_db, autogain_db(t), d->trim_db, autogain_db(t) + d->trim_db);
+        text_fit(F_SEMI, 15, 20, y + 6 + k * 22, SCREEN_W - 40, DECKC[k], b);
+    }
+    if (g_eng.mg_lufs > -60) snprintf(b, sizeof b, "MASTER  now %.1f LUFS (3 s)   auto %+.1f   manual %+.1f dB", g_eng.mg_lufs, g_eng.mg_auto, g_eng.master_db);
+    else snprintf(b, sizeof b, "MASTER  silent   auto %+.1f   manual %+.1f dB", g_eng.mg_auto, g_eng.master_db);
+    text_fit(F_SEMI, 15, 20, y + 50, SCREEN_W - 40, TEXT, b);
+}
+
 static void draw_audio(void) {
     char b[300];
-    col(BG); fill(0, 0, SCREEN_W, SCREEN_H);
-    col(PANEL); fill(0, 0, SCREEN_W, 50);
+    backdrop();
+    surface(0, 0, SCREEN_W, 50);
     text(F_BOLD, 24, 14, 10, TEXT, "AUDIO ROUTING & HEADPHONE CUE");
     /* rows shrink on short screens so the status panel (~100 px) still fits */
     const int top = 56, avail = (SCREEN_H - 44 - 8 - 100 - top) / NAUDIO, row_h = avail < 50 ? (avail < 36 ? 36 : avail) : 50;
     for (int i = 0; i < NAUDIO; i++) {
         int y = top + i * row_h, sel = i == g_ui.sub_sel;
-        if (sel) { col(SELC); fill(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
+        if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
         else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
         if (i == 3 || i == 4) { col(DECKC[i - 3]); fill(10, y + 10, 4, row_h - 23); }
         int ty = y + (row_h - 3 - 24) / 2;
@@ -1334,7 +1504,7 @@ static void draw_audio(void) {
     }
     /* what is actually open, and what the mode means */
     int y = top + NAUDIO * row_h + 8;
-    col(PANEL); fill(8, y, SCREEN_W - 16, SCREEN_H - 44 - y - 8);
+    surface(8, y, SCREEN_W - 16, SCREEN_H - 44 - y - 8);
     if (g_eng.dev) snprintf(b, sizeof b, "Master now on: %s  \xC2\xB7  %d ch  \xC2\xB7  %d Hz", g_eng.dev_name[0] ? g_eng.dev_name : "system default", g_eng.out_channels, g_eng.rate);
     else snprintf(b, sizeof b, "No audio output open -- check log.txt");
     text_fit(F_SEMI, 15, 20, y + 8, SCREEN_W - 40, g_eng.dev ? GOOD : BARC, b);
@@ -1405,8 +1575,8 @@ static const char *const CREDITS[] = {
 #define NCREDITS ((int)(sizeof CREDITS / sizeof CREDITS[0]))
 
 static void draw_credits(void) {
-    col(BG); fill(0, 0, SCREEN_W, SCREEN_H);
-    col(PANEL); fill(0, 0, SCREEN_W, 48);
+    backdrop();
+    surface(0, 0, SCREEN_W, 48);
     text(F_BOLD, 24, 14, 10, TEXT, "CREDITS");
     const int top = 64, bottom = SCREEN_H - 52, lh = 30;
     int rows = (bottom - top) / lh, maxs = NCREDITS - rows; if (maxs < 0) maxs = 0;
@@ -1431,9 +1601,10 @@ static void draw_credits(void) {
 static void draw_settings(void) {
     if (g_ui.sub == 1) { draw_mapping(); return; }
     if (g_ui.sub == 2) { draw_audio(); return; }
+    if (g_ui.sub == 4) { draw_gain(); return; }
     if (g_ui.sub == 3) { draw_credits(); return; }
-    col(BG); fill(0, 0, SCREEN_W, SCREEN_H);
-    col(PANEL); fill(0, 0, SCREEN_W, 50);
+    backdrop();
+    surface(0, 0, SCREEN_W, 50);
     text(F_BOLD, 24, 14, 10, TEXT, "SETTINGS");
     text_r(F_SEMI, 15, SCREEN_W - 14, 16, DIM, "decks4all " OD2_VERSION);
     /* A scrolling list: the visible row count comes from the screen height,
@@ -1448,7 +1619,7 @@ static void draw_settings(void) {
     for (int r = 0; r < rows; r++) {
         int i = g_ui.set_scroll + r;
         int y = top + r * row_h, sel = i == g_ui.set_sel;
-        if (sel) { col(SELC); fill(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
+        if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
         else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
         int fxrow = i >= 10 && i <= 13;
         if (fxrow) {                                    /* FX rows: deck colour tab */
@@ -1468,7 +1639,7 @@ static void draw_settings(void) {
             for (int k = 0; k < 5; k++) { col(sw[k]); fill(300 + k * 22, y + 14, 18, 18); col(LINE); frame(300 + k * 22, y + 14, 18, 18); }
         }
         if (i == 9) draw_curve(300, y + 5, 110, row_h - 12, g_set.xcurve);
-        if (i == SET_MAPPING || i == SET_AUDIO || i == SET_CREDITS) { col(LINE); fill(10, y + 10, 4, row_h - 23); }
+        if (i == SET_MAPPING || i == SET_AUDIO || i == SET_CREDITS || i == SET_GAIN) { col(LINE); fill(10, y + 10, 4, row_h - 23); }
     }
     /* scrollbar + position */
     if (NSETTINGS > rows) {

@@ -10,7 +10,7 @@
   "porter": [
    "local"
   ],
-  "desc": "Two-deck XDJ-style DJ player for handhelds (made for 720x720, fits other screens): beat-synced decks with tempo-matched waveforms, key lock, loops, per-deck stick FX with FX lock and backspin, 3-band EQ for DJ controllers, a beat grid editor, button & MIDI mapping, headphone cue routing (split, 4-channel, USB DAC), 5 crossfader curves, CDJ pitch ranges, 7 skins.",
+  "desc": "Two-deck XDJ-style DJ player for handhelds (made for 720x720, fits other screens): beat-synced decks with tempo-matched waveforms, key lock, loops, per-deck stick FX with FX lock and backspin, 3-band EQ for DJ controllers, a beat grid editor, button & MIDI mapping, headphone cue routing (split, 4-channel, USB DAC), 5 crossfader curves, CDJ pitch ranges, auto-gain (LUFS), key detection, played-track marks, 9 skins.",
   "genres": [
    "music"
   ],

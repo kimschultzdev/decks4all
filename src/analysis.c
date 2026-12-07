@@ -13,7 +13,8 @@
  *         keep the one whose folded histogram is sharpest. A tempo that is
  *         0.01 BPM off drifts ~25 ms across 700 beats and smears the peak,
  *         so this pins the tempo far below the 10 ms envelope resolution.
- *         Snap to an integer (or .5) BPM when it scores as well.
+ *         Snap to an integer (or .5) BPM when it scores as well, then prefer
+ *         a whole number when the grid stays locked with it (whole_bpm).
  * Phase:  peak of the folded histogram, then each beat is pulled onto the
  *         steepest rise of a 1 kHz kick-band envelope; the median offset is
  *         applied. Grid lands on kick attacks to ~1-2 ms.
@@ -72,7 +73,31 @@ struct Analyzer {
 
     int64_t frames;
     int64_t first_audible;       /* -1 until found */
+
+    /* loudness (ITU-R BS.1770 K-weighting), 100 ms mean squares of L + R */
+    Biquad  kw1[2], kw2[2];      /* [ch]: pre-filter shelf, RLB high-pass */
+    double  ld_len, ld_acc, ld_sum; int ld_n;
+    FVec    ld;
+    int     peak;                /* |sample| max, int16 units */
+    KeyDet *kd;
 };
+
+/* BS.1770 K-weighting for any sample rate (the standard 48 kHz filters
+ * re-derived from their analog prototypes, as libebur128 does) */
+static void kweight_init(Biquad *shelf, Biquad *hp, double rate) {
+    double f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+    double K = tan(M_PI * f0 / rate), Vh = pow(10, G / 20), Vb = pow(Vh, 0.4996667741545416);
+    double a0 = 1 + K / Q + K * K;
+    shelf->b0 = (Vh + Vb * K / Q + K * K) / a0; shelf->b1 = 2 * (K * K - Vh) / a0;
+    shelf->b2 = (Vh - Vb * K / Q + K * K) / a0;
+    shelf->a1 = 2 * (K * K - 1) / a0; shelf->a2 = (1 - K / Q + K * K) / a0;
+    shelf->z1 = shelf->z2 = 0;
+    f0 = 38.13547087602444; Q = 0.5003270373238773; K = tan(M_PI * f0 / rate);
+    a0 = 1 + K / Q + K * K;
+    hp->b0 = 1; hp->b1 = -2; hp->b2 = 1;
+    hp->a1 = 2 * (K * K - 1) / a0; hp->a2 = (1 - K / Q + K * K) / a0;
+    hp->z1 = hp->z2 = 0;
+}
 
 Analyzer *analyzer_new(int rate, Track *publish_to) {
     Analyzer *a = calloc(1, sizeof *a);
@@ -86,6 +111,9 @@ Analyzer *analyzer_new(int rate, Track *publish_to) {
     a->hop_len  = rate / ENV_RATE;
     a->fine_len = rate / FINE_RATE;
     a->first_audible = -1;
+    for (int c = 0; c < 2; c++) kweight_init(&a->kw1[c], &a->kw2[c], rate);
+    a->ld_len = rate / 10.0;
+    a->kd = keydet_new(rate);
     return a;
 }
 
@@ -111,8 +139,22 @@ void analyzer_feed(Analyzer *a, const int16_t *s, int frames) {
     const float thr = 0.004f * 32768.f;                     /* -48 dBFS */
     for (int i = 0; i < frames; i++) {
         float l = s[2 * i], r = s[2 * i + 1];
+        int al = abs(s[2 * i]), ar = abs(s[2 * i + 1]);
+        if (al > a->peak) a->peak = al;
+        if (ar > a->peak) a->peak = ar;
+        {                                                    /* loudness */
+            double kl = bq_run(&a->kw2[0], bq_run(&a->kw1[0], l * (1.0 / 32768)));
+            double kr = bq_run(&a->kw2[1], bq_run(&a->kw1[1], r * (1.0 / 32768)));
+            a->ld_sum += kl * kl + kr * kr; a->ld_n++;
+            if (++a->ld_acc >= a->ld_len) {
+                a->ld_acc -= a->ld_len;
+                fv_push(&a->ld, (float)(a->ld_sum / a->ld_n));
+                a->ld_sum = 0; a->ld_n = 0;
+            }
+        }
         if (a->first_audible < 0 && (fabsf(l) > thr || fabsf(r) > thr)) a->first_audible = a->frames;
         double x = (l + r) * (0.5 / 32768.0);
+        keydet_feed(a->kd, (float)x);
 
         /* waveform bands */
         double lo = bq_run(&a->w_lp, x), hi = bq_run(&a->w_hp, x), mid = x - lo - hi;
@@ -226,11 +268,148 @@ static int cmp_f(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+/* How far the kicks drift against a grid at tempo T between the first and the last third of the
+ * track (seconds), from the median attack offsets per third: a right tempo keeps them where they
+ * were; a tempo 0.1 BPM off moves them ~45 ms over 6 minutes. Large (1) when there aren't enough
+ * clear attacks to tell. f is the log fine envelope (FINE_RATE), o the onset curve for the phase. */
+static double grid_drift(const float *f, int fn, const float *o, int n, double T, double duration) {
+    double P = 60 * ENV_RATE / T, ph = 0, period = 60.0 / T;
+    fold_score(o, n, P, 128, &ph);
+    double t0 = ph / ENV_RATE + 0.5 / ENV_RATE;
+    double med[2];
+    for (int q = 0; q < 2; q++) {
+        double from = q ? duration * 2 / 3 : 0, to = q ? duration : duration / 3;
+        int cap = (int)((to - from) / period) + 4, nb = 0;
+        float *offs = malloc(cap * sizeof(float));
+        double t = t0 + ceil((from - t0) / period) * period;
+        for (; t < to && nb < cap; t += period) {
+            int c = (int)(t * FINE_RATE), lo = c - 40, hi = c + 40;
+            if (lo < 2 || hi >= fn - 1) continue;
+            float bd = 0; int bi = -1; float peak = -99;
+            for (int i = lo; i <= hi; i++) {
+                float d = f[i + 1] - f[i - 2];
+                if (d > bd) { bd = d; bi = i; }
+                if (f[i] > peak) peak = f[i];
+            }
+            if (bi >= 0 && peak > -9.2f && bd > 1.4f) offs[nb++] = (float)(bi / FINE_RATE - t);
+        }
+        if (nb < 12) { free(offs); return 1; }
+        qsort(offs, nb, sizeof(float), cmp_f);
+        med[q] = offs[nb / 2];
+        free(offs);
+    }
+    return fabs(med[1] - med[0]);
+}
+
+/* Whole numbers. Nearly every track is made at a whole-number tempo, so a result with decimals
+ * is more likely a measuring error than the truth. Tried, nearest first:
+ *  - the whole numbers either side (within 0.35 BPM), kept if the grid stays locked to the kicks
+ *    from the first third of the track to the last as well as the decimal tempo did (within 6 ms);
+ *  - the same tempo an octave up or down, when THAT is a whole number (94.5 -> 189: a track at 189
+ *    folded to half time lands on .5) -- the same beats, so nothing to check but the range;
+ *  - 3/2, 2/3, 4/3 and 3/4 of it, when one is a whole number and folds the beats at least as sharply
+ *    and stays locked (85.33 -> 128).
+ * A track really off the whole numbers (tape-era recordings, live drummers) drifts against every
+ * candidate and keeps its decimals. */
+static double whole_bpm(const float *f, int fn, const float *o, int n, double fb, double duration, int lo_range) {
+    if (fabs(fb - round(fb)) < 0.002) return round(fb);
+    double d0 = grid_drift(f, fn, o, n, fb, duration);
+    int dbg = getenv("OD2_DEBUG_TEMPO") != NULL;
+    if (dbg) fprintf(stderr, "  whole: %.4f drifts %.1f ms\n", fb, d0 * 1000);
+    /* 1. the neighbours, nearest first */
+    double c1 = round(fb), c2 = fb < c1 ? c1 - 1 : c1 + 1;
+    double near[2] = { c1, c2 };
+    for (int i = 0; i < 2; i++) {
+        double c = near[i];
+        if (fabs(c - fb) > 0.35) continue;
+        double d = grid_drift(f, fn, o, n, c, duration);
+        if (dbg) fprintf(stderr, "  whole: %.0f drifts %.1f ms\n", c, d * 1000);
+        if (d <= d0 + 0.006 && d < 0.020) return c;
+    }
+    /* 2. an octave away */
+    double oct[2] = { fb * 2, fb / 2 };
+    for (int i = 0; i < 2; i++) {
+        double c = oct[i];
+        if (c < 60 || c > 262 || fabs(c - round(c)) > 0.01) continue;
+        if (dbg) fprintf(stderr, "  whole: octave %.0f\n", round(c));
+        return round(c);
+    }
+    /* 3. the triplet relations */
+    double fs0 = fold_score(o, n, 60 * ENV_RATE / fb, 64, NULL);
+    const double ratios[4] = { 1.5, 2.0 / 3, 4.0 / 3, 0.75 };
+    for (int i = 0; i < 4; i++) {
+        double c = round(fb * ratios[i]);
+        if (c < 60 || c > 262 || fabs(fb * ratios[i] - c) > 0.05) continue;
+        if (lo_range > 0 && (c < lo_range || c >= 2 * lo_range)) continue;
+        double fs = fold_score(o, n, 60 * ENV_RATE / c, 64, NULL), d = grid_drift(f, fn, o, n, c, duration);
+        if (dbg) fprintf(stderr, "  whole: x%.2f -> %.0f folds %.2f (was %.2f), drifts %.1f ms\n", ratios[i], c, fs, fs0, d * 1000);
+        if (fs >= fs0 && d < 0.015) return c;
+    }
+    return fb;
+}
+
+/* ---- loudness --------------------------------------------------------------
+ * Integrated loudness: BS.1770-4 (400 ms blocks, 75 % overlap, -70 LUFS
+ * absolute and -10 LU relative gates).
+ * Loud parts: 3 s short-term windows every second, gated the same way, then
+ * the power mean of the loudest 50 / 30 / 20 / 10 % of the windows, leaving
+ * out the top 5 % (default: loudest 30 %, i.e. 70th-95th percentile): the
+ * drops and choruses, without the single loudest moments. A percentile is a
+ * plain sort -- no model, nothing to "guess" -- and it ignores long quiet
+ * intros and breakdowns, which is what a DJ hears when matching levels. */
+static double lufs_of(double ms) { return -0.691 + 10 * log10(ms > 1e-12 ? ms : 1e-12); }
+static void loudness(const FVec *ld, float *integ, float top[4]) {
+    int n = ld->n;
+    *integ = LOUD_UNKNOWN;
+    for (int i = 0; i < 4; i++) top[i] = LOUD_UNKNOWN;
+    if (n < 4) return;
+    double sum = 0, gsum = 0; int cnt = 0, gcnt = 0;
+    for (int j = 0; j + 4 <= n; j++) {
+        double z = (ld->v[j] + ld->v[j + 1] + ld->v[j + 2] + ld->v[j + 3]) * 0.25;
+        if (lufs_of(z) > -70) { sum += z; cnt++; }
+    }
+    if (!cnt) return;
+    double rel = lufs_of(sum / cnt) - 10;
+    for (int j = 0; j + 4 <= n; j++) {
+        double z = (ld->v[j] + ld->v[j + 1] + ld->v[j + 2] + ld->v[j + 3]) * 0.25;
+        double L = lufs_of(z);
+        if (L > -70 && L > rel) { gsum += z; gcnt++; }
+    }
+    if (!gcnt) return;
+    *integ = (float)lufs_of(gsum / gcnt);
+    for (int i = 0; i < 4; i++) top[i] = *integ;
+    int nw = n >= 30 ? (n - 30) / 10 + 1 : 0;
+    if (nw < 3) return;
+    float *w = malloc(nw * sizeof(float)); int m = 0;
+    for (int k = 0; k < nw; k++) {
+        double z = 0; for (int j = 0; j < 30; j++) z += ld->v[k * 10 + j];
+        z /= 30;
+        double L = lufs_of(z);
+        if (L > -70 && L > *integ - 10) w[m++] = (float)z;
+    }
+    if (m >= 3) {
+        qsort(w, m, sizeof(float), cmp_f);                  /* mean squares, ascending = by loudness */
+        static const double FROM[4] = { 0.50, 0.70, 0.80, 0.90 };
+        int hi = (int)(m * 0.95); if (hi > m) hi = m;
+        for (int i = 0; i < 4; i++) {
+            int lo = (int)(m * FROM[i]); if (lo >= hi) lo = hi - 1; if (lo < 0) lo = 0;
+            double z = 0; for (int j = lo; j < hi; j++) z += w[j];
+            top[i] = (float)lufs_of(z / (hi - lo));
+        }
+    }
+    free(w);
+}
+
 int analyzer_finish(Analyzer *a, AnalysisResult *r) {
     memset(r, 0, sizeof *r);
     if (a->col_acc > 0) wave_push(a);
     r->duration = (double)a->frames / a->rate;
     r->audio_start = a->first_audible >= 0 ? (double)a->first_audible / a->rate : 0;
+    if (a->ld_n > a->ld_len / 4) fv_push(&a->ld, (float)(a->ld_sum / a->ld_n));
+    loudness(&a->ld, &r->lufs, r->lufs_top);
+    r->lufs_loud = r->lufs_top[1];
+    r->key = keydet_finish(a->kd, &r->key_conf);
+    r->peak_db = a->peak > 0 ? (float)(20 * log10(a->peak / 32768.0)) : -96.f;
 
     /* waveform gain from the 99.5th percentile column */
     if (a->wcols > 0) {
@@ -347,6 +526,7 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
     double bb = 120;
     if (nf) {
         int f = 0; for (int q = 1; q < nf; q++) if (fam_s[q] > fam_s[f]) f = q;
+        if (getenv("OD2_DEBUG_TEMPO")) for (int q = 0; q < nf; q++) fprintf(stderr, "  family %.2f score %.3f%s\n", fam_b[q], fam_s[q], q == f ? " *" : "");
         bb = refine_t(o, n, fam_b[f], 0.006, NULL);
         int lo = atomic_load(&g_bpm_lo);
         if (lo > 0) {                                   /* a range chosen in Settings: put it there */
@@ -357,8 +537,23 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
         } else while (2 * bb <= TMAX) {
             double sl, sl2, rl = offbeat_ratio(ol, n, bb);
             refine_t(ol, n, bb, 0.003, &sl); refine_t(ol, n, 2 * bb, 0.003, &sl2);
-            if (getenv("OD2_DEBUG_TEMPO")) fprintf(stderr, "  octave check %.2f: off-beat kick %.2f, gain %.2f\n", bb, rl, sl > 0 ? sl2 / sl : 0);
-            if (rl >= 0.7 && sl > 0 && sl2 / sl >= 1.2) bb = refine_t(o, n, 2 * bb, 0.003, NULL);
+            double gk = sl > 0 ? sl2 / sl : 0;
+            int dbl;
+            if (bb > 116.5) dbl = rl >= 0.7 && gk >= 1.25;     /* the double is 233+: only a clear kick on the off-beat */
+            else {
+                /* 88-116 BPM: the double (176-232) is the hardcore / frenchcore / D&B
+                 * zone, where a half-time reading is the usual mistake. Kick-band and
+                 * all-onset evidence are averaged: S how much the half beat carries,
+                 * G how much sharper the pattern folds at the double. Tuned on 72
+                 * tracks with known tempo (SOPHIE - Ponyboy 108 stays 108). */
+                double so, so2; refine_t(o, n, bb, 0.003, &so); refine_t(o, n, 2 * bb, 0.003, &so2);
+                double ra = offbeat_ratio(o, n, bb), ga = so > 0 ? so2 / so : 0;
+                double S = (rl + ra) / 2, G = (gk + ga) / 2;
+                dbl = (S >= 0.75 && G >= 1.08) || (S >= 0.62 && G >= 1.22);
+                if (getenv("OD2_DEBUG_TEMPO")) fprintf(stderr, "  low zone: onsets off-beat %.2f, gain %.2f  S %.3f G %.3f\n", ra, ga, S, G);
+            }
+            if (getenv("OD2_DEBUG_TEMPO")) fprintf(stderr, "  octave check %.2f: off-beat kick %.2f, gain %.2f -> %s\n", bb, rl, gk, dbl ? "double" : "keep");
+            if (dbl) bb = refine_t(o, n, 2 * bb, 0.003, NULL);
             else break;
         }
     }
@@ -379,6 +574,15 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
     for (int i = 0; i < 2; i++) {
         double drift = fabs(snaps[i] - fb) * nbeats / fb;
         if (drift < 0.04) { fb = snaps[i]; fs = fold_score(o, n, 60 * ENV_RATE / fb, 64, NULL); break; }
+    }
+    /* whole numbers first (see whole_bpm) */
+    if (a->fine.n > 100) {
+        int fn = a->fine.n;
+        float *f = malloc(fn * sizeof(float));
+        for (int i = 0; i < fn; i++) f[i] = logf(a->fine.v[i] + 1e-6f);
+        double w = whole_bpm(f, fn, o, n, fb, r->duration, atomic_load(&g_bpm_lo));
+        free(f);
+        if (w != fb) { fb = w; fs = fold_score(o, n, 60 * ENV_RATE / fb, 64, NULL); }
     }
     if (getenv("OD2_DEBUG_TEMPO"))
         fprintf(stderr, "  coarse %.2f, fold %.3f, final %.4f score %.3f\n", bpm0, bb, fb, fs);
@@ -452,16 +656,23 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
         }
     }
 
-    /* bar origin: first grid beat at or after the first sound */
-    double fbt = t0;
-    while (fbt < r->audio_start - 0.03) fbt += period;
-    r->first_beat = fbt;
-    r->default_cue = (fbt - r->audio_start < 4 * period) ? fbt : r->audio_start;
+    /* Bar origin: the first grid beat at the first sound. t0 was folded into 0..period, so a track
+     * that starts right on its first kick -- whose beat sits a few ms BEFORE the first sample, or
+     * before the -48 dB threshold, once the grid is on the attacks -- had that beat wrapped to the
+     * END of the beat, and the grid began on beat 2 (1.0 skipped "beat 1" on most club edits).
+     * Now a beat up to a fifth of a beat (at most 70 ms) before the first sound is beat 1. */
+    double tol = 0.2 * period; if (tol > 0.07) tol = 0.07; if (tol < 0.03) tol = 0.03;
+    double fbt = t0 - period;
+    while (fbt < r->audio_start - tol) fbt += period;
+    r->first_beat = fbt;                                   /* may be a few ms before 0: still beat 1 */
+    double cue = (fbt - r->audio_start < 4 * period) ? fbt : r->audio_start;
+    r->default_cue = cue < 0 ? 0 : cue;
     return 0;
 }
 
 void analyzer_free(Analyzer *a) {
     if (!a) return;
-    free(a->wave); free(a->env_low.v); free(a->env_hi.v); free(a->fine.v);
+    free(a->wave); free(a->env_low.v); free(a->env_hi.v); free(a->fine.v); free(a->ld.v);
+    keydet_free(a->kd);
     free(a);
 }

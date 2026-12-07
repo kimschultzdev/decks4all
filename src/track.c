@@ -236,7 +236,7 @@ void read_tags(const char *path, char *title, size_t tn, char *artist, size_t an
 /* ---- cache ------------------------------------------------------------- */
 
 #define CACHE_MAGIC "OD2C"
-#define CACHE_VER 3   /* 3: tempo detection 60-260 BPM (fast tracks were halved) */
+#define CACHE_VER 6   /* 6: 1.1 -- key detection; 5: -- loudness for auto-gain, beat 1 fix, whole-number BPM, octave */
 /* the file's version word also carries the BPM range the result was made for
  * (Settings > BPM range): another range reads as "not analysed yet" */
 static uint32_t cache_ver(void) { return CACHE_VER | (uint32_t)atomic_load(&g_bpm_lo) << 16; }
@@ -257,6 +257,8 @@ typedef struct {
     double bpm, first_beat, audio_start, default_cue, duration, confidence;
     float  wave_gain;
     uint32_t wave_cols;
+    float  lufs, lufs_loud, peak_db, lufs_top[4];
+    int32_t key; float key_conf;
 } CacheHdr;
 
 static void grid_file(const char *dir, const char *path, char *out, size_t n) {
@@ -290,6 +292,36 @@ void grid_override_save(const char *dir, const char *path, double bpm, double fb
     if (fclose(f) == 0) plat_replace_file(tmp, fn); else remove(tmp);
 }
 
+/* a track's manual GAIN (Settings > Gain & loudness > manual deck GAIN: per track) */
+static void gain_file(const char *dir, const char *path, char *out, size_t n) {
+    cache_file(dir, path, out, n);
+    size_t l = strlen(out);
+    if (l > 4 && !strcmp(out + l - 4, ".od2")) snprintf(out + l - 4, n - (l - 4), ".gain");
+}
+
+int gain_override_load(const char *dir, const char *path, float *db) {
+    char fn[1200]; gain_file(dir, path, fn, sizeof fn);
+    FILE *f = fopen(fn, "r");
+    if (!f) return 0;
+    float g = 0; char line[128]; int ok = 0;
+    while (fgets(line, sizeof line, f)) if (sscanf(line, " gain_db = %f", &g) == 1) ok = 1;
+    fclose(f);
+    if (!ok || !(g >= -12 && g <= 12)) return 0;
+    *db = g;
+    return 1;
+}
+
+void gain_override_save(const char *dir, const char *path, float db) {
+    char fn[1200], tmp[1300]; gain_file(dir, path, fn, sizeof fn);
+    if (fabsf(db) < 0.05f) { remove(fn); return; }
+    snprintf(tmp, sizeof tmp, "%s.tmp", fn);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    const char *b = strrchr(path, '/');
+    fprintf(f, "# decks4all manual GAIN for %s\ngain_db = %.1f\n", b ? b + 1 : path, db);
+    if (fclose(f) == 0) plat_replace_file(tmp, fn); else remove(tmp);
+}
+
 void grid_override_clear(const char *dir, const char *path) {
     char fn[1200]; grid_file(dir, path, fn, sizeof fn);
     remove(fn);
@@ -314,6 +346,9 @@ int cache_load_raw(const char *dir, const char *path, AnalysisResult *r) {
         r->bpm = h.bpm; r->first_beat = h.first_beat; r->audio_start = h.audio_start;
         r->default_cue = h.default_cue; r->duration = h.duration; r->confidence = h.confidence;
         r->wave_gain = h.wave_gain; r->wave_cols = h.wave_cols;
+        r->lufs = h.lufs; r->lufs_loud = h.lufs_loud; r->peak_db = h.peak_db;
+        memcpy(r->lufs_top, h.lufs_top, sizeof r->lufs_top);
+        r->key = h.key; r->key_conf = h.key_conf;
         r->wave = malloc((size_t)h.wave_cols * NBANDS + 1);
         ok = fread(r->wave, NBANDS, h.wave_cols, f) == h.wave_cols;
         if (!ok) { free(r->wave); r->wave = NULL; }
@@ -333,6 +368,9 @@ void cache_save(const char *dir, const char *path, const AnalysisResult *r) {
     h.bpm = r->bpm; h.first_beat = r->first_beat; h.audio_start = r->audio_start;
     h.default_cue = r->default_cue; h.duration = r->duration; h.confidence = r->confidence;
     h.wave_gain = r->wave_gain; h.wave_cols = r->wave_cols;
+    h.lufs = r->lufs; h.lufs_loud = r->lufs_loud; h.peak_db = r->peak_db;
+    memcpy(h.lufs_top, r->lufs_top, sizeof h.lufs_top);
+    h.key = r->key; h.key_conf = r->key_conf;
     int ok = fwrite(&h, sizeof h, 1, f) == 1 &&
              (r->wave_cols == 0 || fwrite(r->wave, NBANDS, r->wave_cols, f) == (size_t)r->wave_cols);
     ok &= fclose(f) == 0;
@@ -342,6 +380,7 @@ void cache_save(const char *dir, const char *path, const AnalysisResult *r) {
 /* ---- tracks ------------------------------------------------------------ */
 
 static char g_cache_dir[1024];
+const char *track_cache_dir(void) { return g_cache_dir; }
 extern _Atomic int g_loaders;          /* library.c pauses while > 0 */
 
 void track_retain(Track *t) { if (t) atomic_fetch_add(&t->refs, 1); }
@@ -358,9 +397,17 @@ static void lower_priority(int niceness) {
     plat_lower_thread(niceness);
 }
 
+static void apply_loudness(Track *t, const AnalysisResult *r) {
+    t->lufs = r->lufs; t->lufs_loud = r->lufs_loud; t->peak_db = r->peak_db;
+    memcpy(t->lufs_top, r->lufs_top, sizeof t->lufs_top);
+    t->key_det = r->key;
+    atomic_store_explicit(&t->loud_ok, r->lufs > LOUD_UNKNOWN + 1 ? 1 : -1, memory_order_release);
+}
+
 static void apply_result(Track *t, const AnalysisResult *r) {
     t->bpm = r->bpm; t->first_beat = r->first_beat; t->audio_start = r->audio_start;
     t->default_cue = r->default_cue; t->wave_gain = r->wave_gain;
+    apply_loudness(t, r);
     atomic_store_explicit(&t->analysed, r->bpm > 0 ? 1 : -1, memory_order_release);
 }
 
@@ -421,6 +468,7 @@ static int loader_main(void *p) {
                         t->title, r.bpm, r.first_beat, r.default_cue, r.confidence);
             } else {
                 t->audio_start = r.audio_start; t->default_cue = r.audio_start; t->wave_gain = r.wave_gain;
+                apply_loudness(t, &r);
                 atomic_store(&t->analysed, -1);
             }
             free(r.wave);
@@ -439,6 +487,7 @@ Track *track_load(const char *path, int rate, const char *cache_dir) {
     read_tags(path, t->title, sizeof t->title, t->artist, sizeof t->artist, t->key, sizeof t->key);
     t->rate = rate;
     t->wave_gain = 2.f;
+    t->key_det = -1;
     t->wave = calloc((size_t)MAX_WAVE_COLS, NBANDS);
     atomic_store(&t->refs, 2);                       /* caller + loader */
 

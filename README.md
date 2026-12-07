@@ -1,4 +1,4 @@
-# decks4all 1.0
+# decks4all 1.1
 
 A two-deck, XDJ-style DJ player written in C11 on SDL2.
 
@@ -29,7 +29,7 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
 ## What it does
 - **Decks and analysis:**
   - Two decks playing MP3, FLAC, WAV and AIFF.
-  - Each track is analysed once (BPM from 60 to 260, beat grid, auto cue) and the result is cached.
+  - Each track is analysed once (BPM from 60 to 260, beat grid, auto cue, key, loudness) and the result is cached.
   - Scrolling 3-band waveforms are drawn at each deck's tempo, so synced beats line up across the screen.
   - Each deck also shows an overview of the whole track.
 - **Sync and tempo:**
@@ -45,9 +45,11 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
   - Linkwitz-Riley crossovers at 250 Hz and 2.5 kHz
   - full kill, up to +6 dB, no clicks
   - it isn't on the gamepad by default; map it to buttons or MIDI
-- **Mixer:** HPF lock, FX lock and backspin (stick + SELECT), five crossfader curves, master headroom, seven skins (including the light SAKURA).
+- **Auto-gain:** every track is levelled to a loudness target (-14 LUFS by default) from its loudest parts; manual GAIN per deck (remembered per track) and a master gain, both also automatic; everything in Settings > Gain & loudness.
+- **Keys:** detected key shown as Camelot and note name (8A · A min).
+- **Mixer:** HPF lock, FX lock and backspin (stick + SELECT), five crossfader curves, nine skins (including SKY GLASS and DESKTOP 95).
 - **Beat grid editor** for each track: bar count, offset, BPM, metronome and a drift check.
-- **Folder browser:** browse the whole storage (other SD cards, USB sticks, any disk); the last folder is remembered.
+- **Folder browser:** browse the whole storage (other SD cards, USB sticks, any disk); sort by name, artist, BPM, key, length or not-played; tracks played in this set are ticked; BPM range per folder.
 - **Button & MIDI mapping:** two pad layers and MIDI learn. MIDI works on Linux, Windows and macOS.
 - **Audio routing:**
   - stereo, split cue, a 4-channel interface, or two devices
@@ -62,11 +64,11 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
 ## Get it running
 | Where | Download | How |
 |--|--|--|
-| Handheld (PortMaster) | `decks4all-1.0-PortMaster.zip` | unzip into `roms/ports/` |
-| Windows | `decks4all-1.0-Windows.zip` | unzip, run `decks4all.exe` |
-| macOS | `decks4all-1.0-macOS.zip` | unzip, double-click `Build on Mac.command` |
-| Linux | `decks4all-1.0-Linux-x86_64.tar.gz` | unpack, run `decks4all.sh` |
-| Source | `decks4all-1.0-source.zip` / `.tar.gz` | see `docs/BUILDING.md` |
+| Handheld (PortMaster) | `decks4all-1.1-PortMaster.zip` | unzip into `roms/ports/` |
+| Windows | `decks4all-1.1-Windows.zip` | unzip, run `decks4all.exe` |
+| macOS | `decks4all-1.1-macOS.zip` | unzip, double-click `Build on Mac.command` |
+| Linux | `decks4all-1.1-Linux-x86_64.tar.gz` | unpack, run `decks4all.sh` |
+| Source | `decks4all-1.1-source.zip` / `.tar.gz` | see `docs/BUILDING.md` |
 
 How to play: [`port/decks4all/CONTROLS.md`](port/decks4all/CONTROLS.md).
 

@@ -1,4 +1,4 @@
-# decks4all — 1.0
+# decks4all — 1.1
 
 Two decks on one 720x720 screen, XDJ-style. Runs on PortMaster handhelds
 and on Windows, macOS and Linux computers (see *On a computer*).
@@ -25,13 +25,26 @@ storage: another SD card, a USB stick, other folders (on Windows, up to
 the list of drives).
 
 **Analysis:** new tracks in the folder you are in are analysed (BPM, beat
-grid) in the background once — ~10 s each — then cached. Tempos
-from 60 to 260 BPM are found (house and techno through hardstyle, hardcore
-and frenchcore). If you know the tempos you play, set **Settings > BPM range**
-(e.g. 90 - 180 or 130 - 260): every track then lands inside that range. When
-you change it, the folder you are browsing is re-analysed as soon as you leave
-Settings, and other folders follow when you open them. A single track at the
-wrong octave is fixed in the grid editor with SELECT + L2 / R2 (÷2 / ×2).
+grid, key, loudness) in the background once — ~10 s each — then cached.
+Tempos from 60 to 260 BPM are found (house and techno through hardstyle,
+hardcore and frenchcore), whole numbers first. If a folder holds tempos you
+know, set **Settings > BPM range for this folder** (e.g. 90 - 180 for D&B,
+130 - 260 for hardcore): every track in it — and in its sub-folders — then
+lands inside that range. The folder is re-analysed as soon as you leave
+Settings. A single track at the wrong octave is fixed in the grid editor
+with SELECT + L2 / R2 (÷2 / ×2).
+
+**Sorting:** SELECT + UP / DOWN in BROWSE: file name, title, artist, BPM
+(low-high / high-low), key (Camelot), length, not played first.
+
+**Played this set:** a track that has been on the master for 30 s (deck
+playing, fader and crossfader open) gets a green tick and its place in the
+set (#1, #2, ...). The marks survive a restart; they are dropped when the
+app starts more than 8 h after the last one (a new gig), or from Settings.
+
+**Keys** are shown as Camelot and note name: `8A · A min`. A key tag
+(Mixed In Key, rekordbox, Traktor) is shown first; Settings > Key shown can
+show only the detected key.
 
 ## Pad
 | | Deck A | Deck B |
@@ -90,13 +103,16 @@ After a trick that stick does nothing until it is back in the centre, so the
 SELECT layer's tempo / volume don't move by accident.
 
 ## Settings (from BROWSE, press R2)
-A scrolling list: skin (CLASSIC / NEON / DAYLIGHT / CANDY / RETRO / BOOTH / SAKURA), frame rate (60 / 30),
-HPF lock frequency (300–1500 Hz, default 600), master headroom (0 / -3 / -6 /
--9 dB), key lock on new decks, pitch range (±6 / ±10 / ±16 / WIDE ±100 %),
+A scrolling list: skin (CLASSIC / NEON / DAYLIGHT / CANDY / RETRO / BOOTH / SAKURA /
+SKY GLASS / DESKTOP 95), frame rate (60 / 30),
+HPF lock frequency (300–1500 Hz, default 600), master gain (manual, -12 to
++6 dB), key lock on new decks, pitch range (±6 / ±10 / ±16 / WIDE ±100 %),
 quantize, DSP/FPS readout, default waveform zoom, crossfader curve, and the
 four stick FX: **Deck A stick UP / DOWN, Deck B stick UP / DOWN**,
-**Play button quantization**, **BPM range** (AUTO, or one octave from
-60 - 120 up to 130 - 260 BPM: track analysis puts every BPM inside it),
+**Play button quantization**, **Gain & loudness** (a page of its own, see
+below), **Played-track marks** (RIGHT clears them), **Key shown**, **BPM range
+for this folder** (AUTO, or one octave from 60 - 120 up to 130 - 260 BPM:
+track analysis puts every BPM inside it),
 two submenus: **Button & MIDI mapping** and
 **Audio routing & headphone cue**, and **Credits** (author and libraries). D-pad
 up/down chooses, left/right changes (live), B or R2 goes back and saves to
@@ -127,6 +143,27 @@ Every curve is rounded at its corners and the fader is smoothed (~12 ms) and
 ramped per sample, so even an instant D-pad slam never clicks. The tempo
 stick moves through the same share of the fader at every pitch range, so
 ±6 % is finer, like a CDJ.
+
+## Gain & loudness (Settings > Gain & loudness)
+- **Deck auto-gain** (ON): every track gets a fixed gain from its measured
+  loudness (ITU BS.1770 LUFS) to the **target** (-14 LUFS). It measures the
+  **loudest 30 %** of the track by default (or 50 / 20 / 10 %, or the whole
+  track): the drops and choruses, not the peaks. Loud masters are turned
+  down (up to the **max cut**, -18 dB); quiet ones are lifted at most the
+  **max boost** (+3 dB) and never past their own peak. Nothing is measured
+  live, so the level cannot pump. If a measurement arrives while the deck
+  is playing, it **glides** at 3 dB/s (or waits until the deck stops).
+- **Manual deck GAIN** (±12 dB): pad buttons or a MIDI knob (map them in
+  Button & MIDI mapping; nothing is mapped by default). It is **remembered
+  per track** (or back to 0 dB on load, or stays on the deck). The GAIN
+  meter next to the EQ shows the total; its white tick is the auto part.
+- **Master auto-gain** (ON): a slow leveler on the summed decks, to -14 LUFS,
+  between -6 and +2 dB, 0.15 dB/s. It only lifts on full-level music (never
+  a breakdown or silence) and ignores changes under 1 dB.
+- **Master gain (manual)**, -12 to +6 dB, and where the soft **limiter**
+  starts (-1 / -2 / -3 / -6 dBFS; it never clips).
+- The bottom of the page shows each deck's loudness and gains, and the
+  master's, live. The deck screen shows MASTER and AUTO under the crossfader.
 
 ## Button & MIDI mapping (Settings > Button & MIDI mapping)
 Every deck-screen function is listed with its pad button and MIDI control.
@@ -290,8 +327,12 @@ from this folder. Thank you!
 
 `log.txt` next to this file has everything: audio driver and rate, pad
 name, analysis results, `[mem]` and `status` lines every 15 s.
-Buttons feel swapped? Set `OD2_PAD_DEBUG=1` in `pad.conf`, press them,
-and read the raw index at the top of the screen.
+Buttons feel swapped? On ROCKNIX the firmware's own button map is used;
+on other firmwares (Knulli, muOS, ArkOS, AmberELEC, CrossMix, ...) the pad
+is read through PortMaster's mapping for your device, by position. If it is
+still wrong: in `pad.conf` set `OD2_PAD=native` and `OD2_PAD_DEBUG=1`, press
+the buttons, read the raw index at the top of the screen and set the
+`OD2_BTN_*` lines. `log.txt` names the pad and the mapping in use.
 
 Credits and licences: Settings > Credits. SDL2 (zlib licence), dr_libs
 (public domain / MIT-0), stb_truetype and stb_image_write (public domain /

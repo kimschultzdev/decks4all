@@ -44,6 +44,9 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_A_KILL_MID]   = { "A_KILL_MID", "Deck A  EQ MID kill", 0, 0 },
     [ACT_A_KILL_LOW]   = { "A_KILL_LOW", "Deck A  EQ LOW kill", 0, 0 },
     [ACT_A_EQ_RESET]   = { "A_EQ_RESET", "Deck A  EQ reset (flat)", 0, 0 },
+    [ACT_A_GAIN_UP]    = { "A_GAIN_UP", "Deck A  GAIN +1 dB", 0, 0 },
+    [ACT_A_GAIN_DOWN]  = { "A_GAIN_DOWN", "Deck A  GAIN -1 dB", 0, 0 },
+    [ACT_A_GAIN_RESET] = { "A_GAIN_RESET", "Deck A  GAIN back to auto (0 dB)", 0, 0 },
     [ACT_B_CUE]        = { "B_CUE", "Deck B  CUE", 1, 0 },
     [ACT_B_PLAY]       = { "B_PLAY", "Deck B  PLAY / PAUSE", 1, 0 },
     [ACT_B_SYNC]       = { "B_SYNC", "Deck B  SYNC", 1, 0 },
@@ -60,6 +63,9 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_B_KILL_MID]   = { "B_KILL_MID", "Deck B  EQ MID kill", 1, 0 },
     [ACT_B_KILL_LOW]   = { "B_KILL_LOW", "Deck B  EQ LOW kill", 1, 0 },
     [ACT_B_EQ_RESET]   = { "B_EQ_RESET", "Deck B  EQ reset (flat)", 1, 0 },
+    [ACT_B_GAIN_UP]    = { "B_GAIN_UP", "Deck B  GAIN +1 dB", 1, 0 },
+    [ACT_B_GAIN_DOWN]  = { "B_GAIN_DOWN", "Deck B  GAIN -1 dB", 1, 0 },
+    [ACT_B_GAIN_RESET] = { "B_GAIN_RESET", "Deck B  GAIN back to auto (0 dB)", 1, 0 },
     [ACT_XF_LEFT]      = { "XF_LEFT", "Crossfader towards A (hold slides)", -1, 0 },
     [ACT_XF_RIGHT]     = { "XF_RIGHT", "Crossfader towards B (hold slides)", -1, 0 },
     [ACT_XF_A]         = { "XF_A", "Crossfader hard A", -1, 0 },
@@ -69,6 +75,9 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_ZOOM_OUT]     = { "ZOOM_OUT", "Waveform zoom out", -1, 0 },
     [ACT_QUANTIZE]     = { "QUANTIZE", "Quantize on / off", -1, 0 },
     [ACT_BROWSER]      = { "BROWSER", "Open BROWSE", -1, 0 },
+    [ACT_MASTER_UP]    = { "MASTER_UP", "Master gain +1 dB", -1, 0 },
+    [ACT_MASTER_DOWN]  = { "MASTER_DOWN", "Master gain -1 dB", -1, 0 },
+    [ACT_MASTER_RESET] = { "MASTER_RESET", "Master gain back to 0 dB", -1, 0 },
     [ACT_XFADER]       = { "XFADER", "Crossfader (MIDI fader)", -1, 1 },
     [ACT_A_VOL]        = { "A_VOL", "Deck A  volume (MIDI fader)", 0, 1 },
     [ACT_B_VOL]        = { "B_VOL", "Deck B  volume (MIDI fader)", 1, 1 },
@@ -84,6 +93,9 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_B_EQ_HI]      = { "B_EQ_HI", "Deck B  EQ HI (MIDI knob)", 1, 1 },
     [ACT_B_EQ_MID]     = { "B_EQ_MID", "Deck B  EQ MID (MIDI knob)", 1, 1 },
     [ACT_B_EQ_LOW]     = { "B_EQ_LOW", "Deck B  EQ LOW (MIDI knob)", 1, 1 },
+    [ACT_A_GAIN]       = { "A_GAIN", "Deck A  GAIN +-12 dB (MIDI knob)", 0, 1 },
+    [ACT_B_GAIN]       = { "B_GAIN", "Deck B  GAIN +-12 dB (MIDI knob)", 1, 1 },
+    [ACT_MASTER_GAIN]  = { "MASTER_GAIN", "Master gain -12..+6 dB (MIDI knob)", -1, 1 },
 };
 
 const char *action_name(int a) { return a > 0 && a < NACT ? ACT[a].name : "--"; }
@@ -133,6 +145,14 @@ static void eq_reset(int k) {
     ui_toast("DECK %c  EQ FLAT", 'A' + k);
 }
 
+static void gain_step(int k, float step) {
+    Deck *d = &g_eng.deck[k];
+    deck_trim(d, step == 0 ? 0 : roundf(d->trim_db + step));
+    float au = autogain_db(d->track);
+    if (g_eng.ag_on) ui_toast("DECK %c  GAIN %+.0f dB  (auto %+.1f dB)", 'A' + k, d->trim_db, au);
+    else ui_toast("DECK %c  GAIN %+.0f dB", 'A' + k, d->trim_db);
+}
+
 static void action_down(int a) {
     Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
     switch (a) {
@@ -152,6 +172,9 @@ static void action_down(int a) {
     case ACT_A_KILL_MID: eq_kill(0, 1); break;        case ACT_B_KILL_MID: eq_kill(1, 1); break;
     case ACT_A_KILL_LOW: eq_kill(0, 2); break;        case ACT_B_KILL_LOW: eq_kill(1, 2); break;
     case ACT_A_EQ_RESET: eq_reset(0); break;          case ACT_B_EQ_RESET: eq_reset(1); break;
+    case ACT_A_GAIN_UP: gain_step(0, 1); break;       case ACT_B_GAIN_UP: gain_step(1, 1); break;
+    case ACT_A_GAIN_DOWN: gain_step(0, -1); break;    case ACT_B_GAIN_DOWN: gain_step(1, -1); break;
+    case ACT_A_GAIN_RESET: gain_step(0, 0); break;    case ACT_B_GAIN_RESET: gain_step(1, 0); break;
     case ACT_XF_LEFT:  g_eng.xfade -= 0.05f; if (g_eng.xfade < 0) g_eng.xfade = 0; break;
     case ACT_XF_RIGHT: g_eng.xfade += 0.05f; if (g_eng.xfade > 1) g_eng.xfade = 1; break;
     case ACT_XF_A: g_eng.xfade = 0.f; ui_toast("CROSSFADER: A"); break;
@@ -161,6 +184,12 @@ static void action_down(int a) {
     case ACT_ZOOM_OUT: zoom_step(+1); break;
     case ACT_QUANTIZE: g_eng.quantize = !g_eng.quantize; g_set.quantize = g_eng.quantize; ui_toast("QUANTIZE %s", g_eng.quantize ? "ON" : "OFF"); break;
     case ACT_BROWSER: g_ui.browser = 1; break;
+    case ACT_MASTER_UP: case ACT_MASTER_DOWN: case ACT_MASTER_RESET:
+        master_manual(a == ACT_MASTER_RESET ? 0 : roundf(g_eng.master_db) + (a == ACT_MASTER_UP ? 1 : -1));
+        g_set.headroom_db = (int)lroundf(g_eng.master_db);
+        if (g_eng.mg_on) ui_toast("MASTER %+.0f dB  (auto %+.1f dB)", g_eng.master_db, g_eng.mg_auto);
+        else ui_toast("MASTER %+.0f dB", g_eng.master_db);
+        break;
     }
 }
 
@@ -191,6 +220,11 @@ static void action_value(int a, int v) {
         g_eng.deck[k].eq[band] = abs(v - 64) <= 1 ? 0.5f : x;      /* centre detent = 0 dB */
         break;
     }
+    case ACT_A_GAIN: case ACT_B_GAIN:                   /* centre detent = 0 dB */
+        deck_trim(&g_eng.deck[a == ACT_B_GAIN], abs(v - 64) <= 1 ? 0.f : (v - 64) / 63.f * 12.f); break;
+    case ACT_MASTER_GAIN:                              /* centre detent = 0 dB; -12 .. +6 */
+        master_manual(abs(v - 64) <= 1 ? 0.f : v < 64 ? (v - 64) / 64.f * 12.f : (v - 64) / 63.f * 6.f);
+        g_set.headroom_db = (int)lroundf(g_eng.master_db); break;
     case ACT_CUE_MIX: g_eng.cue_mix = x; g_set.cue_mix = (int)lroundf(x * 100); break;
     case ACT_CUE_VOL: g_eng.cue_level = x; g_set.cue_level = (int)lroundf(x * 100); break;
     }

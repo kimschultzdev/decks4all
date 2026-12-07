@@ -52,7 +52,7 @@ STRIP_WIN=strip`.
 
 ## macOS (on a Mac, Apple Silicon or Intel)
 
-    ./platform/macos/build_macos.sh   # or double-click "Build on Mac.command"
+    bash ./platform/macos/build_macos.sh   # or double-click "Build on Mac.command"
 
 Needs the Xcode Command Line Tools (the script offers to install them) and
 Homebrew for SDL2. SDL2 is linked statically, so the app runs on other Macs

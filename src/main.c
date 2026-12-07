@@ -420,6 +420,41 @@ static void select_gestures(void) {
  * when it is let go without another button. In the mapping menu, START let
  * go alone (while waiting for a button) assigns START itself. */
 static int g_start_armed, g_start_used, g_start_map;
+/* HOT CUE mode (per deck, stick + START switches it): stick up + Y X B A is
+ * hot cue 1-4, stick down + Y X B A is 5-8. A tap sets an empty cue or plays
+ * from a set one; holding the button 1 s clears it. */
+static int g_hc_btn[B_COUNT];             /* 1 + deck * NHOTCUES + cue the button is working, 0 none */
+static int g_hc_done[B_COUNT];            /* the hold can no longer clear it */
+static const int HC_SLOT[B_COUNT] = { [B_Y] = 1, [B_X] = 2, [B_B] = 3, [B_A] = 4 };
+static int hc_bank(int k) {               /* -1, 0 stick up (1-4), 1 stick down (5-8) */
+    if (!g_set.hc_mode[k] || g_stick_used[k]) return -1;
+    float x = axis(k * 2), y = axis(k * 2 + 1);
+    if (fabsf(y) <= fabsf(x) || fabsf(y) < 0.4f) return -1;
+    return y < 0 ? 0 : 1;
+}
+static int deck_screen_gestures(int b) {  /* 1: the press was a stick gesture */
+    if (b == B_START)
+        for (int k = 0; k < 2; k++) {
+            if (g_stick_used[k] || (fabsf(axis(k * 2)) < 0.4f && fabsf(axis(k * 2 + 1)) < 0.4f)) continue;
+            g_set.hc_mode[k] = !g_set.hc_mode[k];
+            settings_save();
+            ui_toast("DECK %c  stick up / down: %s", 'A' + k, g_set.hc_mode[k] ? "HOT CUES  (+ Y X B A, hold 1 s clears)" : "FX");
+            g_stick_used[k] = 1;
+            return 1;
+        }
+    if (HC_SLOT[b])
+        for (int k = 0; k < 2; k++) {
+            int bank = hc_bank(k);
+            if (bank < 0) continue;
+            int i = bank * 4 + HC_SLOT[b] - 1;
+            Deck *d = &g_eng.deck[k];
+            g_hc_btn[b] = 1 + k * NHOTCUES + i;
+            g_hc_done[b] = d->hotcue[i] < 0;              /* a cue just set is not cleared by holding on */
+            deck_hotcue(d, i);
+            return 1;
+        }
+    return 0;
+}
 
 static void press(int b) {
     Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
@@ -432,6 +467,7 @@ static void press(int b) {
     if (g_ui.settings) { settings_press(b); return; }
     if (g_ed.open) { editor_press(b); return; }
     if (g_ui.browser) { browser_press(b); return; }
+    if (!g_held[B_SELECT] && !(g_held[B_START] && g_start_armed) && deck_screen_gestures(b)) return;   /* not on the START layer */
     /* the deck screen: whatever the mapping says (the default is the original layout) */
     if (b == B_START && !g_held[B_SELECT]) { g_start_armed = 1; g_start_used = 0; return; }
     int layer = g_held[B_SELECT] ? LAYER_SELECT : g_held[B_START] && g_start_armed ? LAYER_START : LAYER_PLAIN;
@@ -443,6 +479,7 @@ static void press(int b) {
 static void release(int b) {
     g_last_input = now_seconds();
     g_held[b] = 0;
+    if (g_hc_btn[b]) { g_hc_btn[b] = 0; return; }
     if (b == B_START && g_start_map) {                 /* mapping menu: START alone */
         g_start_map = 0;
         if (g_ui.settings && g_ui.sub == 1 && g_ui.map_wait) {
@@ -498,7 +535,7 @@ static void continuous(float dt) {
             if (y != 0) { d->volume -= y * 0.9f * dt; if (d->volume < 0) d->volume = 0; if (d->volume > 1) d->volume = 1; }
         } else {
             if (fabsf(x) >= fabsf(y)) { d->jog = x; }
-            else { d->jog = 0; ftarget = -reach_scale(k * 2 + 1, y); }
+            else { d->jog = 0; if (!g_set.hc_mode[k]) ftarget = -reach_scale(k * 2 + 1, y); }
             if (ftarget == 0) ftarget = g_midi_fx[k];          /* a MIDI FX knob, when the stick rests */
         }
         /* the two effects are independent: a locked one holds (everywhere), the
@@ -550,6 +587,14 @@ static void continuous(float dt) {
             if (a == ACT_XF_RIGHT) { g_eng.xfade += 1.2f * dt; if (g_eng.xfade > 1) g_eng.xfade = 1; }
         }
     }
+    int deck_screen = !g_ui.settings && !g_ed.open && !g_ui.browser;
+    for (int k = 0; k < 2; k++) g_ui.hc_bank[k] = deck_screen && !g_held[B_SELECT] ? hc_bank(k) : -1;
+    for (int b = 0; b < B_COUNT; b++)                  /* hot cue button held 1 s: clear it */
+        if (g_hc_btn[b] && !g_hc_done[b] && g_held[b] && now - g_down_at[b] >= 1000) {
+            int v = g_hc_btn[b] - 1;
+            deck_hotcue_clear(&g_eng.deck[v / NHOTCUES], v % NHOTCUES);
+            g_hc_done[b] = 1;
+        }
     g_ui.select_held = g_held[B_SELECT];
     g_ui.start_held = g_held[B_START] && g_start_armed && !g_held[B_SELECT];
 }
@@ -697,6 +742,14 @@ static void run_cmd(const char *c) {
         else if (IS("gain")) deck_trim(d, (float)v);
         else if (IS("mute")) { int q = (int)v; if (q >= 0 && q < NSTEMS) d->stem_mute[q] = !d->stem_mute[q]; }
         else if (IS("stemvol")) { int q = (int)v; if (q >= 0 && q < NSTEMS) d->stem_vol[q] = (float)(v - q); }   /* "2.5" = stem 2 at 0.5 */
+        else if (IS("hc")) deck_hotcue(d, (int)v - 1);
+        else if (IS("hcclear")) deck_hotcue_clear(d, (int)v - 1);
+        else if (IS("hcmode")) g_set.hc_mode[d->id] = (int)v;
+        else if (IS("hclog")) {
+            char b[256]; int n = 0;
+            for (int i = 0; i < NHOTCUES; i++) n += snprintf(b + n, sizeof b - n, " %d:%.3f", i + 1, d->hotcue[i]);
+            od2_log("hclog %c: pos %.3f playing %d loop %d |%s", 'A' + d->id, d->pos / (d->track ? d->track->rate : 1), d->playing, d->loop_on, b);
+        }
     } else if (IS("xfade")) g_eng.xfade = (float)v;
     else if (IS("browser")) g_ui.browser = (int)v;
     else if (IS("select")) g_ui.select_held = (int)v;
@@ -779,6 +832,7 @@ static void run_cmd(const char *c) {
 #endif
     }
     else if (IS("shot")) screenshot(eq + 1);
+    else if (IS("wait")) { SDL_Delay((Uint32)v); continuous(0); }     /* real time passes (button holds) */
     else if (IS("editor")) { int ti = -1; for (int i = 0, c = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && c++ == (int)v) { ti = i; break; }
         if (ti >= 0) { editor_open(g_lib.e[ti].path, g_cache); for (int i = 0; i < 400 && atomic_load(&g_ed.t->decode_state) == 0; i++) SDL_Delay(20); editor_poll(); } }
     else if (IS("edclose")) editor_close();

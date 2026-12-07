@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+- **Hot cues: 8 per deck**, saved with the track (`.cues` next to its cache
+  file). Push a deck's stick and press START to switch that stick between FX
+  and HOT CUE mode (remembered in settings). In HOT CUE mode: stick up +
+  Y X B A = cues 1-4, stick down + Y X B A = cues 5-8; tap sets an empty cue
+  (on the beat with quantize on) or plays from a set one (keeping the beat
+  phase when playing with quantize on); hold 1 s clears it. Coloured, numbered
+  flags in the waveform and ticks in the overview. Off by default: with both
+  decks in FX mode every screen and the audio are unchanged. Not on the START
+  layer, so stem mutes still work.
+
 ## 1.2 (December 2026)
 - **Stems.** A track with stems split on a computer (Demucs, UVR, Logic ...)
   in a `Track.stems/` folder or as `Track (Vocals).wav`-style files plays as

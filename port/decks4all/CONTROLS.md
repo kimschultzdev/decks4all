@@ -149,6 +149,30 @@ Push a deck's stick first, then press SELECT:
 After a trick that stick does nothing until it is back in the centre, so the
 SELECT layer's tempo / volume don't move by accident.
 
+## Hot cues
+Each deck has 8 hot cues, saved with the track (they are back when you load
+it again).
+
+**Switch a deck's stick to HOT CUE mode:** push that deck's stick (any
+direction) and press **START**. Do the same to go back to FX. The deck shows
+a **HOT CUE** pill and the choice is remembered. In HOT CUE mode stick up /
+down plays no FX; left / right is still the jog.
+
+| | Y | X | B | A |
+|---|---|---|---|---|
+| stick **up** + | 1 | 2 | 3 | 4 |
+| stick **down** + | 5 | 6 | 7 | 8 |
+
+- **Tap** an empty cue: it is set at the playhead (on the beat with quantize on).
+- **Tap** a set cue: the deck jumps there and plays. A playing deck with
+  quantize on keeps its place in the beat.
+- **Hold** the button 1 s: that cue is cleared.
+
+The left stick works deck A's cues, the right stick deck B's -- all four
+letter buttons belong to that deck while its stick is pushed. To place a cue
+exactly: pause, scrub with the stick left / right, then stick up / down + a
+letter. While a stick is pushed the hint bar shows which letter is which cue.
+
 ## Settings (from BROWSE, press R2)
 A scrolling list: **Skin**, **Colours**, **Waveform colours** and **Background** (see below), frame rate (60 / 30),
 HPF lock frequency (300–1500 Hz, default 600), master gain (manual, -12 to

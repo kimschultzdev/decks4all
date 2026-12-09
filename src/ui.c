@@ -19,7 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
-UiState g_ui;
+UiState g_ui = { .hc_bank = { -1, -1 } };     /* no hot cue bank up */
 
 extern const unsigned char font_semibold[], font_bold[];
 extern const size_t font_semibold_len, font_bold_len;
@@ -222,6 +222,10 @@ void ui_apply_look(void) {
     g_skin = k; g_skin_gen++;
 }
 static double g_disp[2];               /* smoothed display position, seconds */
+/* hot cue colours, the same in every skin so a cue is always "the green one" */
+static const Col HCC[NHOTCUES] = { { 60, 210, 90, 255 }, { 235, 60, 60, 255 }, { 40, 190, 235, 255 }, { 240, 200, 40, 255 },
+                                   { 170, 90, 240, 255 }, { 255, 140, 30, 255 }, { 255, 90, 180, 255 }, { 70, 110, 255, 255 } };
+static const Col HC_INK = { 0, 0, 0, 255 };
 static inline Uint32 argb(Col c) { return 0xFF000000u | (Uint32)c.r << 16 | (Uint32)c.g << 8 | c.b; }
 
 static SDL_Renderer *R;
@@ -1389,6 +1393,10 @@ static void draw_header(const Deck *d, int y0) {
     if (d->hpf_lock) { snprintf(b, sizeof b, "HPF %d", (int)g_eng.hpf_hz); px += pill(px, py, b, HPFC, BG); }
     if (g_ui.fx_lock[d->id][0]) px += pill(px, py, "UP LOCK", LOOPC, BG);
     if (g_ui.fx_lock[d->id][1]) px += pill(px, py, "DN LOCK", LOOPC, BG);
+    if (g_set.hc_mode[d->id]) {
+        int bank = g_ui.hc_bank[d->id];
+        px += pill(px, py, bank < 0 ? "HOT CUE" : bank ? "HOT CUE 5-8" : "HOT CUE 1-4", bank < 0 ? LINE : dc, bank < 0 ? TEXT : BG);
+    }
     if (d->loop_on) {
         if (d->loop_beats < 1) snprintf(b, sizeof b, "LOOP 1/%g", 1 / d->loop_beats);
         else snprintf(b, sizeof b, "LOOP %g", d->loop_beats);
@@ -1500,6 +1508,11 @@ static void draw_overview(const Deck *d, int y0) {
         int a = x0 + (int)(d->loop_start / t->rate / len * o->ov_w), b = x0 + (int)(d->loop_end / t->rate / len * o->ov_w);
         cola(LOOPC, 90); fill(a, y0, b - a + 1, h);
     }
+    for (int i = 0; i < NHOTCUES; i++) {
+        if (d->hotcue[i] < 0) continue;
+        int hx = x0 + (int)(d->hotcue[i] / len * o->ov_w);
+        col(HCC[i]); fill(hx - 1, y0 + h - 9, 3, 9);
+    }
     int cx = x0 + (int)(d->cue / t->rate / len * o->ov_w);
     tri(cx - 4, y0, cx + 4, y0, cx, y0 + 6, CUEC);
     col(TEXT); fill(x0 + play_x - 1, y0, 2, h);
@@ -1549,6 +1562,16 @@ static void draw_wave(const Deck *d, int y0, int h) {
         int b = cx + (int)lround((d->loop_end / t->rate - pos) * pps);
         cola(LOOPC, 55); fill(a, y0, b - a, h);
         col(LOOPC); fill(a - 1, y0, 2, h); fill(b - 1, y0, 2, h);
+    }
+    /* hot cues: a line and a numbered flag */
+    for (int i = 0; i < NHOTCUES; i++) {
+        if (d->hotcue[i] < 0) continue;
+        int hx = cx + (int)lround((d->hotcue[i] - pos) * pps);
+        if (hx < -20 || hx > SCREEN_W + 2) continue;
+        cola(HCC[i], 210); fill(hx - 1, y0, 2, h);
+        col(HCC[i]); fill(hx, y0 + h - 18, 16, 18);
+        char n[2] = { (char)('1' + i), 0 };
+        text_c(F_BOLD, 14, hx + 8, y0 + h - 18, HC_INK, n);
     }
     /* cue */
     int qx = cx + (int)lround((d->cue / t->rate - pos) * pps);
@@ -1633,7 +1656,11 @@ static int fx_one(char *b, size_t n, int t, float a) {
 static int fx_label(char *b, size_t n, int k, const float *amt) {
     int up = g_eng.fx_type[k][0], dn = g_eng.fx_type[k][1];
     int on0 = amt[0] >= 0.05f, on1 = amt[1] >= 0.05f;
-    if (!on0 && !on1) { snprintf(b, n, "UP %s  DN %s", FX_SHORT[up], FX_SHORT[dn]); return 0; }
+    if (!on0 && !on1) {
+        if (g_set.hc_mode[k]) snprintf(b, n, "U/D HOT CUES");
+        else snprintf(b, n, "UP %s  DN %s", FX_SHORT[up], FX_SHORT[dn]);
+        return 0;
+    }
     char b0[40] = "", b1[40] = "";
     int l0 = on0 ? fx_one(b0, sizeof b0, up, amt[0]) : 0, l1 = on1 ? fx_one(b1, sizeof b1, dn, amt[1]) : 0;
     if (on0 && on1) snprintf(b, n, "%s + %s", b0, b1); else snprintf(b, n, "%s", on0 ? b0 : b1);
@@ -1912,7 +1939,14 @@ static void deck_hints(int layer, char *l1, char *l2, size_t n) {
     }
     /* line 2: sticks (gamepad only), deck-less functions, extras, browse */
     char g[600] = "";
-    if (!g_ui.kb_hints) snprintf(g, sizeof g, layer ? "sticks L/R tempo  U/D volume" : "sticks L/R jog  U/D FX  (+SELECT: backspin / FX lock)");
+    if (!g_ui.kb_hints) {
+        if (layer) snprintf(g, sizeof g, "sticks L/R tempo  U/D volume");
+        else {
+            const char *ud = g_set.hc_mode[0] && g_set.hc_mode[1] ? "hot cues" : g_set.hc_mode[0] ? "A cues B FX" : g_set.hc_mode[1] ? "A FX B cues" : "FX";
+            if (g_set.hc_mode[0] || g_set.hc_mode[1]) snprintf(g, sizeof g, "sticks L/R jog  U/D %s  (+START: FX / cues  +SELECT: backspin / FX lock)", ud);
+            else snprintf(g, sizeof g, "sticks L/R jog  U/D FX  (+SELECT: backspin / FX lock)");   /* as before hot cues */
+        }
+    }
     for (size_t i = 0; i < sizeof HINT_GLOB / sizeof HINT_GLOB[0]; i++) {
         int b1 = btn_for(layer, HINT_GLOB[i].a1), b2 = HINT_GLOB[i].a2 ? btn_for(layer, HINT_GLOB[i].a2) : -1;
         if (b1 >= 0 && b2 >= 0) { char pl[40]; pair_label(b1, b2, pl, sizeof pl); snprintf(it, sizeof it, "%s %s", pl, HINT_GLOB[i].pair); hcat(g, sizeof g, "   ", it); }
@@ -1938,8 +1972,11 @@ static void draw_hints(int y0) {
      * device or the mapping: build and measure them only then. */
     int screen = g_ed.open && !g_ui.settings ? 1 : g_ui.settings ? 2 + g_ui.sub : g_ui.browser ? 7 : 8;
     uint32_t key = 2166136261u;
-    int parts[4] = { screen, g_ui.select_held + 2 * g_ui.start_held, g_ui.kb_hints, SCREEN_W };
-    for (int i = 0; i < 4; i++) { key ^= (uint32_t)parts[i]; key *= 16777619u; }
+    int hk = -1;                                                  /* a deck's hot cue bank is up */
+    for (int k = 0; k < 2 && screen == 8; k++) if (g_ui.hc_bank[k] >= 0) { hk = k; break; }
+    int parts[8] = { screen, g_ui.select_held + 2 * g_ui.start_held, g_ui.kb_hints, SCREEN_W, g_set.hc_mode[0], g_set.hc_mode[1],
+                     hk, hk >= 0 ? g_ui.hc_bank[hk] : -1 };
+    for (int i = 0; i < 8; i++) { key ^= (uint32_t)parts[i]; key *= 16777619u; }
     if (screen == 8) for (int i = 0; i < NLAYERS * B_COUNT; i++) { key ^= (uint32_t)g_pad_map[i / B_COUNT][i % B_COUNT]; key *= 16777619u; }
     static uint32_t ckey; static int cfs, cvalid; static float cw[2]; static char l1[640], l2[640];
     if (!cvalid || key != ckey) {
@@ -1967,6 +2004,12 @@ static void draw_hints(int y0) {
     } else if (g_ui.browser) {
         t1 = "@DPAD[ / L-STICK] select    @LEFT / @RIGHT folder up / open    @L1 / @R1 page    @Y / @B load A / B";
         t2 = "@X / @A play A / B    @L2 GRID EDITOR    @R2 SETTINGS    @SEL+@UP/@DOWN sort    @START close";
+    } else if (hk >= 0) {
+        int o = g_ui.hc_bank[hk] * 4;
+        snprintf(l1, sizeof l1, "DECK %c  HOT CUES %d-%d:    %s %d    %s %d    %s %d    %s %d", 'A' + hk, o + 1, o + 4,
+                 btn_label(B_Y), o + 1, btn_label(B_X), o + 2, btn_label(B_B), o + 3, btn_label(B_A), o + 4);
+        snprintf(l2, sizeof l2, "tap: set an empty cue / play from it    hold 1 s: clear it");
+        t1 = t2 = NULL;
     } else {
         deck_hints(g_ui.select_held ? LAYER_SELECT : g_ui.start_held ? LAYER_START : LAYER_PLAIN, l1, l2, sizeof l1);
         t1 = t2 = NULL;

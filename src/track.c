@@ -366,6 +366,38 @@ static void stemoff_save(const char *dir, const char *first_stem, const char *tr
     fclose(f);
 }
 
+/* a track's hot cues, seconds ("hotcue_3 = 61.234"); the file goes when all are cleared */
+static void hotcue_file(const char *dir, const char *path, char *out, size_t n) {
+    cache_file(dir, path, out, n);
+    size_t l = strlen(out);
+    if (l > 4 && !strcmp(out + l - 4, ".od2")) snprintf(out + l - 4, n - (l - 4), ".cues");
+}
+
+int hotcue_load(const char *dir, const char *path, double *cues) {
+    char fn[1200]; hotcue_file(dir, path, fn, sizeof fn);
+    FILE *f = fopen(fn, "r");
+    if (!f) return 0;
+    char line[128]; int i, n = 0; double s;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, " hotcue_%d = %lf", &i, &s) == 2 && i >= 1 && i <= NHOTCUES && s >= 0) { cues[i - 1] = s; n++; }
+    fclose(f);
+    return n;
+}
+
+void hotcue_save(const char *dir, const char *path, const double *cues) {
+    char fn[1200], tmp[1300]; hotcue_file(dir, path, fn, sizeof fn);
+    int any = 0;
+    for (int i = 0; i < NHOTCUES; i++) any |= cues[i] >= 0;
+    if (!any) { remove(fn); return; }
+    snprintf(tmp, sizeof tmp, "%s.tmp", fn);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    const char *b = strrchr(path, '/');
+    fprintf(f, "# decks4all hot cues for %s (seconds)\n", b ? b + 1 : path);
+    for (int i = 0; i < NHOTCUES; i++) if (cues[i] >= 0) fprintf(f, "hotcue_%d = %.4f\n", i + 1, cues[i]);
+    if (fclose(f) == 0) plat_replace_file(tmp, fn); else remove(tmp);
+}
+
 void grid_override_clear(const char *dir, const char *path) {
     char fn[1200]; grid_file(dir, path, fn, sizeof fn);
     remove(fn);

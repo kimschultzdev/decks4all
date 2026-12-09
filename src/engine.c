@@ -1159,6 +1159,7 @@ int engine_open(int want_rate, int block, int offline) {
         for (int b = 0; b < 3; b++) { d->eq[b] = 0.5f; d->eq_g[b] = 1.f; }
         d->pll = 1; d->declick = 1.f;
         for (int q = 0; q < NSTEMS; q++) { d->stem_vol[q] = 1.f; d->stem_g[q] = 1.f; }
+        for (int i = 0; i < NHOTCUES; i++) d->hotcue[i] = -1;
     }
     g_eng.xfade = 0.5f; g_eng.xf_s = 0.5f; g_eng.quantize = 1;
     g_eng.hpf_hz = 600.f; g_eng.master_gain = 1.f;
@@ -1213,11 +1214,15 @@ static void jump_to(Deck *d, double pos) {
 void deck_load(Deck *d, Track *t) {
     float g = 0;                                       /* the track's remembered manual GAIN */
     if (t && g_eng.ag_trim_mode == TRIM_PER_TRACK) gain_override_load(track_cache_dir(), t->path, &g);
+    double hc[NHOTCUES];                               /* and its hot cues */
+    for (int i = 0; i < NHOTCUES; i++) hc[i] = -1;
+    if (t) hotcue_load(track_cache_dir(), t->path, hc);
     engine_lock();
     Track *old = d->track;
     d->track = t;
     g_stemmix[d->id].t = NULL; g_stemmix[d->id].epoch |= 0xFFFFFF; /* stems mix cache: next sync wraps and clears (a new track may reuse the old one's address) */
     d->pos = 0; d->cue = 0; d->playing = 0; d->cue_preview = 0;
+    memcpy(d->hotcue, hc, sizeof hc);
     d->loop_on = 0; d->ws_active = 0; d->pll = 1; d->declick = 0; d->play_wait = 0;
     if (g_eng.ag_trim_mode != TRIM_STAYS) { d->trim_db = g; d->trim_cur = g; }
     for (int q = 0; q < NSTEMS; q++) {                 /* stems: all back on, unless they stay (Settings > Stems) */
@@ -1284,6 +1289,45 @@ void deck_cue_up(Deck *d) {
     engine_lock();
     if (d->cue_preview) { d->playing = 0; d->cue_preview = 0; jump_to(d, d->cue); }
     engine_unlock();
+}
+
+/* Hot cues. An empty one is set at the playhead (on the beat with quantize);
+ * a set one is jumped to and the deck plays from there. A playing deck with
+ * quantize keeps its place in the beat, so a jump never knocks the mix off
+ * the grid. */
+void deck_hotcue(Deck *d, int i) {
+    if (i < 0 || i >= NHOTCUES || !deck_ready(d)) return;
+    if (d->hotcue[i] < 0) {
+        engine_lock();
+        d->hotcue[i] = snap_beat(d, d->pos) / d->track->rate;
+        engine_unlock();
+        hotcue_save(track_cache_dir(), d->track->path, d->hotcue);
+        msg("DECK %c: HOT CUE %d set", 'A' + d->id, i + 1);
+        return;
+    }
+    engine_lock();
+    double np = d->hotcue[i] * d->track->rate;
+    if (d->playing && !d->cue_preview && g_eng.quantize && deck_has_grid(d)) {
+        double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
+        double off = fmod(d->pos - o, bf); if (off < 0) off += bf;
+        if (off > bf / 2) off -= bf;                   /* nearest beat: land just before or after the cue */
+        np += off;
+    }
+    double len = (double)total_frames(d->track);
+    if (np < 0) np = 0; if (np > len - 1) np = len - 1;
+    if (d->loop_on && (np < d->loop_start || np >= d->loop_end)) d->loop_on = 0;
+    d->play_wait = 0; d->cue_preview = 0;
+    jump_to(d, np);
+    d->playing = 1;
+    engine_unlock();
+    msg("DECK %c: HOT CUE %d", 'A' + d->id, i + 1);
+}
+
+void deck_hotcue_clear(Deck *d, int i) {
+    if (i < 0 || i >= NHOTCUES || !d->track || d->hotcue[i] < 0) return;
+    d->hotcue[i] = -1;
+    hotcue_save(track_cache_dir(), d->track->path, d->hotcue);
+    msg("DECK %c: HOT CUE %d cleared", 'A' + d->id, i + 1);
 }
 
 void deck_hpf_toggle(Deck *d) {

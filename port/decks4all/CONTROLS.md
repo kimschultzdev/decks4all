@@ -149,6 +149,15 @@ Push a deck's stick first, then press SELECT:
 After a trick that stick does nothing until it is back in the centre, so the
 SELECT layer's tempo / volume don't move by accident.
 
+## Big text
+**Settings > Text size**: NORMAL, LARGE or HUGE. It makes the browser rows,
+the toasts and the CONTROLS page bigger (fewer rows on screen).
+
+**CONTROLS page**: every button on one scrolling page, in big text, built
+from your current mapping. Open it with **L3 or R3** (click a stick) in
+BROWSE, or Settings > Controls. UP / DOWN scroll, L1 / R1 scroll faster,
+LEFT / RIGHT change the text size, B closes it.
+
 ## Settings (from BROWSE, press R2)
 A scrolling list: **Skin**, **Colours**, **Waveform colours** and **Background** (see below), frame rate (60 / 30),
 HPF lock frequency (300–1500 Hz, default 600), master gain (manual, -12 to

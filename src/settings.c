@@ -20,7 +20,8 @@ Settings g_set = { 0, 60, 600, 0, 1, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_
                    1, STEM_FADE_SHORT, 0,   /* stems: load, mute fade, keep mutes */
                    1, 1, 1, 1,              /* layout: stem faders, EQ, hint lines, stem lanes */
                    0, 0,                    /* look: palette, waveform colours (skin is the first field) */
-                   BACKDROP_PILLS };        /* FRUTIGER AERO background */
+                   BACKDROP_PILLS,          /* FRUTIGER AERO background */
+                   0 };                     /* text size: NORMAL */
 const char *STEM_FADE_NAMES[NSTEMFADE] = { "QUICK (15 ms)", "1/4 BEAT", "1/2 BEAT", "1 BEAT", "2 BEATS" };
 static char g_path[1100];
 
@@ -39,9 +40,11 @@ static const char *NAMES[NSETTINGS] = {       /* the list's labels, by row (od2.
     [SET_FX_AU] = "Deck A stick UP", [SET_FX_AD] = "Deck A stick DOWN", [SET_FX_BU] = "Deck B stick UP", [SET_FX_BD] = "Deck B stick DOWN",
     [SET_PLAY_QUANT] = "Play button quantization", [SET_GAIN] = "Gain & loudness (auto-gain, master, limiter)",
     [SET_PLAYED] = "Played-track marks (this set)", [SET_KEYSRC] = "Key shown", [SET_BPM_RANGE] = "BPM range for this folder",
-    [SET_STEMS] = "Stems", [SET_LAYOUT] = "Layout (what the deck screen shows)", [SET_MAPPING] = "Button & MIDI mapping",
+    [SET_STEMS] = "Stems", [SET_LAYOUT] = "Layout (what the deck screen shows)",
+    [SET_TEXT] = "Text size (browser & controls)", [SET_CONTROLS] = "Controls -- every button, big text", [SET_MAPPING] = "Button & MIDI mapping",
     [SET_AUDIO] = "Audio routing & headphone cue", [SET_CREDITS] = "Credits",
 };
+const char *TEXT_SIZE_NAMES[NTEXTSIZES] = { "NORMAL", "LARGE", "HUGE" };
 const char *BACKDROP_NAMES[NBACKDROPS] = { "GRADIENT", "BUBBLES", "PILLS", "BEACH", "UNDERWATER", "SMILEY" };
 const char *settings_name(int i) { return i >= 0 && i < NSETTINGS ? NAMES[i] : ""; }
 
@@ -75,7 +78,8 @@ void settings_value(int i, char *b, size_t n) {
         if (from[0]) snprintf(b, n, "%s  (from %s)", v, from); else snprintf(b, n, "%s", v);
         break;
     }
-    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_LAYOUT: snprintf(b, n, "OPEN"); break;
+    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_LAYOUT: case SET_CONTROLS: snprintf(b, n, "OPEN"); break;
+    case SET_TEXT: snprintf(b, n, "%s", TEXT_SIZE_NAMES[g_set.text_size]); break;
     default: b[0] = 0;
     }
 }
@@ -138,6 +142,8 @@ void settings_change(int i, int dir) {
         folder_range_set(g_lib.root, k);
         g_set.bpm_range = k; g_ui.reanalyse = 1; break;
     }
+    case SET_TEXT: g_set.text_size = clampi(g_set.text_size + dir, 0, NTEXTSIZES - 1); break;
+    case SET_CONTROLS: g_ui.controls = 1; g_ui.ctl_scroll = 0; return;
     case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_LAYOUT:
         g_ui.sub = i == SET_MAPPING ? 1 : i == SET_AUDIO ? 2 : i == SET_GAIN ? 4 : i == SET_STEMS ? 5 : i == SET_LAYOUT ? 6 : 3;
         g_ui.sub_sel = 0; g_ui.sub_scroll = 0; g_ui.map_confirm = 0; return;
@@ -175,6 +181,7 @@ void settings_load(const char *data_dir) {
             else if (!strncmp(k, "fx_", 3) && strlen(k) == 5 && (k[3] == 'a' || k[3] == 'b') && (k[4] == 'u' || k[4] == 'd'))
                 g_set.fx[k[3] == 'b'][k[4] == 'd'] = v < 0 || v >= NFX ? 0 : v;
             else if (!strcmp(k, "play_quant")) g_set.play_quant = !!v;
+            else if (!strcmp(k, "text_size")) g_set.text_size = clampi(v, 0, NTEXTSIZES - 1);
             else if (!strcmp(k, "bpm_range")) g_set.bpm_range = v >= 0 && v < NBPMRANGES ? v : 0;   /* 1.0: migrated */
             else if (!strcmp(k, "key_shown_detected")) g_set.key_src = v != 0;
             else if (!strcmp(k, "browser_sort")) g_set.sort = v >= 0 && v < NSORT ? v : 0;
@@ -224,6 +231,7 @@ void settings_save(void) {
     fprintf(f, "fx_au = %d\nfx_ad = %d\nfx_bu = %d\nfx_bd = %d\n", g_set.fx[0][0], g_set.fx[0][1], g_set.fx[1][0], g_set.fx[1][1]);
     fprintf(f, "# fx: 0 off 1 low-pass 2 high-pass 3 echo 4 reverb 5 roll 6 gate 7 crush 8 flanger 9 noise\n");
     fprintf(f, "play_quant = %d\n", g_set.play_quant);
+    fprintf(f, "text_size = %d\n# text_size: browser, toasts & CONTROLS page 0 normal 1 large 2 huge\n", g_set.text_size);
     fprintf(f, "browser_sort = %d\nkey_shown_detected = %d\n", g_set.sort, g_set.key_src);
     fprintf(f, "out_mode = %d\nmaster_mono = %d\ncue_mix = %d\ncue_level = %d\nhp_auto_master = %d\n", g_set.out_mode, g_set.master_mono, g_set.cue_mix, g_set.cue_level, g_set.hp_auto);
     fprintf(f, "autogain = %d\nautogain_target = %d\nautogain_measure = %d\nautogain_max_boost = %d\n"

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+- **Big text.** Settings > Text size: NORMAL, LARGE or HUGE. LARGE and HUGE
+  give the browser fewer, bigger rows (HUGE puts BPM and length under the
+  title so the title gets the whole width), the folder's name big in the
+  header, one big hint line, and bigger toasts. NORMAL draws exactly what
+  1.2 drew.
+- **CONTROLS page:** every button on one scrolling page in big text, built
+  from the current mapping (all three layers), plus the sticks and the
+  browser. Open it with L3 or R3 (click a stick) in BROWSE, or Settings >
+  Controls. UP / DOWN scroll, LEFT / RIGHT change the text size, B closes it.
+
 ## 1.2 (December 2026)
 - **Stems.** A track with stems split on a computer (Demucs, UVR, Logic ...)
   in a `Track.stems/` folder or as `Track (Vocals).wav`-style files plays as

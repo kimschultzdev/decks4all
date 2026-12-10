@@ -240,7 +240,7 @@ No audio or video hardware needed; runs faster than real time.
 `loopx=`, `jump=`, `keylock`, `range=`, `zoom=`, `eqhi=` / `eqmid=` /
 `eqlow=`, `killhi` / `killmid` / `killlow`, `jog=`). Others: `xfade=`,
 `xcurve=`, `skin=` (1.1 numbers), `look=`, `pal=`, `wave=`, `shot=FILE.png`, `browser=1`, `settings=1`,
-`setsel=N`, `subsel=N`, `press=BUTTON`, `release=BUTTON`, `midi=B0_14_7F`,
+`setsel=N`, `subsel=N`, `textsize=0/1/2`, `controls=1`, `ctlscroll=N`, `press=BUTTON`, `release=BUTTON`, `midi=B0_14_7F`,
 `outmode=`, `pflA=1`, `pflB=1`, `hpauto=0/1`, `kbhints=0/1`, `select=1` (hold SELECT), `bpmrange=K` (0 AUTO, K = 50+10K .. 2x), `waitlib` (wait for analysis), `stickAx=` / `stickAy=` / `stickBx=` / `stickBy=` (fake stick positions, -1..1), `fxstate`, `map=LBBAA` (layer L, button BB, action AA, e.g. `map=312`), `cuemix=`, `cuelvl=`, `mono`, `pq`,
 `fxAu` / `fxAd` / `fxBu` / `fxBd`, `hpfA` / `hpfB`, `editor=N`, `edseek=`,
 `edshift=`, `edbpm=`, `edbeat`, `edzoom=`, `edlog`, `edclose`, `state`,

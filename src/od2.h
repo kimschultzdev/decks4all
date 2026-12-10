@@ -565,6 +565,8 @@ typedef struct {
     int   map_wait;               /* waiting for a pad button to assign */
     Uint32 map_wait_until;
     int   map_confirm;
+    int   controls;               /* the CONTROLS page (every button, big text) is open */
+    int   ctl_scroll;             /* its first visible line */
 } UiState;
 
 /* ---- settings (main.c) -------------------------------------------------- */
@@ -609,6 +611,7 @@ typedef struct {
     int palette;                  /* index in the skin's list (ui_palette_name) */
     int wave;                     /* 0 match the palette, else a set (ui_wave_name) */
     int backdrop;                 /* FRUTIGER AERO background: BACKDROP_* */
+    int text_size;                /* browser, toasts & CONTROLS page: 0 normal, 1 large, 2 huge */
 } Settings;
 extern Settings g_set;
 enum { STEM_FADE_SHORT, STEM_FADE_QUARTER, STEM_FADE_HALF, STEM_FADE_BEAT, STEM_FADE_2BEATS, NSTEMFADE };
@@ -634,12 +637,16 @@ enum {
     SET_BPM_RANGE,                     /* the folder on screen (folder_range) */
     SET_STEMS,                         /* g_ui.sub 5 */
     SET_LAYOUT,                        /* g_ui.sub 6 */
+    SET_TEXT,                          /* text size: browser, toasts, CONTROLS page */
+    SET_CONTROLS,                      /* opens the CONTROLS page (g_ui.controls) */
     SET_MAPPING, SET_AUDIO, SET_CREDITS,                     /* g_ui.sub 1, 2, 3 */
     NSETTINGS
 };
 /* stems and layout submenu rows (settings.c) */
 #define NSTEMROWS 3
 #define NLAYOUTROWS 4
+#define NTEXTSIZES 3
+extern const char *TEXT_SIZE_NAMES[NTEXTSIZES];
 const char *stem_row_name(int i);
 void        stem_row_value(int i, char *buf, size_t n);
 void        stem_row_change(int i, int dir);

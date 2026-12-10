@@ -178,6 +178,7 @@ static void browser_press(int b) {
     case B_X:     deck_play(&g_eng.deck[0]); break;
     case B_A:     deck_play(&g_eng.deck[1]); break;
     case B_START: g_ui.browser = 0; break;
+    case B_L3: case B_R3: g_ui.controls = 1; g_ui.ctl_scroll = 0; break;   /* click a stick: the CONTROLS page */
     case B_R2:    g_ui.settings = 1; break;
     case B_L2:    if (g_lib.n > 0 && g_lib.e[g_ui.sel].kind == LIB_TRACK) editor_open(g_lib.e[g_ui.sel].path, g_cache); break;
     }
@@ -270,6 +271,26 @@ static void rows_menu_press(int b, int n, void (*change)(int, int)) {
     case B_LEFT:  change(g_ui.sub_sel, -1); break;
     case B_RIGHT: case B_A: change(g_ui.sub_sel, +1); break;
     case B_B: case B_START: g_ui.sub = 0; settings_save(); break;
+    }
+}
+
+/* ---- the CONTROLS page -------------------------------------------------------
+ * A read-only list (drawn in ui.c, scroll clamped there). LEFT / RIGHT change the
+ * text size right here, so it can be tried out on the page itself. */
+static void controls_press(int b) {
+    switch (b) {
+    case B_UP:    if (g_ui.ctl_scroll > 0) g_ui.ctl_scroll--; break;
+    case B_DOWN:  g_ui.ctl_scroll++; break;
+    case B_L1: case B_L2: g_ui.ctl_scroll = g_ui.ctl_scroll > 5 ? g_ui.ctl_scroll - 5 : 0; break;
+    case B_R1: case B_R2: g_ui.ctl_scroll += 5; break;
+    case B_LEFT: case B_RIGHT: {
+        int t = g_set.text_size + (b == B_RIGHT ? 1 : -1);
+        g_set.text_size = t < 0 ? 0 : t >= NTEXTSIZES ? NTEXTSIZES - 1 : t;
+        ui_toast("TEXT SIZE: %s", TEXT_SIZE_NAMES[g_set.text_size]);
+        settings_save();
+        break;
+    }
+    case B_A: case B_B: case B_START: case B_L3: case B_R3: g_ui.controls = 0; break;
     }
 }
 
@@ -429,6 +450,7 @@ static void press(int b) {
     if (b != B_START && b != B_SELECT) g_start_map = 0;
     if (b == B_SELECT) { if (!g_ui.settings && !g_ed.open && !g_ui.browser) select_gestures(); return; }
     if (g_held[B_SELECT] && b == B_START) { if (g_ui.settings) settings_save(); g_quit = 1; return; }
+    if (g_ui.controls) { controls_press(b); return; }
     if (g_ui.settings) { settings_press(b); return; }
     if (g_ed.open) { editor_press(b); return; }
     if (g_ui.browser) { browser_press(b); return; }
@@ -484,7 +506,7 @@ static void continuous(float dt) {
             if (fabsf(x) < 0.15f && fabsf(y) < 0.15f) g_stick_used[k] = 0;
             else x = y = 0;
         }
-        if (g_ui.settings || g_ed.open) { d->jog = 0; }
+        if (g_ui.settings || g_ed.open || g_ui.controls) { d->jog = 0; }
         else if (g_ui.browser) {
             d->jog = 0;
             if (k == 0 && fabsf(y) > 0.2f) {
@@ -515,7 +537,10 @@ static void continuous(float dt) {
         float v = d->vu; d->vu = 0;
         g_ui.vu[k] = fmaxf(v, g_ui.vu[k] * powf(0.05f, dt));
     }
-    if (g_ed.open && !g_ui.settings) editor_continuous(dt, st);
+    if (g_ui.controls) {
+        for (int b = B_UP; b <= B_DOWN; b++)
+            if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) { g_repeat_at[b] = now; controls_press(b); }
+    } else if (g_ed.open && !g_ui.settings) editor_continuous(dt, st);
     else if (g_ui.settings && g_ui.sub) {
         if (g_ui.map_wait && SDL_GetTicks() > g_ui.map_wait_until) { g_ui.map_wait = 0; ui_toast("No button pressed -- nothing changed"); }
         if (!g_ui.map_wait && mapping_midi_learning() <= 0)
@@ -709,6 +734,9 @@ static void run_cmd(const char *c) {
     else if (IS("sort")) browser_sort((int)v);
     else if (IS("played")) { for (int i = 0, c = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && c++ == (int)v) library_mark_played(g_lib.e[i].path); }
     else if (IS("setsel")) g_ui.set_sel = (int)v;
+    else if (IS("textsize")) g_set.text_size = (int)v;
+    else if (IS("controls")) { g_ui.controls = (int)v; g_ui.ctl_scroll = 0; }
+    else if (IS("ctlscroll")) g_ui.ctl_scroll = (int)v;
     else if (IS("xcurve")) { g_set.xcurve = (int)v; g_eng.xcurve = (int)v; }
     else if (IS("pq")) { g_set.play_quant = (int)v; g_eng.play_quant = (int)v; }
     else if (IS("outmode")) { g_set.out_mode = (int)v; audio_apply_routing(); }

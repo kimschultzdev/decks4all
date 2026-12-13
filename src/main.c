@@ -311,8 +311,8 @@ static void mapping_menu_press(int b) {
 
 static void audio_menu_press(int b) {
     switch (b) {
-    case B_UP:    g_ui.sub_sel = (g_ui.sub_sel + NAUDIO - 1) % NAUDIO; break;
-    case B_DOWN:  g_ui.sub_sel = (g_ui.sub_sel + 1) % NAUDIO; break;
+    case B_UP:    g_ui.sub_sel = (g_ui.sub_sel + audio_nrows() - 1) % audio_nrows(); break;
+    case B_DOWN:  g_ui.sub_sel = (g_ui.sub_sel + 1) % audio_nrows(); break;
     case B_LEFT:  audio_row_change(g_ui.sub_sel, -1); break;
     case B_RIGHT: case B_A: audio_row_change(g_ui.sub_sel, +1); break;
     case B_B: case B_START: g_ui.sub = 0; settings_save(); break;
@@ -736,7 +736,7 @@ static void continuous(float dt) {
             for (int b = B_UP; b <= B_RIGHT; b++)
                 if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
                     g_repeat_at[b] = now;
-                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : NAUDIO;
+                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : audio_nrows();
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
                     else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
@@ -1342,7 +1342,8 @@ int main(int argc, char **argv) {
 #endif
     load_settings();
     mapping_load(g_data);
-    if (audio_ok && (g_set.out_mode != OUT_STEREO || g_set.out_dev[0] || g_set.cue_dev[0])) audio_apply_routing();
+    int usb_changed = audio_ok && g_set.usb_fix && audio_usb_fix_apply();   /* the USB audio fix, before the output is used */
+    if (audio_ok && !usb_changed && (g_set.out_mode != OUT_STEREO || g_set.out_dev[0] || g_set.cue_dev[0])) audio_apply_routing();
     library_setup();
     library_open(g_music, g_cache, g_eng.rate);
 
@@ -1435,7 +1436,7 @@ int main(int argc, char **argv) {
                 if (e.type == SDL_AUDIODEVICEADDED) {
                     const char *nm = SDL_GetAudioDeviceName((int)e.adevice.which, 0);
                     od2_log("audio: device added: %s", nm ? nm : "?");
-                    int want_m = g_set.out_dev[0] && nm && !strcmp(nm, g_set.out_dev) && strcmp(g_eng.dev_name, g_set.out_dev);
+                    int want_m = g_set.out_dev[0] && nm && od2_dev_same(nm, g_set.out_dev) && !od2_dev_same(g_eng.dev_name, g_set.out_dev);
                     int want_c = g_set.out_mode == OUT_TWO && g_set.cue_dev[0] && nm && !strcmp(nm, g_set.cue_dev) && strcmp(g_eng.cue_name, g_set.cue_dev);
                     if (want_m || want_c) { audio_apply_routing(); ui_toast("AUDIO: %s connected", nm); }
                     else if (nm) ui_toast("New audio output: %s -- pick it in SETTINGS > Audio routing", nm);

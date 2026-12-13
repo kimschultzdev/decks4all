@@ -9,6 +9,7 @@
  * "key = value" lines: unknown keys are skipped, missing ones keep their
  * default, so old and new versions can share one file. */
 #include "od2.h"
+#include "plat.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -237,6 +238,7 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "cue_mix")) g_set.cue_mix = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "cue_level")) g_set.cue_level = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "hp_auto_master")) g_set.hp_auto = v != 0;
+            else if (!strcmp(k, "usb_audio_fix")) g_set.usb_fix = v != 0;
             else if (!strcmp(k, "autogain")) g_set.ag_on = v != 0;
             else if (!strcmp(k, "autogain_target")) g_set.ag_target = clampi(v, -23, -8);
             else if (!strcmp(k, "autogain_measure")) g_set.ag_mode = clampi(v, 0, NAGM - 1);
@@ -301,6 +303,7 @@ void settings_save(void) {
     fprintf(f, "play_quant = %d\n", g_set.play_quant);
     fprintf(f, "browser_sort = %d\nkey_shown_detected = %d\n", g_set.sort, g_set.key_src);
     fprintf(f, "out_mode = %d\nmaster_mono = %d\ncue_mix = %d\ncue_level = %d\nhp_auto_master = %d\n", g_set.out_mode, g_set.master_mono, g_set.cue_mix, g_set.cue_level, g_set.hp_auto);
+    fprintf(f, "usb_audio_fix = %d\n", g_set.usb_fix);
     fprintf(f, "autogain = %d\nautogain_target = %d\nautogain_measure = %d\nautogain_max_boost = %d\n"
                "autogain_max_cut = %d\nautogain_wait_for_stop = %d\nmanual_gain_mode = %d\n",
             g_set.ag_on, g_set.ag_target, g_set.ag_mode, g_set.ag_boost, g_set.ag_cut, g_set.ag_live, g_set.ag_trim_mode);
@@ -391,9 +394,49 @@ void gain_row_change(int i, int dir) {
 static const char *AUD_NAMES[NAUDIO] = {
     "Output mode", "Master output", "Headphone cue output", "Deck A headphone cue",
     "Deck B headphone cue", "Headphone cue / master mix", "Headphone level", "Master channel",
-    "Master in headphones when no cue",
+    "Master in headphones when no cue", "USB audio fix (glitching)",
 };
 const char *audio_row_name(int i) { return i >= 0 && i < NAUDIO ? AUD_NAMES[i] : ""; }
+
+/* ---- USB audio fix: which card it would apply to --------------------------------
+ * The card whose name starts the master output's name ("EP-136" for "EP-136 Analog
+ * Surround 4.0"); with the system default as master, the first USB card. The list is
+ * read at most once a second (the audio page asks every frame). */
+static int usb_target(char *id, size_t n) {
+    static char ids[4][16], nm[4][64]; static int cnt; static Uint32 at;
+    if (!at || SDL_GetTicks() - at > 1000) { cnt = plat_usb_audio(ids, nm, 4); at = SDL_GetTicks() | 1; }
+    int pick = -1;
+    for (int i = 0; i < cnt && pick < 0; i++)
+        if (g_set.out_dev[0] ? nm[i][0] && !strncmp(g_set.out_dev, nm[i], strlen(nm[i])) : 1) pick = i;
+    if (pick < 0) return 0;
+    if (id) snprintf(id, n, "%s", ids[pick]);
+    return 1;
+}
+int audio_nrows(void) { return usb_target(NULL, 0) ? NAUDIO : NAUDIO - 1; }
+static void usb_row_value(char *b, size_t n) {
+    char id[16];
+    if (!usb_target(id, sizeof id)) { b[0] = 0; return; }
+    if (!plat_usb_fix_can()) { snprintf(b, n, "NOT AVAILABLE (needs root)"); return; }
+    if (!g_set.usb_fix) snprintf(b, n, "OFF");
+    else snprintf(b, n, "%s", plat_usb_fix_on(id) ? "ON (active)" : "ON (not applied)");
+}
+int audio_usb_fix_apply(void) {
+    char id[16];
+    if (!plat_usb_fix_can() || !usb_target(id, sizeof id)) return 0;
+    if (plat_usb_fix_on(id) == g_set.usb_fix) return 0;
+    od2_log("usb: %s the audio fix for %s", g_set.usb_fix ? "setting" : "clearing", id);
+    if (plat_usb_fix_set(id, g_set.usb_fix) != 0) { od2_log("usb: the audio fix failed for %s", id); return 0; }
+    /* let the sound server list the output again: wait (up to 6 s) for the chosen one to show up */
+    for (int k = 0; k < 30; k++) {
+        SDL_Delay(200);
+        if (!g_set.out_dev[0]) { if (k >= 9) break; continue; }
+        int n = SDL_GetNumAudioDevices(0), found = 0;
+        for (int d = 0; d < n; d++) { const char *nm = SDL_GetAudioDeviceName(d, 0); if (nm && od2_dev_same(nm, g_set.out_dev)) found = 1; }
+        if (found) { SDL_Delay(300); break; }
+    }
+    audio_apply_routing();
+    return 1;
+}
 
 static void dev_label(const char *name, char *b, size_t n) {
     if (!name[0]) { snprintf(b, n, "SYSTEM DEFAULT"); return; }
@@ -410,6 +453,7 @@ void audio_row_value(int i, char *b, size_t n) {
     case 6: snprintf(b, n, "%d %%", g_set.cue_level); break;
     case 7: snprintf(b, n, "%s", g_set.master_mono ? "MONO" : "STEREO"); break;
     case 8: snprintf(b, n, "%s", g_set.hp_auto ? "ON" : "OFF"); break;
+    case 9: usb_row_value(b, n); break;
     default: b[0] = 0;
     }
 }
@@ -441,6 +485,7 @@ void audio_row_change(int i, int dir) {
     case 6: g_set.cue_level += dir * 5; if (g_set.cue_level < 0) g_set.cue_level = 0; if (g_set.cue_level > 100) g_set.cue_level = 100; g_eng.cue_level = g_set.cue_level / 100.f; break;
     case 7: g_set.master_mono = !g_set.master_mono; g_eng.master_mono = g_set.master_mono; break;
     case 8: g_set.hp_auto = !g_set.hp_auto; g_eng.hp_auto = g_set.hp_auto; break;
+    case 9: if (usb_target(NULL, 0) && plat_usb_fix_can()) { g_set.usb_fix = !g_set.usb_fix; audio_usb_fix_apply(); } break;
     }
 }
 

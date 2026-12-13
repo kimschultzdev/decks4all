@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+- New Settings > Audio routing row **USB audio fix (glitching)**, shown only on Linux when a USB audio
+  card is plugged in. Some USB interfaces (the Teenage Engineering EP-136 Sidekick, for example) report a
+  wrong rate on their feedback endpoint and glitch on Linux. The switch sets the kernel's implicit
+  feedback quirk for that device, re-attaches it and reopens the output. OFF by default; it is applied
+  again at launch when saved ON.
+- The chosen audio output is also found when the system lists it as "NAME (2)" (a quick unplug and replug).
+
 ## 1.342 patch
 
 - Fixed the single-deck mixer status tile on three-device handheld clients so

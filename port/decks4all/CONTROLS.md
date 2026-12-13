@@ -465,6 +465,11 @@ both sides).
   master; press either deck's cue and they switch to cue listening (one or
   both decks); release both and the master comes back. The switch glides over
   20 ms, so it never clicks. **OFF**: the headphones stay silent until you cue.
+- **USB audio fix (glitching)** (OFF by default) -- only shown on Linux when a USB audio card is
+  plugged in. For interfaces that glitch because their feedback endpoint reports a wrong rate (the
+  EP-136 Sidekick does): ON sets the kernel's implicit feedback quirk for that device, re-attaches it
+  and reopens the output; it is applied again at launch when saved ON. Needs permission to write
+  `/sys/module/snd_usb_audio/parameters/quirk_flags` (root, as on the handheld distributions).
 
 A deck in the headphones shows **HP CUE**. The bottom of the page shows the
 device that is actually in use and what the headphones are hearing right now

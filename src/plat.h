@@ -14,6 +14,18 @@ void plat_music_dir(char *out, size_t n);         /* the user's Music folder (de
 void plat_lower_thread(int niceness);             /* background worker threads */
 int  plat_drives(char (*out)[8], int max);          /* Windows: "C:/", "D:/" ...; elsewhere 0 */
 
+/* USB audio fix (Linux). Some USB interfaces (e.g. the EP-136 Sidekick) report a wrong
+ * rate on their feedback endpoint and glitch on Linux; the kernel's quirk flag 0x20000
+ * (implicit feedback) cures that. Needs root; elsewhere these do nothing.
+ *   plat_usb_audio   lists the USB audio cards: usbid "vvvv:pppp" and the card's name
+ *   plat_usb_fix_can 1 if the kernel setting can be changed (Linux and root)
+ *   plat_usb_fix_on  1 if that device is already using implicit feedback
+ *   plat_usb_fix_set sets / clears the flag for a device and replugs it in software */
+int  plat_usb_audio(char (*usbid)[16], char (*name)[64], int max);
+int  plat_usb_fix_can(void);
+int  plat_usb_fix_on(const char *usbid);
+int  plat_usb_fix_set(const char *usbid, int on);
+
 /* MIDI input. open: 1 if a device was opened (its name in name).
  * read: bytes copied (0 = nothing new), -1 = device gone: close and reopen later. */
 int  plat_midi_open(char *name, size_t n);

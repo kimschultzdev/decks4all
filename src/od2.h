@@ -735,6 +735,7 @@ typedef struct {
     int quant_div;
     /* dual-screen presentation. */
     int dual_view;         /* reserved for the detailed dual-display submenu */
+    int usb_fix;                  /* 1: kernel implicit-feedback fix for the USB audio output (Linux, root) */   /* last, so the initializer in settings.c needs no entry */
 } Settings;
 int settings_row_height(int n);
 #define DVS_ROWS 6
@@ -872,10 +873,13 @@ void        gain_row_value(int i, char *buf, size_t n);
 void        gain_row_change(int i, int dir);
 void        gain_apply(void);
 /* audio routing submenu rows (settings.c) */
-#define NAUDIO 9
+#define NAUDIO 10                     /* the last row (USB audio fix) only shows with a USB audio card */
 const char *audio_row_name(int i);
 void        audio_row_value(int i, char *buf, size_t n);
 void        audio_row_change(int i, int dir);
+int         od2_dev_same(const char *a, const char *b);   /* same output, ignoring a trailing " (2)" */
+int         audio_nrows(void);                /* rows shown: NAUDIO, or one less with no USB audio card */
+int         audio_usb_fix_apply(void);        /* make the USB audio fix match the setting; 1 = it changed something */
 void        audio_apply_routing(void);
 
 extern UiState g_ui;

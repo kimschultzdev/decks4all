@@ -390,3 +390,103 @@ int  plat_midi_out_open(char *name, size_t n) { (void)name; (void)n; return 0; }
 int  plat_midi_out_write(const uint8_t *buf, int len) { (void)buf; (void)len; return -1; }
 void plat_midi_out_close(void) {}
 #endif
+
+/* ---- USB audio fix (see plat.h) ---------------------------------------------------- */
+#if defined(__linux__)
+#include <dirent.h>
+#define QUIRK_PARAM "/sys/module/snd_usb_audio/parameters/quirk_flags"
+static int read_text(const char *path, char *b, size_t n) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    size_t r = fread(b, 1, n - 1, f); fclose(f);
+    b[r] = 0;
+    while (r && (b[r - 1] == '\n' || b[r - 1] == '\r' || b[r - 1] == ' ')) b[--r] = 0;
+    return 1;
+}
+static int write_text(const char *path, const char *s) {
+    FILE *f = fopen(path, "w");
+    if (!f) return 0;
+    int ok = fputs(s, f) >= 0;
+    return fclose(f) == 0 && ok;
+}
+int plat_usb_audio(char (*usbid)[16], char (*name)[64], int max) {
+    static char cards[4096];
+    if (!read_text("/proc/asound/cards", cards, sizeof cards)) cards[0] = 0;
+    int n = 0;
+    for (int c = 0; c < 32 && n < max; c++) {
+        char p[64], id[32];
+        snprintf(p, sizeof p, "/proc/asound/card%d/usbid", c);
+        if (!read_text(p, id, sizeof id) || strlen(id) != 9) continue;
+        snprintf(usbid[n], 16, "%s", id);
+        name[n][0] = 0;
+        char key[16]; snprintf(key, sizeof key, "\n%2d [", c);   /* " 1 [EP136 ]: USB-Audio - EP-136" */
+        const char *l = strstr(cards, key + 1) ? strstr(cards, key + 1) : NULL;
+        if (l) {
+            const char *dash = strstr(l, " - "), *eol = strchr(l, '\n');
+            if (dash && (!eol || dash < eol)) {
+                snprintf(name[n], 64, "%s", dash + 3);
+                char *e = strchr(name[n], '\n'); if (e) *e = 0;
+            }
+        }
+        n++;
+    }
+    return n;
+}
+int plat_usb_fix_can(void) { return access(QUIRK_PARAM, W_OK) == 0; }
+int plat_usb_fix_on(const char *usbid) {
+    for (int c = 0; c < 32; c++) {
+        char p[64], id[32];
+        snprintf(p, sizeof p, "/proc/asound/card%d/usbid", c);
+        if (!read_text(p, id, sizeof id) || strcmp(id, usbid)) continue;
+        static char st[4096];
+        snprintf(p, sizeof p, "/proc/asound/card%d/stream0", c);
+        return read_text(p, st, sizeof st) && strstr(st, "Implicit Feedback Mode: Yes") != NULL;
+    }
+    return 0;
+}
+int plat_usb_fix_set(const char *usbid, int on) {
+    if (strlen(usbid) != 9) return -1;
+    /* keep the entries for other devices, replace ours */
+    char cur[1024], out[1100] = "";
+    if (!read_text(QUIRK_PARAM, cur, sizeof cur)) cur[0] = 0;
+    for (char *t = strtok(cur, ","); t; t = strtok(NULL, ",")) {
+        if (!*t || !strcmp(t, "(null)") || !strncmp(t, usbid, 9)) continue;
+        if (strlen(out) + strlen(t) + 2 < sizeof out) { if (out[0]) strcat(out, ","); strcat(out, t); }
+    }
+    char ent[40]; snprintf(ent, sizeof ent, "%s:%s", usbid, on ? "0x20000" : "0");
+    if (out[0]) strcat(out, ",");
+    strcat(out, ent);
+    if (!write_text(QUIRK_PARAM, out)) return -1;
+    /* the flag is read when the device is probed: unbind and bind it again */
+    unsigned vid = 0, pid = 0;
+    if (sscanf(usbid, "%4x:%4x", &vid, &pid) != 2) return -1;
+    DIR *d = opendir("/sys/bus/usb/devices");
+    if (!d) return -1;
+    struct dirent *e; int done = 0;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.' || strchr(e->d_name, ':')) continue;   /* skip interfaces */
+        char p[300], v[16], pr[16];
+        snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/idVendor", e->d_name);  if (!read_text(p, v, sizeof v)) continue;
+        snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/idProduct", e->d_name); if (!read_text(p, pr, sizeof pr)) continue;
+        if (strtoul(v, NULL, 16) != vid || strtoul(pr, NULL, 16) != pid) continue;
+        write_text("/sys/bus/usb/drivers/usb/unbind", e->d_name);
+        usleep(800 * 1000);
+        write_text("/sys/bus/usb/drivers/usb/bind", e->d_name);
+        done = 1;
+    }
+    closedir(d);
+    if (!done) return -1;
+    for (int k = 0; k < 50; k++) {            /* wait up to 5 s for the card to come back */
+        char ids[4][16], nm[4][64];
+        int n = plat_usb_audio(ids, nm, 4);
+        for (int i = 0; i < n; i++) if (!strcmp(ids[i], usbid)) return 0;
+        usleep(100 * 1000);
+    }
+    return -1;
+}
+#else
+int plat_usb_audio(char (*usbid)[16], char (*name)[64], int max) { (void)usbid; (void)name; (void)max; return 0; }
+int plat_usb_fix_can(void) { return 0; }
+int plat_usb_fix_on(const char *usbid) { (void)usbid; return 0; }
+int plat_usb_fix_set(const char *usbid, int on) { (void)usbid; (void)on; return -1; }
+#endif

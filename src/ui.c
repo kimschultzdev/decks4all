@@ -2572,8 +2572,10 @@ static void draw_audio(void) {
     surface(0, 0, SCREEN_W, 50);
     text(F_BOLD, 24, 14, 10, TEXT, "AUDIO ROUTING & HEADPHONE CUE");
     /* rows shrink on short screens so the status panel (~100 px) still fits */
-    const int top = 56, avail = (SCREEN_H - 44 - 8 - 100 - top) / NAUDIO, row_h = avail < 50 ? (avail < 36 ? 36 : avail) : 50;
-    for (int i = 0; i < NAUDIO; i++) {
+    const int nrows = audio_nrows();   /* one more with a USB audio card: rows get a little shorter then */
+    const int top = 56, avail = (SCREEN_H - 44 - 8 - 100 - top) / nrows, minh = nrows > NAUDIO - 1 ? 28 : 36,
+              row_h = avail < 50 ? (avail < minh ? minh : avail) : 50;
+    for (int i = 0; i < nrows; i++) {
         int y = top + i * row_h, sel = i == g_ui.sub_sel;
         if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
         else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
@@ -2586,7 +2588,7 @@ static void draw_audio(void) {
         if (sel) { text(F_BOLD, 20, 278, ty, DIM, "<"); text(F_BOLD, 20, vx + 14, ty, DIM, ">"); }
     }
     /* what is actually open, and what the mode means */
-    int y = top + NAUDIO * row_h + 8;
+    int y = top + nrows * row_h + 8;
     surface(8, y, SCREEN_W - 16, SCREEN_H - 44 - y - 8);
     if (g_eng.dev) snprintf(b, sizeof b, "Master now on: %s  \xC2\xB7  %d ch  \xC2\xB7  %d Hz", g_eng.dev_name[0] ? g_eng.dev_name : "system default", g_eng.out_channels, g_eng.rate);
     else snprintf(b, sizeof b, "No audio output open -- check log.txt");

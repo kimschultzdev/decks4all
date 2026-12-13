@@ -1197,12 +1197,38 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
     if (g_eng.out_mode == OUT_TWO && g_eng.cue_dev) cue_push(g_cue, frames);
 }
 
+/* The sound server names an output "X (2)" while an old copy of "X" is still registered (a quick
+ * unplug and replug): the same device. Compare names without that trailing " (n)". */
+int od2_dev_same(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    size_t la = strlen(a), lb = strlen(b);
+    #define STRIP(s, l) do { if ((l) > 4 && (s)[(l) - 1] == ')') { size_t q = (l) - 2; while (q > 0 && (s)[q] >= '0' && (s)[q] <= '9') q--; \
+        if ((s)[q] == '(' && q > 0 && (s)[q - 1] == ' ' && q < (l) - 2) (l) = q - 1; } } while (0)
+    STRIP(a, la); STRIP(b, lb);
+    #undef STRIP
+    return la == lb && !strncmp(a, b, la);
+}
+/* the name SDL lists for what the user chose: exact, else the same device under a " (n)" name */
+static const char *dev_resolve(const char *name) {
+    if (!name || !*name) return name;
+    int n = SDL_GetNumAudioDevices(0);
+    const char *same = NULL;
+    for (int k = 0; k < n; k++) {
+        const char *nm = SDL_GetAudioDeviceName(k, 0);
+        if (!nm) continue;
+        if (!strcmp(nm, name)) return nm;
+        if (od2_dev_same(nm, name)) same = nm;
+    }
+    return same ? same : name;
+}
+
 static SDL_AudioDeviceID open_out(const char *name, int channels, SDL_AudioCallback cb, SDL_AudioSpec *have) {
     SDL_AudioSpec want; SDL_zero(want);
     want.freq = g_eng.rate; want.format = AUDIO_F32SYS; want.channels = (Uint8)channels;
     want.samples = (Uint16)(g_eng.block > 0 ? g_eng.block : 512); want.callback = cb;
     /* the rate stays fixed (tracks are decoded at it); SDL resamples if needed */
     int fl = SDL_AUDIO_ALLOW_FORMAT_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE | (channels > 2 ? SDL_AUDIO_ALLOW_CHANNELS_CHANGE : 0);
+    name = dev_resolve(name);
     SDL_AudioDeviceID d = SDL_OpenAudioDevice(name && *name ? name : NULL, 0, &want, have, fl);
     if (d && have->format != AUDIO_F32SYS && have->format != AUDIO_S16SYS) {
         SDL_CloseAudioDevice(d);

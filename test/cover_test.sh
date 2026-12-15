@@ -10,5 +10,5 @@ ffmpeg -loglevel error -f lavfi -i sine=frequency=440:d=1 -i "$base/blue.png" -m
 cp "$base/red.jpg" "$base/sidecar.jpg"
 cp "$base/blue.png" "$base/sleeve/folder.png"
 printf 'not a jpeg' > "$base/invalid.jpg"
-cc -O2 -I"$(sdl2-config --prefix)/include" $(sdl2-config --cflags) test/cover_test.c src/cover.c src/m4a.c third_party/faad2/libfaad/*.c -o build/cover_test $(sdl2-config --libs) -lm
+cc -O2 -I"$(sdl2-config --prefix)/include" $(sdl2-config --cflags) test/cover_test.c src/cover.c src/m4a.c third_party/faad2/libfaad/*.c third_party/alac/*.c -o build/cover_test $(sdl2-config --libs) -lm
 build/cover_test "$base/embedded.mp3" "$base/embedded.flac" "$base/sidecar.wav" "$base/sleeve/test.wav" "$base/invalid.wav" "$base/embedded.m4a"

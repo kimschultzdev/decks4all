@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * M4A / MP4 audio for the decoder in track.c, the tags in read_tags() and the
- * cover in cover.c.
+ * cover in cover.c. Two codecs: AAC (lossy) and ALAC (Apple Lossless).
  *
  * Decoding: minimp4 (CC0) finds the first AAC track and the position of every
  * sample (= one AAC frame); FAAD2 (GPL-2.0-or-later) decodes each frame to
@@ -9,12 +9,19 @@
  * of the AudioSpecificConfig (SBR) and HE-AACv2 turns mono into stereo (PS).
  * More than two channels are downmixed to stereo by FAAD2.
  *
+ * ALAC: minimp4 gives the sample table but not the codec setup, so the
+ * ALACSpecificConfig is read from the 'alac' box in moov/trak/.../stsd with
+ * the box walker below, and Apple's decoder (third_party/alac, Apache-2.0)
+ * decodes each frame; 20/24/32-bit samples become int16 by keeping the top
+ * 16 bits, and 3 to 8 channels are downmixed in ALAC's channel order.
+ *
  * Tags and cover: a small bounded box walker over moov/udta/meta/ilst
  * (©nam, ©ART, ----:initialkey, covr). It reads only the boxes on that path,
  * so the library scan stays cheap even for large files. */
 #define _GNU_SOURCE
 #include "m4a.h"
 #include <ctype.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -33,6 +40,7 @@
 #pragma GCC diagnostic pop
 #endif
 #include "../third_party/faad2/libfaad/neaacdec.h"
+#include "../third_party/alac/alac_dec.h"
 
 #ifdef _WIN32
 #define m4a_seek _fseeki64
@@ -44,7 +52,10 @@
 
 /* ---- decoder ------------------------------------------------------------ */
 
+enum { CODEC_AAC = 1, CODEC_ALAC };
+
 struct M4aDec {
+    int            codec;
     FILE          *f;
     MP4D_demux_t   mp4;
     unsigned       track, nsamples, next;   /* next MP4 sample to decode */
@@ -54,7 +65,12 @@ struct M4aDec {
     int16_t       *pend; int pend_cap;       /* decoded, not yet read (frames) */
     int            pend_n, pend_pos;
     int            errors;                   /* consecutive bad frames */
+    ALACDecoder   *alac;
+    uint8_t       *alac_out;                 /* one decoded ALAC frame, native format */
 };
+
+static int child(FILE *f, int64_t start, int64_t end, const char *type, int64_t *ps, int64_t *pe);
+static int child_n(FILE *f, int64_t start, int64_t end, const char *type, int n, int64_t *ps, int64_t *pe);
 
 static int mp4_read(int64_t off, void *buf, size_t size, void *token) {
     FILE *f = token;
@@ -68,18 +84,113 @@ static int is_aac(const MP4D_track_t *t) {
            (o == MP4_OBJECT_TYPE_AUDIO_ISO_IEC_14496_3 || (o >= 0x66 && o <= 0x68));
 }
 
+/* ALAC channel order (ALACAudioTypes.h layouts) -> weights into L and R.
+ * C 0.707 to both, surrounds and wides to their side, LFE left out. */
+static void alac_weights(int ch, float wl[8], float wr[8]) {
+    static const char *order[9] = { "", "C", "LR", "CLR", "CLRc", "CLRlr", "CLRlrE", "CLRlrcE", "CabLRlrE" };
+    for (int i = 0; i < 8; i++) wl[i] = wr[i] = 0;
+    const char *o = order[ch];
+    float sl = 0, sr = 0;
+    for (int i = 0; o[i]; i++) {
+        switch (o[i]) {
+        case 'C': wl[i] = wr[i] = ch == 1 ? 1.f : 0.7071f; break;
+        case 'L': wl[i] = 1.f; break;
+        case 'R': wr[i] = 1.f; break;
+        case 'l': case 'a': wl[i] = 0.7071f; break;   /* left surround / left centre */
+        case 'r': case 'b': wr[i] = 0.7071f; break;
+        case 'c': wl[i] = wr[i] = 0.5f; break;         /* centre surround */
+        default: break;                                /* E = LFE */
+        }
+        sl += wl[i]; sr += wr[i];
+    }
+    if (ch > 2) for (int i = 0; i < 8; i++) { wl[i] /= sl; wr[i] /= sr; }   /* never clips */
+}
+
+static inline int32_t alac_sample(const uint8_t *buf, int bits, size_t idx) {
+    switch (bits) {
+    case 16: return ((const int16_t *)buf)[idx];
+    case 32: return ((const int32_t *)buf)[idx] >> 16;
+    default: {                                     /* 20/24: left-aligned in 3 bytes, LE */
+        const uint8_t *b = buf + idx * 3;
+        return (int16_t)(b[2] << 8 | b[1]);
+    }
+    }
+}
+
+/* one ALAC frame -> pend; 1 = audio, 0 = empty, -1 = bad frame */
+static int alac_frame(M4aDec *m, unsigned bytes) {
+    const ALACSpecificConfig *c = &m->alac->mConfig;
+    BitBuffer bb; uint32_t got = 0;
+    BitBufferInit(&bb, m->in, bytes);
+    if (ALACDecoderDecode(m->alac, &bb, m->alac_out, c->frameLength, c->numChannels, &got) != ALAC_noErr ||
+        got > c->frameLength) return -1;
+    if (!got) return 0;
+    if ((int)got > m->pend_cap) {
+        int16_t *n = realloc(m->pend, (size_t)got * 2 * sizeof *n);
+        if (!n) return -1;
+        m->pend = n; m->pend_cap = (int)got;
+    }
+    int nch = c->numChannels, bits = c->bitDepth;
+    if (nch <= 2) {
+        for (uint32_t i = 0; i < got; i++) {
+            int32_t a = alac_sample(m->alac_out, bits, (size_t)i * nch);
+            if (m->ch == 1) m->pend[i] = (int16_t)a;
+            else { m->pend[2 * i] = (int16_t)a; m->pend[2 * i + 1] = (int16_t)(nch == 2 ? alac_sample(m->alac_out, bits, (size_t)i * nch + 1) : a); }
+        }
+    } else {
+        float wl[8], wr[8];
+        alac_weights(nch, wl, wr);
+        for (uint32_t i = 0; i < got; i++) {
+            float l = 0, r = 0;
+            for (int k = 0; k < nch; k++) {
+                float v = (float)alac_sample(m->alac_out, bits, (size_t)i * nch + k);
+                l += v * wl[k]; r += v * wr[k];
+            }
+            m->pend[2 * i] = (int16_t)lrintf(l); m->pend[2 * i + 1] = (int16_t)lrintf(r);
+        }
+    }
+    m->pend_n = (int)got; m->pend_pos = 0;
+    return 1;
+}
+
+/* the ALACSpecificConfig of the n-th trak (moov/trak/mdia/minf/stbl/stsd/alac/alac) */
+static int alac_config(FILE *f, int n, unsigned char cfg[24]) {
+    int64_t s, e, ts = 0, te = 0;
+    if (m4a_seek(f, 0, SEEK_END)) return 0;
+    int64_t size = (int64_t)m4a_tell(f);
+    if (!child(f, 0, size, "moov", &s, &e) || !child_n(f, s, e, "trak", n, &ts, &te) ||
+        !child(f, ts, te, "mdia", &s, &e) || !child(f, s, e, "minf", &s, &e) ||
+        !child(f, s, e, "stbl", &s, &e) || !child(f, s, e, "stsd", &s, &e)) return 0;
+    /* stsd: version/flags, entry count, then the 'alac' sample entry: 28 bytes
+     * of AudioSampleEntry fields (QuickTime sound description v1: 16 more,
+     * v2: 36 more) and then the 'alac' box with the config */
+    unsigned char v[2];
+    if (!child(f, s + 8, e, "alac", &s, &e) || m4a_seek(f, (off_t)(s + 8), SEEK_SET) || fread(v, 1, 2, f) != 2) return 0;
+    int extra = v[1] == 1 ? 16 : v[1] == 2 ? 36 : 0;
+    if (!child(f, s + 28 + extra, e, "alac", &s, &e) || e - s < 4 + 24) return 0;
+    return !m4a_seek(f, (off_t)(s + 4), SEEK_SET) && fread(cfg, 1, 24, f) == 24;
+}
+
 /* decode MP4 samples until one yields audio; 0 at the end of the track */
 static int decode_next(M4aDec *m) {
     while (m->next < m->nsamples) {
         unsigned bytes = 0, dts, pts, dur; int sync;
         MP4D_file_offset_t off = MP4D_frame_offset(&m->mp4, m->track, m->next++, &bytes, &dts, &pts, &dur, &sync);
         if (!bytes || bytes > (1u << 20)) continue;
-        if (bytes > m->in_cap) {
-            unsigned char *n = realloc(m->in, bytes);
+        if (bytes + 64 > m->in_cap) {            /* +64: ALAC's bit readers read ahead */
+            unsigned char *n = realloc(m->in, bytes + 64);
             if (!n) return 0;
-            m->in = n; m->in_cap = bytes;
+            m->in = n; m->in_cap = bytes + 64;
         }
         if (mp4_read((int64_t)off, m->in, bytes, m->f)) return 0;
+        memset(m->in + bytes, 0, 64);
+        if (m->codec == CODEC_ALAC) {
+            int r = alac_frame(m, bytes);
+            if (r < 0) { if (++m->errors > 64) return 0; continue; }
+            m->errors = 0;
+            if (r > 0) return 1;
+            continue;
+        }
         NeAACDecFrameInfo fi;
         int16_t *pcm = NeAACDecDecode(m->aac, &fi, m->in, bytes);
         if (fi.error || !pcm) {
@@ -118,11 +229,26 @@ M4aDec *m4a_open(const char *path) {
     if (size < 16 || !m4a_is_mp4(m->f)) goto fail;
     if (!MP4D_open(&m->mp4, mp4_read, m->f, size)) { memset(&m->mp4, 0, sizeof m->mp4); goto fail; }
     m->track = (unsigned)-1;
-    for (unsigned i = 0; i < m->mp4.track_count; i++)
-        if (is_aac(&m->mp4.track[i])) { m->track = i; break; }
+    unsigned char acfg[24];
+    for (unsigned i = 0; i < m->mp4.track_count && m->track == (unsigned)-1; i++) {
+        if (is_aac(&m->mp4.track[i])) { m->track = i; m->codec = CODEC_AAC; }
+        else if (m->mp4.track[i].sample_count && alac_config(m->f, (int)i, acfg)) { m->track = i; m->codec = CODEC_ALAC; }
+    }
     if (m->track == (unsigned)-1) goto fail;
     const MP4D_track_t *t = &m->mp4.track[m->track];
     m->nsamples = t->sample_count;
+
+    if (m->codec == CODEC_ALAC) {
+        m->alac = ALACDecoderNew();
+        if (!m->alac || ALACDecoderInit(m->alac, acfg, sizeof acfg) != ALAC_noErr) goto fail;
+        const ALACSpecificConfig *c = &m->alac->mConfig;
+        m->alac_out = malloc((size_t)c->frameLength * c->numChannels * 4);
+        if (!m->alac_out) goto fail;
+        m->rate = (int)c->sampleRate;
+        m->ch = c->numChannels == 1 ? 1 : 2;
+        if (m->rate < 8000 || !decode_next(m)) goto fail;
+        return m;
+    }
 
     m->aac = NeAACDecOpen();
     if (!m->aac) goto fail;
@@ -159,6 +285,8 @@ int m4a_read(M4aDec *m, int16_t *out, int max_frames) {
 void m4a_close(M4aDec *m) {
     if (!m) return;
     if (m->aac) NeAACDecClose(m->aac);
+    ALACDecoderFree(m->alac);
+    free(m->alac_out);
     if (m->mp4.track) MP4D_close(&m->mp4);
     if (m->f) fclose(m->f);
     free(m->in); free(m->pend);
@@ -194,6 +322,16 @@ static int child(FILE *f, int64_t start, int64_t end, const char *type, int64_t 
         p += size;
     }
     return 0;
+}
+
+/* the n-th (0-based) child box 'type' */
+static int child_n(FILE *f, int64_t start, int64_t end, const char *type, int n, int64_t *ps, int64_t *pe) {
+    int64_t s = start, e;
+    for (int i = 0; i <= n; i++) {
+        if (!child(f, s, end, type, ps, &e)) return 0;
+        *pe = e; s = e;                            /* continue after this box */
+    }
+    return 1;
 }
 
 /* moov/udta/meta/ilst (or moov/meta/ilst); 'meta' is normally a full box

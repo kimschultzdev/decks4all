@@ -38,7 +38,7 @@ working. Please use it for new internal names too.
 | `src/plat.c`, `src/plat.h` | everything per operating system: folders, safe file replace, thread priority, desktop/handheld mode, MIDI backends |
 | `src/engine.c` | the audio engine: SDL audio callback, decks, sync PLL, quantized play, key lock (WSOLA, NEON on ARM), 3-band EQ, filters, crossfader, headphone cue, output routing |
 | `src/fx.c` | the stick FX (filters, echo, roll, reverb, gate, crush, flanger, noise) |
-| `src/track.c` | decoding (dr_mp3 / dr_flac / dr_wav, M4A/AAC in `src/m4a.c` with minimp4 + FAAD2) on a loader thread, chunked PCM storage, analysis cache files, grid override files, stem loading (`load_stems`: the stems replace the track's PCM, memory budget `pcm_budget`, falls back to the plain track) |
+| `src/track.c` | decoding (dr_mp3 / dr_flac / dr_wav, M4A in `src/m4a.c`: minimp4 demuxing, FAAD2 for AAC, Apple's ALAC decoder for Apple Lossless) on a loader thread, chunked PCM storage, analysis cache files, grid override files, stem loading (`load_stems`: the stems replace the track's PCM, memory budget `pcm_budget`, falls back to the plain track) |
 | `src/stems.c` | stems: finding them next to a track (`stems_find`, name synonyms), lining them up with the track (`stems_offset`, correlation of the first 30 s), free memory (`mem_available_mb`), summing them (`stems_mix_sample`) |
 | `src/analysis.c` | BPM, beat grid, first beat, waveform bands |
 | `src/library.c` | the browser's folder: parent / sub-folders / tracks (`library_reopen`, `library_parent`), tags, background analysis of that folder's tracks |

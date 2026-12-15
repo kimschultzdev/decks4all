@@ -40,7 +40,7 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
 
 ## What it does
 - **Decks and analysis:**
-  - Two decks playing MP3, FLAC, WAV, AIFF and M4A (AAC).
+  - Two decks playing MP3, FLAC, WAV, AIFF and M4A (AAC and Apple Lossless).
   - Each track is analysed once (BPM from 60 to 260, beat grid, auto cue, key, loudness) and the result is cached.
   - Scrolling 3-band waveforms are drawn at each deck's tempo, so synced beats line up across the screen.
   - Each deck also shows an overview of the whole track.

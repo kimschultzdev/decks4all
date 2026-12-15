@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * M4A / MP4 audio (AAC-LC, HE-AAC, HE-AACv2): MP4 demux with minimp4, AAC
- * decode with FAAD2, and the iTunes-style tags and cover in moov/udta/meta/ilst. */
+ * M4A / MP4 audio: AAC-LC, HE-AAC, HE-AACv2 (FAAD2) and Apple Lossless (Apple's
+ * ALAC decoder), MP4 demux with minimp4, and the iTunes-style tags and cover in
+ * moov/udta/meta/ilst. */
 #ifndef OD2_M4A_H
 #define OD2_M4A_H
 #include <stddef.h>

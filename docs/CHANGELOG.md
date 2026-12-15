@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Fixed: tapping START in the grid editor did nothing when the editor was opened from
+  the browser (the browser flag stayed on and blocked the tap), so the preview could not be played.
+
 ## 1.420
 
 - Kept fractional tempos when rounding would cause drift. Removed an octave

@@ -637,7 +637,7 @@ static void release(int b) {
     if (b == B_START && g_start_armed) {               /* START tapped alone: its own action */
         g_start_armed = 0;
         g_ui.start_held = 0;
-        if (!g_start_used && !g_ui.settings && !g_ui.browser) {
+        if (!g_start_used && !g_ui.settings && (!g_ui.browser || g_ed.open)) {   /* the editor opens over the browser */
             if (g_ed.open) {
                 if(remote_library_client()) link_remote_command(LINK_CMD_GRID_BUTTON,B_START);
                 else editor_toggle_play();

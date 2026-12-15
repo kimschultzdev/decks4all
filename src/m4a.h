@@ -17,6 +17,8 @@ int     m4a_rate(const M4aDec *m);           /* output rate, incl. SBR doubling 
 /* interleaved int16, m4a_channels() per frame; returns frames, 0 at the end */
 int     m4a_read(M4aDec *m, int16_t *out, int max_frames);
 void    m4a_close(M4aDec *m);
+/* frames that could not be read or decoded so far */
+int     m4a_bad_frames(const M4aDec *m);
 
 /* 1 when the first box is 'ftyp' (an ISO/MP4 file); f is left at offset 0 */
 int     m4a_is_mp4(FILE *f);

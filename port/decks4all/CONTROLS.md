@@ -182,6 +182,11 @@ opens a folder, **D-pad LEFT** goes up one. You can go anywhere on the
 storage: another SD card, a USB stick, other folders (on Windows, up to
 the list of drives).
 
+**Damaged tracks** are shown on a red row marked **DAMAGED**: files that
+will not open, or that hold frames the decoder could not read (they play
+with clicks or gaps). Tracks analysed before this check are checked once
+in the background. MP3s are only marked when they will not open.
+
 **Analysis:** new tracks in the folder you are in are analysed (BPM, beat
 grid, key, loudness) in the background once — ~10 s each — then cached.
 Tempos from 60 to 260 BPM are found (house and techno through hardstyle,

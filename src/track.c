@@ -48,6 +48,7 @@ struct Decoder {
     int      ib_n;
     double   pos;                  /* absolute input position */
     int      eof;
+    uint64_t native;               /* frames read from the file */
 };
 
 static const char *ext_of(const char *p) {
@@ -98,11 +99,24 @@ static int read_stereo(Decoder *d, int16_t *out, int max) {
     case DEC_WAV:  n = drwav_read_pcm_frames_s16(&d->wav, max, d->raw); break;
     case DEC_M4A:  n = (uint64_t)m4a_read(d->m4a, d->raw, max); break;
     }
+    d->native += n;
     for (uint64_t i = 0; i < n; i++) {
         if (d->ch == 1) { out[2 * i] = out[2 * i + 1] = d->raw[i]; }
         else { out[2 * i] = d->raw[i * d->ch]; out[2 * i + 1] = d->raw[i * d->ch + 1]; }
     }
     return (int)n;
+}
+
+int decoder_damaged(const Decoder *d) {
+    if (!d->native) return 1;                                   /* no audio at all */
+    uint64_t total = 0;
+    switch (d->type) {
+    case DEC_M4A:  return m4a_bad_frames(d->m4a) > 0;
+    case DEC_FLAC: total = d->flac->totalPCMFrameCount; break;
+    case DEC_WAV:  total = d->wav.totalPCMFrameCount; break;
+    default:       return 0;                                    /* MP3: no length to check against */
+    }
+    return total && d->native < total - total / 1000;          /* cut short */
 }
 
 static inline float cubic(float y0, float y1, float y2, float y3, float t) {
@@ -391,6 +405,29 @@ static void stemoff_save(const char *dir, const char *first_stem, const char *tr
     fclose(f);
 }
 
+static void check_file(const char *dir, const char *path, char *out, size_t n) {
+    cache_file(dir, path, out, n);
+    size_t l = strlen(out);
+    if (l > 4 && !strcmp(out + l - 4, ".od2")) snprintf(out + l - 4, n - (l - 4), ".chk");
+}
+int check_mark_load(const char *dir, const char *path) {
+    char fn[1200]; check_file(dir, path, fn, sizeof fn);
+    FILE *f = fopen(fn, "r");
+    if (!f) return -1;
+    char line[256]; int bad = -1;
+    while (fgets(line, sizeof line, f)) if (sscanf(line, "damaged = %d", &bad) == 1) break;
+    fclose(f);
+    return bad < 0 ? -1 : bad != 0;
+}
+void check_mark_save(const char *dir, const char *path, int bad) {
+    char fn[1200], tmp[1300]; check_file(dir, path, fn, sizeof fn);
+    snprintf(tmp, sizeof tmp, "%s.tmp", fn);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "# decks4all decode check of %s\ndamaged = %d\n", path, bad != 0);
+    if (fclose(f) == 0) plat_replace_file(tmp, fn); else remove(tmp);
+}
+
 void grid_override_clear(const char *dir, const char *path) {
     char fn[1200]; grid_file(dir, path, fn, sizeof fn);
     remove(fn);
@@ -660,6 +697,7 @@ static int loader_main(void *p) {
     Decoder *dec = decoder_open(t->path, t->rate);
     if (!dec) {
         od2_log("load: cannot open %s", t->path);
+        library_set_damaged(t->path, 1);
         atomic_store(&t->decode_state, -1);
         atomic_fetch_sub(&g_loaders, 1);
         track_release(t);
@@ -668,9 +706,10 @@ static int loader_main(void *p) {
     Analyzer *an = cached ? NULL : analyzer_new(t->rate, t);
     int16_t buf[4096 * 2];
     int64_t f = 0;
+    int at_end = 0;
     while (!atomic_load(&t->cancel)) {
         int n = decoder_read(dec, buf, 4096);
-        if (n <= 0) break;
+        if (n <= 0) { at_end = 1; break; }
         int64_t done = 0;
         while (done < n) {
             int64_t fr = f + done;
@@ -688,6 +727,7 @@ static int loader_main(void *p) {
         atomic_store_explicit(&t->frames_ready, f, memory_order_release);
         if (done < n) break;                                /* too long */
     }
+    if (at_end) library_set_damaged(t->path, decoder_damaged(dec));
     decoder_close(dec);
     t->total_frames = f;
     int cancelled = atomic_load(&t->cancel);

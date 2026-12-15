@@ -2178,6 +2178,11 @@ static void draw_browser(void) {
         int y = top + r * row_h;
         if (i == g_ui.sel) { selbar(0, y, SCREEN_W - 8, row_h - 2); col(TEXT); fill(0, y, 4, row_h - 2); }
         else { col(PANEL); fill(0, y + row_h - 2, SCREEN_W - 8, 1); }
+        if (e->kind == LIB_TRACK && e->damaged > 0) {       /* damaged: a red row (selected: the bar tinted red) */
+            static const Col RED_ = { 210, 40, 40, 255 };
+            if (i == g_ui.sel) { cola(RED_, 120); fill(4, y, SCREEN_W - 12, row_h - 2); }
+            else { col(mixc(BG, RED_, lum(BG) > 0.55f ? 0.35f : 0.45f)); fill(0, y, SCREEN_W - 8, row_h - 2); }
+        }
         if (e->kind != LIB_TRACK) {                      /* the parent folder, or a sub-folder */
             col(i == g_ui.sel ? TEXT : DIM);
             if (e->kind == LIB_UP) {                     /* an arrow pointing up */
@@ -2223,6 +2228,7 @@ static void draw_browser(void) {
         char kb[48]; key_label(e->key, e->key_det, kb, sizeof kb);
         if (kb[0]) text_r(F_SEMI, 15, SCREEN_W - 74, y + 30, DIM, kb);
         float gx = SCREEN_W - 122 - (kb[0] ? text_w(F_SEMI, 15, kb) + 8 : 0);
+        if (e->damaged > 0) { text_r(F_BOLD, 13, gx, y + 31, TEXT, "DAMAGED"); gx -= text_w(F_BOLD, 13, "DAMAGED") + 8; }
         if (e->user_grid) { text_r(F_BOLD, 13, gx, y + 31, HPFC, "GRID"); gx -= text_w(F_BOLD, 13, "GRID") + 8; }
         if (e->stems) text_r(F_BOLD, 13, gx, y + 31, LOOPC, "STEMS");
     }

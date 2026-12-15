@@ -65,6 +65,7 @@ struct M4aDec {
     int16_t       *pend; int pend_cap;       /* decoded, not yet read (frames) */
     int            pend_n, pend_pos;
     int            errors;                   /* consecutive bad frames */
+    int            bad;                      /* all bad frames */
     ALACDecoder   *alac;
     uint8_t       *alac_out;                 /* one decoded ALAC frame, native format */
 };
@@ -176,17 +177,17 @@ static int decode_next(M4aDec *m) {
     while (m->next < m->nsamples) {
         unsigned bytes = 0, dts, pts, dur; int sync;
         MP4D_file_offset_t off = MP4D_frame_offset(&m->mp4, m->track, m->next++, &bytes, &dts, &pts, &dur, &sync);
-        if (!bytes || bytes > (1u << 20)) continue;
+        if (!bytes || bytes > (1u << 20)) { m->bad++; continue; }
         if (bytes + 64 > m->in_cap) {            /* +64: ALAC's bit readers read ahead */
             unsigned char *n = realloc(m->in, bytes + 64);
             if (!n) return 0;
             m->in = n; m->in_cap = bytes + 64;
         }
-        if (mp4_read((int64_t)off, m->in, bytes, m->f)) return 0;
+        if (mp4_read((int64_t)off, m->in, bytes, m->f)) { m->bad++; return 0; }    /* cut short */
         memset(m->in + bytes, 0, 64);
         if (m->codec == CODEC_ALAC) {
             int r = alac_frame(m, bytes);
-            if (r < 0) { if (++m->errors > 64) return 0; continue; }
+            if (r < 0) { m->bad++; if (++m->errors > 64) return 0; continue; }
             m->errors = 0;
             if (r > 0) return 1;
             continue;
@@ -194,6 +195,7 @@ static int decode_next(M4aDec *m) {
         NeAACDecFrameInfo fi;
         int16_t *pcm = NeAACDecDecode(m->aac, &fi, m->in, bytes);
         if (fi.error || !pcm) {
+            m->bad++;
             if (++m->errors > 64) return 0;        /* not AAC we can decode */
             continue;
         }
@@ -281,6 +283,8 @@ int m4a_read(M4aDec *m, int16_t *out, int max_frames) {
     }
     return got;
 }
+
+int m4a_bad_frames(const M4aDec *m) { return m->bad; }
 
 void m4a_close(M4aDec *m) {
     if (!m) return;

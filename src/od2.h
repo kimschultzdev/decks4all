@@ -212,6 +212,9 @@ Decoder *decoder_open(const char *path, int out_rate);
  * 0 at end, -1 on error. */
 int      decoder_read(Decoder *d, int16_t *out, int max);
 void     decoder_close(Decoder *d);
+/* after reading to the end: 1 when the file is damaged (bad frames, or less
+ * audio than its header promised; MP3 cannot tell), 0 when it decoded clean */
+int      decoder_damaged(const Decoder *d);
 int      is_audio_file(const char *name);
 void     read_tags(const char *path, char *title, size_t tn, char *artist, size_t an, char *key, size_t kn);
 void     library_tags(const char *path, char *title, size_t tn, char *artist, size_t an, char *key, size_t kn);
@@ -243,6 +246,10 @@ void cache_save(const char *cache_dir, const char *path, const AnalysisResult *r
 int  grid_override_load(const char *cache_dir, const char *path, double *bpm, double *first_beat);
 void grid_override_save(const char *cache_dir, const char *path, double bpm, double first_beat);
 void grid_override_clear(const char *cache_dir, const char *path);
+/* decode check: <cache>/<hash>.chk next to the analysis cache;
+ * load: -1 not checked yet, 0 clean, 1 damaged */
+int  check_mark_load(const char *cache_dir, const char *path);
+void check_mark_save(const char *cache_dir, const char *path, int bad);
 
 /* ---- DSP pieces (engine.c) --------------------------------------------- */
 typedef struct { float ic1[2], ic2[2]; float cut, cur_cut; int mode; } Svf;
@@ -498,6 +505,7 @@ typedef struct {
     int    user_grid;             /* grid edited by hand */
     int    kind;                  /* LIB_TRACK, LIB_DIR (a sub-folder), LIB_UP (the parent folder) */
     int    stems;                 /* stems found next to it */
+    int    damaged;               /* 1 would not open or decoded with errors, 0 clean, -1 not checked, -2 being checked */
 } LibEntry;
 enum { LIB_TRACK, LIB_DIR, LIB_UP };
 
@@ -548,6 +556,7 @@ int  playlist_export_rekordbox(void);
 void library_parent(const char *dir, char *out, size_t n);   /* "" at the top */
 void library_note(const char *path, const AnalysisResult *r);
 void library_set_grid(const char *path, double bpm, int user_grid);
+void library_set_damaged(const char *path, int bad);      /* marks the browser row and remembers it */
 enum { SORT_NAME, SORT_TITLE, SORT_ARTIST, SORT_BPM, SORT_BPM_DESC, SORT_KEY, SORT_LENGTH, SORT_UNPLAYED, NSORT };
 extern const char *SORT_NAMES[NSORT];
 void library_sort(int mode);                 /* re-sort the folder on screen (folders stay first) */

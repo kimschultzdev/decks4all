@@ -142,6 +142,18 @@ void library_note(const char *path, const AnalysisResult *r) {
     SDL_UnlockMutex(g_lib.mu);
 }
 
+void library_set_damaged(const char *path, int bad) {
+    bad = bad != 0;
+    const char *dir = g_lib.cache[0] ? g_lib.cache : track_cache_dir();
+    if (bad != check_mark_load(dir, path)) check_mark_save(dir, path, bad);
+    if (bad) od2_log("library: %s is damaged", path);
+    if (!g_lib.mu) return;
+    SDL_LockMutex(g_lib.mu);
+    for (int i = 0; i < g_lib.n; i++)
+        if (!strcmp(g_lib.e[i].path, path)) g_lib.e[i].damaged = bad;
+    SDL_UnlockMutex(g_lib.mu);
+}
+
 void library_set_grid(const char *path, double bpm, int user_grid) {
     if (!g_lib.mu) return;
     SDL_LockMutex(g_lib.mu);
@@ -151,6 +163,23 @@ void library_set_grid(const char *path, double bpm, int user_grid) {
             if (bpm > 0) g_lib.e[i].state = 1;
         }
     SDL_UnlockMutex(g_lib.mu);
+}
+
+/* Decode a track to the end only to see whether it is damaged (tracks that
+ * were analysed before the check existed). Yields to loading decks. */
+static void check_only(const char *path) {
+    while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(200);
+    if (atomic_load(&g_lib.stop)) return;
+    Decoder *dec = decoder_open(path, g_lib.rate);
+    if (!dec) { library_set_damaged(path, 1); return; }
+    int16_t buf[4096 * 2];
+    int aborted = 0;
+    while (decoder_read(dec, buf, 4096) > 0) {
+        if (atomic_load(&g_lib.stop)) { aborted = 1; break; }
+        while (atomic_load(&g_loaders) > 0 && !atomic_load(&g_lib.stop)) SDL_Delay(100);
+    }
+    if (!aborted) library_set_damaged(path, decoder_damaged(dec));
+    decoder_close(dec);
 }
 
 /* Background analysis. The browser may re-sort g_lib.e at any time (under
@@ -167,14 +196,21 @@ static int worker(void *p) {
                 snprintf(path, sizeof path, "%s", g_lib.e[i].path); snprintf(rel, sizeof rel, "%s", g_lib.e[i].rel);
                 g_lib.e[i].state = 2; found = 1; break;               /* 2: being analysed (drawn as pending) */
             }
+        if (!found)                                                     /* then: decode-check tracks analysed before */
+            for (int i = 0; i < g_lib.n; i++)
+                if (g_lib.e[i].kind == LIB_TRACK && g_lib.e[i].damaged == -1 && g_lib.e[i].state != 0 && g_lib.e[i].state != 2) {
+                    snprintf(path, sizeof path, "%s", g_lib.e[i].path); snprintf(rel, sizeof rel, "%s", g_lib.e[i].rel);
+                    g_lib.e[i].damaged = -2; found = 2; break;
+                }
         SDL_UnlockMutex(g_lib.mu);
         if (!found) break;
+        if (found == 2) { check_only(path); continue; }
         while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(200);
         if (atomic_load(&g_lib.stop)) break;
         double t0 = now_seconds();
         AnalysisResult r; memset(&r, 0, sizeof r);
         Decoder *dec = decoder_open(path, g_lib.rate);
-        if (!dec) { library_note(path, &r); continue; }
+        if (!dec) { library_set_damaged(path, 1); library_note(path, &r); continue; }
         Analyzer *an = analyzer_new(g_lib.rate, NULL);
         int16_t buf[4096 * 2];
         int n, aborted = 0;
@@ -184,6 +220,7 @@ static int worker(void *p) {
             /* yield to a deck that started loading */
             while (atomic_load(&g_loaders) > 0 && !atomic_load(&g_lib.stop)) SDL_Delay(100);
         }
+        if (!aborted) library_set_damaged(path, decoder_damaged(dec));
         decoder_close(dec);
         if (!aborted) {
             int ok = analyzer_finish(an, &r) == 0;
@@ -381,6 +418,7 @@ void library_open(const char *root, const char *cache, int rate) {
         if (!e->title[0]) read_tags(e->path, e->title, sizeof e->title, e->artist, sizeof e->artist, e->key, sizeof e->key);
         AnalysisResult r;
         e->key_det = -1;
+        e->damaged = check_mark_load(cache, e->path);
         if (cache_load(cache, e->path, &r) == 0) {
             e->key_det = r.key;
             e->bpm = r.bpm; e->duration = r.duration; e->state = r.bpm > 0 ? 1 : -1; e->user_grid = r.user_grid;

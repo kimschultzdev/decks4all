@@ -86,6 +86,10 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
 | Mac build kit | [Source and build script](https://github.com/kimschultzdev/decks4all/releases/download/1.420/decks4all-1.420-macOS.zip) | Extract and open Build on Mac.command |
 | Source | [ZIP](https://github.com/kimschultzdev/decks4all/releases/download/1.420/decks4all-1.420-source.zip) or [tar.gz](https://github.com/kimschultzdev/decks4all/releases/download/1.420/decks4all-1.420-source.tar.gz) | Build instructions are in docs/BUILDING.md |
 
+On EmuELEC-based firmware (the stock system of the R36 Ultra X, for one) the
+Ports menu lists launchers from their own folder: keep the `decks4all` folder
+in `roms/ports/` and put `decks4all.sh` in `roms/ports_scripts/`.
+
 How to play: [`port/decks4all/CONTROLS.md`](port/decks4all/CONTROLS.md).
 
 ## For developers

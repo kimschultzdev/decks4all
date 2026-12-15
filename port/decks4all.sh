@@ -9,6 +9,11 @@ else controlfolder="/roms/ports/PortMaster"; fi
 source "$controlfolder/control.txt"
 [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
 get_controls
+# Older PortMaster (stock EmuELEC on the R36 Ultra X, for one) sets no
+# DEVICE_ARCH and has no pm_platform_helper, pm_finish or gptokeyb2.
+DEVICE_ARCH="${DEVICE_ARCH:-aarch64}"
+type pm_platform_helper >/dev/null 2>&1 || pm_platform_helper() { :; }
+type pm_finish >/dev/null 2>&1 || pm_finish() { :; }
 
 GAMEDIR="/$directory/ports/decks4all"
 BINARY="decks4all.${DEVICE_ARCH}"
@@ -40,7 +45,7 @@ export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 
 $ESUDO chmod +x "$GAMEDIR/$BINARY"
 # gptokeyb only as the Select+Start kill switch; every key is unassigned.
-$GPTOKEYB2 "$BINARY" -c "$GAMEDIR/decks4all.gptk" > /dev/null 2>&1 &
+[ -n "$GPTOKEYB2" ] && $GPTOKEYB2 "$BINARY" -c "$GAMEDIR/decks4all.gptk" > /dev/null 2>&1 &
 pm_platform_helper "$GAMEDIR/$BINARY"
 
 ./"$BINARY" &

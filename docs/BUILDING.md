@@ -21,8 +21,10 @@ against; at run time the handheld's own SDL2 is used. Use your own sysroot
 with `make aarch64 ARM_INC=... ARM_LIB=...`.
 
 Install: copy the zip's contents into `roms/ports/` (or install the zip with
-PortMaster). The launcher `decks4all.sh` passes the device's button
-layout in as `OD2_BTN_*` variables and sets the music and data folders.
+PortMaster). On EmuELEC-based firmware the launcher `decks4all.sh` goes in
+`roms/ports_scripts/` instead; the `decks4all` folder stays in `roms/ports/`.
+The launcher passes the device's button layout in as `OD2_BTN_*` variables
+and sets the music and data folders.
 
 ## Linux desktop (x86_64)
 

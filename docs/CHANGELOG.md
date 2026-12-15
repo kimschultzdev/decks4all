@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed the PortMaster launcher on older PortMaster releases (stock EmuELEC
+  on the R36 Ultra X): it defaults `DEVICE_ARCH` to aarch64 and no longer
+  fails when `pm_platform_helper`, `pm_finish` or gptokeyb2 are missing.
+  Documented the `roms/ports_scripts/` launcher folder of EmuELEC-based firmware.
+
 ## 1.43
 
 - Improved octave detection for tempo analysis: added harmonic comb filter

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed SELECT doing nothing on EmuELEC-style firmware (stock system of the
+  R36 Ultra X): its controller mapping puts the hotkey ("guide") and SELECT
+  ("back") on one button and SDL then reports only guide, which was ignored.
+  Guide is read as SELECT when both share a button, so the SELECT layer and
+  SELECT + START work there. Other pads are unchanged.
+
 ## 1.43
 
 - Improved octave detection for tempo analysis: added harmonic comb filter

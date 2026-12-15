@@ -102,6 +102,21 @@ static int pad_native(void) {
     return 0;
 }
 
+/* EmuELEC builds its controller mapping from EmulationStation's input config,
+ * where the hotkey ("guide") and SELECT ("back") are usually the same button.
+ * SDL reports a button under one name only, the first in the mapping, so with
+ * guide first SELECT never arrives. Guide is read as SELECT then. */
+static int g_guide_select;
+static void pad_guide_check(void) {
+    g_guide_select = 0;
+    if (!g_gc) return;
+    SDL_GameControllerButtonBind g = SDL_GameControllerGetBindForButton(g_gc, SDL_CONTROLLER_BUTTON_GUIDE);
+    SDL_GameControllerButtonBind s = SDL_GameControllerGetBindForButton(g_gc, SDL_CONTROLLER_BUTTON_BACK);
+    g_guide_select = g.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && s.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON
+                     && g.value.button == s.value.button;
+    if (g_guide_select) od2_log("pad: guide and back share button %d, guide is read as SELECT", g.value.button);
+}
+
 static void pad_config(void) {
     for (int i = 0; i < 64; i++) g_map[i] = -1;
     struct { const char *env; int def; int btn; } m[] = {
@@ -1386,6 +1401,7 @@ int main(int argc, char **argv) {
             char *m = SDL_GameControllerMapping(g_gc);
             od2_log("pad: %s (game controller, by position)  mapping: %s", SDL_GameControllerName(g_gc), m ? m : "?");
             SDL_free(m);
+            pad_guide_check();
         }
     }
     if (!g_gc && SDL_NumJoysticks() > 0) {
@@ -1474,6 +1490,7 @@ int main(int argc, char **argv) {
                 if (!g_gc || e.cbutton.which != SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_gc))) break;
                 g_ui.kb_hints = 0;
                 int b = e.cbutton.button < SDL_CONTROLLER_BUTTON_MAX ? cb[e.cbutton.button] - 1 : -1;
+                if (g_guide_select && e.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) b = B_SELECT;
                 if (b < 0) break;
                 if (e.type == SDL_CONTROLLERBUTTONDOWN) press(b); else release(b);
                 break;
@@ -1491,11 +1508,13 @@ int main(int argc, char **argv) {
                 if (!g_pad_native && !g_gc) {
                     g_gc = SDL_GameControllerOpen(e.cdevice.which);
                     if (g_gc) { if (g_joy) { SDL_JoystickClose(g_joy); g_joy = NULL; } ui_toast("Gamepad: %s", SDL_GameControllerName(g_gc)); }
+                    pad_guide_check();
                 }
                 break;
             case SDL_CONTROLLERDEVICEREMOVED:
                 if (g_gc && e.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_gc))) {
                     SDL_GameControllerClose(g_gc); g_gc = NULL; ui_toast("Gamepad disconnected");
+                    pad_guide_check();
                 }
                 break;
             case SDL_DROPFILE:

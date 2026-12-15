@@ -10,6 +10,11 @@
 - Hardened the ALAC decoder against damaged files (bounded bit reads,
   frame and config checks, defined 32-bit arithmetic). 304 fuzzed files
   pass AddressSanitizer and UndefinedBehaviorSanitizer.
+- The browser marks damaged tracks: a red row and a DAMAGED tag for files
+  that will not open, decode no audio, have M4A frames that cannot be
+  decoded, or end before the length in their FLAC header. The result is
+  kept in a small .chk file next to the analysis cache; tracks analysed
+  before are checked once in the background.
 
 ## 1.43
 

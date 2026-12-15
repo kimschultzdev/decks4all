@@ -2,6 +2,7 @@
  * Bounded JPEG/PNG album thumbnails. Only the local file reader decodes
  * images. A peer can supply a fixed-size RGB565 thumbnail, never a JPEG. */
 #include "od2.h"
+#include "m4a.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -112,6 +113,12 @@ static int flac_cover(CoverArt *out,FILE *f) {
 }
 static int embedded(CoverArt *out,FILE *f) {
     unsigned char h[12];
+    if (m4a_is_mp4(f)) {                       /* M4A: moov/udta/meta/ilst/covr */
+        unsigned length; unsigned char *buf=m4a_cover(f,&length,LIMIT);
+        int ok=buf && thumbnail(out,buf,(int)length);
+        free(buf);
+        return ok;
+    }
     if (fread(h,1,4,f)!=4) return 0;
     if (!memcmp(h,"fLaC",4)) return flac_cover(out,f);
     if (!memcmp(h,"ID3",3)) { rewind(f);return id3_cover(out,f); }

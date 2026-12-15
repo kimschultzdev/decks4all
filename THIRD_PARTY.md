@@ -8,6 +8,8 @@ Everything below is also listed in the app under Settings > Credits.
 | [xwax 1.9](https://xwax.org/releases/xwax-1.9.tar.gz) by Mark Hills | stereo timecode decoding | `third_party/xwax/`, with signed shifts changed to multiplication | GPL version 3 only, see COPYING |
 | [yxml](https://github.com/getdnsapi/yxml) by Yoran Heling | streaming XML parsing | `third_party/yxml/`, changed to a relative include | MIT, reproduced below |
 | dr_mp3, dr_flac, dr_wav (dr_libs, David Reid) | MP3 / FLAC / WAV / AIFF decoding | `third_party/dr_*.h` | public domain (Unlicense) or MIT-0, see the end of each file |
+| [FAAD2 2.11.4](https://github.com/knik0/faad2) (M. Bakker, Nero AG and contributors) | AAC decoding for M4A (AAC-LC, HE-AAC, HE-AACv2) | `third_party/faad2/`; build settings in `faad_config.h` instead of CMake's generated `config.h`, `common.h` includes it, `codebook/hcb.h` uses same-folder includes, `neaacdec.h` moved into `libfaad/` | GPL version 2 or later (`third_party/faad2/COPYING`) |
+| [minimp4](https://github.com/lieff/minimp4) (commit 67a67d0) | MP4/M4A demuxing | `third_party/minimp4.h` | CC0 1.0 (public domain) |
 | stb_truetype (Sean Barrett) | font rendering | `third_party/stb_truetype.h` | public domain or MIT, see the end of the file |
 | stb_image v2.34 (Sean Barrett and contributors) | JPEG and PNG cover decoding | `third_party/stb_image.h` | public domain or MIT, see the end of the file |
 | stb_image_write (Sean Barrett) | screenshots in the offline test mode | `third_party/stb_image_write.h` | public domain or MIT, see the end of the file |

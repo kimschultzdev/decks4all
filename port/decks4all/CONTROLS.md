@@ -58,7 +58,7 @@ Both titles and covers share the upper left. A stays left, B stays right,
 and the filled letter indicates the local player. The key appears below each
 title, before the artist. Tap the follower’s header to give it beat master
 control. The four equal buttons are MT, SYNC, PFL and BROWSE. Album art comes from
-embedded JPEG or PNG pictures (MP3 ID3, FLAC or WAV/AIFF ID3), a same-name
+embedded JPEG or PNG pictures (MP3 ID3, FLAC, WAV/AIFF ID3 or M4A covr), a same-name
 image such as Track.jpg, or a folder cover such as cover.jpg or folder.png.
 The record icon marks a missing cover. Paired players share artist names
 and 48 × 48 thumbnails with the waveform on your private LAN.

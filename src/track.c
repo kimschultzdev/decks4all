@@ -12,7 +12,7 @@
  * its PCM; if they don't fit or don't match the track, the plain file plays.
  *
  * A new audio format: a decoder in decoder_open() / decoder_read() (they
- * hide dr_mp3 / dr_flac / dr_wav behind one interface) and its extension in
+ * hide dr_mp3 / dr_flac / dr_wav / m4a.c behind one interface) and its extension in
  * is_audio_file() (here; the browser uses it). Bump CACHE_VER only when the analysis itself
  * changes: every library is analysed again after that. */
 #define _GNU_SOURCE
@@ -20,6 +20,7 @@
 #include "../third_party/dr_mp3.h"
 #include "../third_party/dr_flac.h"
 #include "../third_party/dr_wav.h"
+#include "m4a.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -31,13 +32,14 @@
 
 /* ---- decoder: any supported file -> stereo int16 at out_rate ----------- */
 
-enum { DEC_MP3 = 1, DEC_FLAC, DEC_WAV };
+enum { DEC_MP3 = 1, DEC_FLAC, DEC_WAV, DEC_M4A };
 
 struct Decoder {
     int      type;
     drmp3    mp3;
     drflac  *flac;
     drwav    wav;
+    M4aDec  *m4a;
     int      ch, in_rate, out_rate;
     int16_t  raw[4096 * 8];        /* native channels */
     /* streaming cubic resampler (only when in_rate != out_rate) */
@@ -57,7 +59,7 @@ int is_audio_file(const char *name) {
     if (name[0] == '.') return 0;                 /* hidden + macOS ._ sidecars */
     const char *e = ext_of(name);
     return !strcasecmp(e, "mp3") || !strcasecmp(e, "flac") || !strcasecmp(e, "wav") ||
-           !strcasecmp(e, "aif") || !strcasecmp(e, "aiff");
+           !strcasecmp(e, "aif") || !strcasecmp(e, "aiff") || !strcasecmp(e, "m4a");
 }
 
 Decoder *decoder_open(const char *path, int out_rate) {
@@ -70,6 +72,10 @@ Decoder *decoder_open(const char *path, int out_rate) {
         d->flac = drflac_open_file(path, NULL);
         if (!d->flac) goto fail;
         d->type = DEC_FLAC; d->ch = d->flac->channels; d->in_rate = d->flac->sampleRate;
+    } else if (!strcasecmp(e, "m4a")) {
+        d->m4a = m4a_open(path);
+        if (!d->m4a) goto fail;
+        d->type = DEC_M4A; d->ch = m4a_channels(d->m4a); d->in_rate = m4a_rate(d->m4a);
     } else {
         if (!drwav_init_file(&d->wav, path, NULL)) goto fail;
         d->type = DEC_WAV; d->ch = d->wav.channels; d->in_rate = d->wav.sampleRate;
@@ -90,6 +96,7 @@ static int read_stereo(Decoder *d, int16_t *out, int max) {
     case DEC_MP3:  n = drmp3_read_pcm_frames_s16(&d->mp3, max, d->raw); break;
     case DEC_FLAC: n = drflac_read_pcm_frames_s16(d->flac, max, d->raw); break;
     case DEC_WAV:  n = drwav_read_pcm_frames_s16(&d->wav, max, d->raw); break;
+    case DEC_M4A:  n = (uint64_t)m4a_read(d->m4a, d->raw, max); break;
     }
     for (uint64_t i = 0; i < n; i++) {
         if (d->ch == 1) { out[2 * i] = out[2 * i + 1] = d->raw[i]; }
@@ -157,11 +164,13 @@ void decoder_close(Decoder *d) {
     case DEC_MP3:  drmp3_uninit(&d->mp3); break;
     case DEC_FLAC: drflac_close(d->flac); break;
     case DEC_WAV:  drwav_uninit(&d->wav); break;
+    case DEC_M4A:  m4a_close(d->m4a); break;
     }
     free(d);
 }
 
-/* ---- tags: ID3v2 TIT2 / TPE1 / TKEY, else "Artist - Title.ext" --------- */
+/* ---- tags: ID3v2 TIT2 / TPE1 / TKEY (M4A: ©nam / ©ART / initialkey),
+ *      else "Artist - Title.ext" ------------------------------------------ */
 
 static void utf8_put(char **o, char *end, unsigned cp) {
     char *p = *o;
@@ -213,6 +222,11 @@ static void from_filename(const char *path, char *title, size_t tn, char *artist
 
 void read_tags(const char *path, char *title, size_t tn, char *artist, size_t an, char *key, size_t kn) {
     title[0] = artist[0] = key[0] = 0;
+    if (!strcasecmp(ext_of(path), "m4a")) {
+        m4a_tags(path, title, tn, artist, an, key, kn);
+        if (!title[0] || !artist[0]) from_filename(path, title, tn, artist, an);
+        return;
+    }
     FILE *f = fopen(path, "rb");
     if (f) {
         unsigned char h[10];

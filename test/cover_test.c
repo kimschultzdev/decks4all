@@ -3,7 +3,7 @@
 #include <assert.h>
 int main(int argc,char **argv) {
     CoverArt art;
-    assert(argc==6);
+    assert(argc==7);
     for (int i=1;i<argc;i++) {
         cover_load(&art,argv[i]);
         printf("cover %s: %d\n",argv[i],art.valid);

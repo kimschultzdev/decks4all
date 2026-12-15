@@ -744,7 +744,7 @@ static void continuous(float dt) {
                     int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : audio_row_count();
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
-                    else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
+                    else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                     else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                 }
     } else if (g_ui.settings) {

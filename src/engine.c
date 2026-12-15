@@ -30,6 +30,7 @@
  * files; an optimisation must give a byte-identical file.
  */
 #include "od2.h"
+#include "cuering.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -1205,18 +1206,18 @@ static void to_device(Uint8 *stream, const float *src, int samples, int is_float
     }
 }
 
-/* cue ring for TWO DEVICES: one writer (master callback), one reader (cue callback) */
-#define CR_N 16384
-static float g_cr[CR_N * 2];
-static _Atomic uint64_t g_cr_w, g_cr_r;
-static int g_cue_block = 512;
+/* The headphone device runs with small blocks of its own: the ring decouples
+ * it from the master. A USB DAC's own buffer (two blocks plus its USB queue)
+ * then shrinks too -- on the R36 Ultra the KM_B2 goes from 52 ms at 940 frames
+ * to 19 ms at 256, which more than makes up for the ring. */
+#define CUE_BLOCK 256
 
-static void cue_push(const float *c, int frames) {
-    uint64_t w = atomic_load_explicit(&g_cr_w, memory_order_relaxed), r = atomic_load_explicit(&g_cr_r, memory_order_acquire);
-    int space = CR_N - (int)(w - r);
-    if (frames > space) frames = space;                       /* reader stalled: drop the newest */
-    for (int i = 0; i < frames; i++) { uint64_t p = (w + i) & (CR_N - 1); g_cr[2 * p] = c[2 * i]; g_cr[2 * p + 1] = c[2 * i + 1]; }
-    atomic_store_explicit(&g_cr_w, w + frames, memory_order_release);
+void engine_set_sync(int ms) {
+    if (g_eng.out_mode != OUT_TWO) ms = 0;     /* the setting is for TWO DEVICES (deck outputs stay undelayed) */
+    if (ms > 150) ms = 150;
+    if (ms < -150) ms = -150;
+    g_eng.master_delay_ms = ms > 0 ? ms : 0;
+    cuering_set_extra(ms < 0 ? (float)-ms : 0.f);
 }
 
 static void cue_cb(void *ud, Uint8 *stream, int len) {
@@ -1226,14 +1227,39 @@ static void cue_cb(void *ud, Uint8 *stream, int len) {
     if (!fp_ready) { audio_thread_fp_setup(); fp_ready = 1; }
     int frames = len / (g_eng.cue_float ? 8 : 4);
     if (frames > 8192) { memset(stream,0,len); frames = 8192; }
-    uint64_t w = atomic_load_explicit(&g_cr_w, memory_order_acquire), r = atomic_load_explicit(&g_cr_r, memory_order_relaxed);
-    int avail = (int)(w - r), target = 2 * g_cue_block;
-    if (avail > target * 3) { r = w - (uint64_t)target; avail = target; }   /* clocks drifted: cut the latency back */
-    int n = avail < frames ? avail : frames;
-    for (int i = 0; i < n; i++) { uint64_t p = (r + i) & (CR_N - 1); buf[2 * i] = g_cr[2 * p]; buf[2 * i + 1] = g_cr[2 * p + 1]; }
-    memset(buf + 2 * n, 0, sizeof(float) * 2 * (size_t)(frames - n));
-    atomic_store_explicit(&g_cr_r, r + n, memory_order_release);
+    cuering_pull(buf, frames);
     to_device(stream, buf, frames * 2, g_eng.cue_float);
+}
+
+/* master delay for TWO DEVICES: when the headphones come out later than the
+ * master (their device buffers more, or the user's ears say so), delaying the
+ * master lines the two up. The other way round goes through the cue ring. The
+ * history is kept in every mode so switching the delay on starts cleanly, and
+ * a change crossfades from the old delay to the new one over one block. */
+#define MD_N 32768
+static float g_md[MD_N * 2];
+static uint64_t g_md_w;
+static int g_md_cur;                                   /* frames */
+
+static void master_delay(float *buf, int frames) {
+    int want = g_eng.out_mode == OUT_TWO ? (int)((int64_t)g_eng.master_delay_ms * g_eng.rate / 1000) : 0;
+    if (want > MD_N - 8192 - 1) want = MD_N - 8192 - 1;
+    for (int i = 0; i < frames; i++) { uint64_t p = (g_md_w + i) & (MD_N - 1); g_md[2 * p] = buf[2 * i]; g_md[2 * p + 1] = buf[2 * i + 1]; }
+    if (want != g_md_cur) {
+        for (int i = 0; i < frames; i++) {
+            float a = (i + 1.f) / frames;
+            uint64_t po = (g_md_w + i - g_md_cur) & (MD_N - 1), pn = (g_md_w + i - want) & (MD_N - 1);
+            buf[2 * i] = (1 - a) * g_md[2 * po] + a * g_md[2 * pn];
+            buf[2 * i + 1] = (1 - a) * g_md[2 * po + 1] + a * g_md[2 * pn + 1];
+        }
+        g_md_cur = want;
+    } else if (want) {
+        for (int i = 0; i < frames; i++) {
+            uint64_t p = (g_md_w + i - want) & (MD_N - 1);
+            buf[2 * i] = g_md[2 * p]; buf[2 * i + 1] = g_md[2 * p + 1];
+        }
+    }
+    g_md_w += frames;
 }
 
 static void audio_cb(void *ud, Uint8 *stream, int len) {
@@ -1244,19 +1270,20 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
     int frames = len / ((g_eng.float_out ? 4 : 2) * ch);
     if (frames > 8192) { memset(stream,0,len); frames = 8192; }
     engine_render(g_mix, frames);
+    master_delay(g_mix, frames);
     if (ch == 2 && g_eng.out_mode != OUT_SPLIT && !g_eng.master_mono) {
         to_device(stream, g_mix, frames * 2, g_eng.float_out);          /* the plain case: no copy */
     } else {
         engine_arrange(g_out, g_mix, g_cue, frames, ch);
         to_device(stream, g_out, frames * ch, g_eng.float_out);
     }
-    if ((g_eng.out_mode == OUT_TWO || g_eng.out_mode==OUT_DECK_TWO) && g_eng.cue_dev) cue_push(g_cue, frames);
+    if ((g_eng.out_mode == OUT_TWO || g_eng.out_mode==OUT_DECK_TWO) && g_eng.cue_dev) cuering_push(g_cue, frames);
 }
 
-static SDL_AudioDeviceID open_out(const char *name, int channels, SDL_AudioCallback cb, SDL_AudioSpec *have) {
+static SDL_AudioDeviceID open_out(const char *name, int channels, int block, SDL_AudioCallback cb, SDL_AudioSpec *have) {
     SDL_AudioSpec want; SDL_zero(want);
     want.freq = g_eng.rate; want.format = AUDIO_F32SYS; want.channels = (Uint8)channels;
-    want.samples = (Uint16)(g_eng.block > 0 ? g_eng.block : 512); want.callback = cb;
+    want.samples = (Uint16)(block > 0 ? block : 512); want.callback = cb;
     /* the rate stays fixed (tracks are decoded at it); SDL resamples if needed */
     int fl = SDL_AUDIO_ALLOW_FORMAT_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE | (channels > 2 ? SDL_AUDIO_ALLOW_CHANNELS_CHANGE : 0);
     SDL_AudioDeviceID d = SDL_OpenAudioDevice(name && *name ? name : NULL, 0, &want, have, fl);
@@ -1273,6 +1300,7 @@ void engine_routing_apply(const char *master, const char *cue) {
     if (g_eng.cue_dev) { SDL_CloseAudioDevice(g_eng.cue_dev); g_eng.cue_dev = 0; }
     g_eng.out_mode=g_set.out_mode;
     g_eng.pair_swap=g_set.pair_swap;
+    engine_set_sync(g_set.hp_sync);                  /* off outside TWO DEVICES */
     g_eng.dev_name[0]=g_eng.cue_name[0]=0;
     int quad=g_eng.out_mode==OUT_DECK_QUAD, two=g_eng.out_mode==OUT_DECK_TWO;
     g_eng.preview_route=quad || two?4:0;
@@ -1283,12 +1311,12 @@ void engine_routing_apply(const char *master, const char *cue) {
         msg("Select two different deck outputs"); return;
     }
     SDL_AudioSpec have;
-    g_eng.dev = open_out(master, chans, audio_cb, &have);
+    g_eng.dev = open_out(master, chans, g_eng.block, audio_cb, &have);
     if (!g_eng.dev && master && *master && !split_decks(g_eng.out_mode)) {
         od2_log("audio: cannot open \"%s\" (%s) -- using the system default", master, SDL_GetError());
         msg("AUDIO: %s not available -- system default", master);
         master = NULL;
-        g_eng.dev = open_out(NULL, chans, audio_cb, &have);
+        g_eng.dev = open_out(NULL, chans, g_eng.block, audio_cb, &have);
     }
     if (!g_eng.dev) { od2_log("audio: no output device: %s", SDL_GetError()); g_eng.dev_name[0] = 0; return; }
     if ((quad && have.channels<4) || have.channels<2 || have.channels>8) {
@@ -1307,12 +1335,14 @@ void engine_routing_apply(const char *master, const char *cue) {
     g_eng.cue_name[0] = 0;
     if (g_eng.out_mode == OUT_TWO || two) {
         SDL_AudioSpec ch;
-        atomic_store(&g_cr_w, 0); atomic_store(&g_cr_r, 0);
-        g_eng.cue_dev = open_out(cue, 2, cue_cb, &ch);
+        g_eng.cue_dev = open_out(cue, 2, CUE_BLOCK, cue_cb, &ch);
         if (g_eng.cue_dev) {
-            g_eng.cue_float = ch.format == AUDIO_F32SYS; g_cue_block = ch.samples;
+            g_eng.cue_float = ch.format == AUDIO_F32SYS;
+            cuering_reset(g_eng.rate, ch.samples, (float)g_set.cue_margin);
+            engine_set_sync(g_set.hp_sync);
             snprintf(g_eng.cue_name, sizeof g_eng.cue_name, "%s", cue && *cue ? cue : "");
-            od2_log("audio: cue on %s -- %d Hz, block %d", cue && *cue ? cue : "system default", ch.freq, ch.samples);
+            CueRingStats st; cuering_stats(&st);
+            od2_log("audio: cue on %s -- %d Hz, block %d, ring %.1f ms", cue && *cue ? cue : "system default", ch.freq, ch.samples, st.target_ms);
             SDL_PauseAudioDevice(g_eng.cue_dev, 0);
         } else {
             od2_log("audio: cannot open the cue device \"%s\": %s", cue ? cue : "", SDL_GetError());

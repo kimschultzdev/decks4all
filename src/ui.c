@@ -13,6 +13,7 @@
  *   676.. 720  hints              change while SELECT is held
  */
 #include "od2.h"
+#include "cuering.h"
 #include "../third_party/stb_truetype.h"
 #include "../third_party/stb_image.h"
 #include <math.h>
@@ -2634,7 +2635,11 @@ static void draw_audio(void) {
         const char *hear = !g_eng.pfl[0] && !g_eng.pfl[1] ? (g_eng.hp_auto ? "MASTER (no deck cue on)" : "nothing (no deck cue on)")
                          : g_eng.pfl[0] && g_eng.pfl[1] ? "CUE A + B" : g_eng.pfl[0] ? "CUE A" : "CUE B";
         if (g_eng.out_mode == OUT_TWO && !g_eng.cue_dev) snprintf(b, sizeof b, "Headphone output not open -- pick a second device above");
-        else if (g_eng.out_mode == OUT_TWO) snprintf(b, sizeof b, "Headphones on %s  \xC2\xB7  hearing %s", g_eng.cue_name[0] ? g_eng.cue_name : "system default", hear);
+        else if (g_eng.out_mode == OUT_TWO) {
+            CueRingStats st; cuering_stats(&st);
+            snprintf(b, sizeof b, "Headphones on %s  \xC2\xB7  hearing %s  \xC2\xB7  buffer %.0f ms, drift %+d ppm, %d dropout%s",
+                     g_eng.cue_name[0] ? g_eng.cue_name : "system default", hear, st.fill_ms, st.ppm, st.underruns, st.underruns == 1 ? "" : "s");
+        }
         else snprintf(b, sizeof b, "Headphones hearing %s", hear);
         text_fit(F_SEMI, 15, 20, y + 52, SCREEN_W - 40, g_eng.out_mode == OUT_TWO && !g_eng.cue_dev ? LOOPC : GOOD, b);
     }

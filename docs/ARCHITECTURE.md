@@ -58,7 +58,7 @@ working. Please use it for new internal names too.
 |--|--|--|
 | main (UI) | input, `continuous()`, MIDI polling, drawing, frame pacing | normal |
 | SDL audio callback | `engine_render()`: decks -> EQ -> FX -> filter -> cue tap -> faders -> crossfader -> soft clip -> routing | SDL audio (high) |
-| second audio device (TWO DEVICES mode) | plays the headphone cue from a lock-free ring | SDL audio |
+| second audio device (TWO DEVICES mode) | plays the headphone cue from a lock-free ring (`cuering.c`) in 256-frame blocks; the reader resamples by a few hundred ppm to hold a constant delay | SDL audio |
 | `od2-loader` (one per load) | decodes a track into chunks, publishes `frames_ready`, analyses if not cached | low (+ nice 8 on Linux) |
 | `od2-library` | analyses library tracks that have no cache yet; pauses while a deck loads | low (+ nice 15 on Linux) |
 

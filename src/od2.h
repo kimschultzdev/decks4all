@@ -419,6 +419,7 @@ typedef struct Engine {
     int     hp_auto;              /* 1: no deck cue on -> headphones play the master */
     float   hp_mix;               /* headphones: smoothed cue/master blend (1 = master), audio thread */
     float   cue_level;
+    int     master_delay_ms;      /* TWO DEVICES: delay the master to line up with the headphones */
     SDL_AudioDeviceID cue_dev;
     int     cue_float;
     char    dev_name[256], cue_name[256];      /* what is actually open ("" = default) */
@@ -442,6 +443,7 @@ enum { OUT_STEREO, OUT_SPLIT, OUT_QUAD, OUT_TWO, OUT_DECK_QUAD, OUT_DECK_TWO, NO
 static inline int split_decks(int mode) { return mode==OUT_DECK_QUAD || mode==OUT_DECK_TWO; }
 extern const char *OUT_MODE_NAMES[NOUTMODES];
 int     engine_open(int want_rate, int block, int offline);
+void    engine_set_sync(int ms);  /* TWO DEVICES: > 0 delays the master, < 0 the headphones */
 /* (re)open the output device(s) for the routing settings; keeps the rate */
 void    engine_routing_apply(const char *master_dev, const char *cue_dev);
 const float *engine_cue_buffer(void);               /* cue mix of the last render */
@@ -711,6 +713,8 @@ typedef struct {
     int sync_lock;                /* 0 AUTO (half/double), 1 LOCK (1:1 only) */
     int out_mode, master_mono, cue_mix, cue_level;      /* percent for mix / level */
     int hp_auto;                  /* headphones play the master while no deck cue is on */
+    int hp_sync;                  /* TWO DEVICES, ms: > 0 delays the master, < 0 the headphones */
+    int cue_margin;               /* ms of spare headphone buffer (TWO DEVICES) */
     int bpm_range;                /* tempo analysis range: 0 AUTO, k = (50 + 10k) .. 2x that BPM */
     char out_dev[256], cue_dev[256];                    /* "" = system default */
     int ag_on;                    /* deck auto-gain */
@@ -887,7 +891,7 @@ void        gain_row_value(int i, char *buf, size_t n);
 void        gain_row_change(int i, int dir);
 void        gain_apply(void);
 /* audio routing submenu rows (settings.c) */
-#define NAUDIO 9
+#define NAUDIO 10
 int audio_row_count(void);
 int audio_row_height(void);
 const char *audio_row_name(int i);

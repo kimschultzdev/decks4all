@@ -201,6 +201,7 @@ checks: host tempo-test
 	sh test/features.sh
 	sh test/cover_test.sh
 	sh test/sync_test.sh
+	sh test/fn_layer.sh
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

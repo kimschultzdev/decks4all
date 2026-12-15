@@ -11,6 +11,10 @@
  *                    Linux   ALSA raw-MIDI device files (/dev/snd/midiC*D*)
  *                    Windows WinMM (midiIn*), bytes queued from its callback
  *                    macOS   CoreMIDI, every source connected to one port
+ *   FN key         plat_fn_open / plat_fn_poll
+ *                    Linux   evdev devices that report KEY_FN (not grabbed,
+ *                            so the system's own FN shortcuts keep working)
+ *                    others  none
  *
  * MIDI backends only deliver raw MIDI bytes; parsing, learning and actions
  * are in mapping.c. To add a platform, implement the four plat_midi_*
@@ -389,4 +393,48 @@ void plat_midi_close(void) {}
 int  plat_midi_out_open(char *name, size_t n) { (void)name; (void)n; return 0; }
 int  plat_midi_out_write(const uint8_t *buf, int len) { (void)buf; (void)len; return -1; }
 void plat_midi_out_close(void) {}
+#endif
+
+/* ---- FN key ------------------------------------------------------------------------ */
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <linux/input.h>
+#include <sys/ioctl.h>
+#define FN_MAX 4
+static int g_fn_fd[FN_MAX], g_fn_n;
+int plat_fn_open(void) {
+    glob_t gl; memset(&gl, 0, sizeof gl);
+    if (glob("/dev/input/event*", 0, NULL, &gl) == 0) {
+        for (size_t i = 0; i < gl.gl_pathc && g_fn_n < FN_MAX; i++) {
+            int fd = open(gl.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0) continue;
+            unsigned long bits[KEY_MAX / (8 * sizeof(long)) + 1];
+            memset(bits, 0, sizeof bits);
+            const size_t w = 8 * sizeof(long);
+            if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) >= 0 && (bits[KEY_FN / w] >> (KEY_FN % w) & 1)) {
+                char nm[96] = "?"; ioctl(fd, EVIOCGNAME(sizeof nm), nm); nm[sizeof nm - 1] = 0;
+                od2_log("pad: FN key on %s (%s)", gl.gl_pathv[i], nm);
+                g_fn_fd[g_fn_n++] = fd;
+            } else close(fd);
+        }
+    }
+    globfree(&gl);
+    return g_fn_n;
+}
+int plat_fn_poll(void) {
+    int state = -1;
+    for (int i = 0; i < g_fn_n; i++) {
+        struct input_event ev[16];
+        ssize_t r;
+        while ((r = read(g_fn_fd[i], ev, sizeof ev)) > 0)
+            for (size_t j = 0; j < (size_t)r / sizeof ev[0]; j++)
+                if (ev[j].type == EV_KEY && ev[j].code == KEY_FN && ev[j].value != 2) state = ev[j].value != 0;
+        if (r < 0 && errno != EAGAIN && errno != EINTR) {          /* gone: let go of the layer */
+            close(g_fn_fd[i]); g_fn_fd[i--] = g_fn_fd[--g_fn_n]; state = 0;
+        }
+    }
+    return state;
+}
+#else
+int plat_fn_open(void) { return 0; }
+int plat_fn_poll(void) { return -1; }
 #endif

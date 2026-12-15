@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Added an FN layer for handhelds with an FN key, such as the R36 Ultra
+  (TAB on a keyboard). Hold FN and every other button, START included, can
+  take a function of its own: in Settings > Button & MIDI mapping, press A on
+  a function, then hold FN and press the button. The layer starts empty, so
+  the default mapping is unchanged; the hint bar lists what is on it while FN
+  is held. FN-layer lines in `mapping.conf` are written so older versions
+  skip them.
+
 ## 1.43
 
 - Improved octave detection for tempo analysis: added harmonic comb filter

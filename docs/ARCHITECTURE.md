@@ -35,7 +35,7 @@ working. Please use it for new internal names too.
 |--|--|
 | `src/od2.h` | shared types: `Track`, `Deck`, `Engine`, `UiState`, `Settings`, action ids, settings rows |
 | `src/main.c` | `main()`, command line, pad/keyboard/gamepad input, button repeat, the frame loop and idle logic, `screen_pick()`, the offline test mode (`run_test`, `run_cmd`) |
-| `src/plat.c`, `src/plat.h` | everything per operating system: folders, safe file replace, thread priority, desktop/handheld mode, MIDI backends |
+| `src/plat.c`, `src/plat.h` | everything per operating system: folders, safe file replace, thread priority, desktop/handheld mode, MIDI backends, the handheld FN key |
 | `src/engine.c` | the audio engine: SDL audio callback, decks, sync PLL, quantized play, key lock (WSOLA, NEON on ARM), 3-band EQ, filters, crossfader, headphone cue, output routing |
 | `src/fx.c` | the stick FX (filters, echo, roll, reverb, gate, crush, flanger, noise) |
 | `src/track.c` | decoding (dr_mp3 / dr_flac / dr_wav) on a loader thread, chunked PCM storage, analysis cache files, grid override files, stem loading (`load_stems`: the stems replace the track's PCM, memory budget `pcm_budget`, falls back to the plain track) |
@@ -129,6 +129,11 @@ screenshot test at 720x720 (must be identical) and at 640x480 and
 | `plat_replace_file()` | `rename()` | `MoveFileEx(REPLACE_EXISTING)` | `rename()` |
 | `plat_lower_thread()` | SDL low priority + `setpriority` | SDL low priority | SDL low priority |
 | MIDI | ALSA raw MIDI files `/dev/snd/midiC*D*` | WinMM `midiIn*`, callback -> byte queue | CoreMIDI, all sources -> one input port -> byte queue |
+| `plat_fn_open()`, `plat_fn_poll()` | evdev devices that report `KEY_FN` (`/dev/input/event*`, not grabbed) | none | none |
+
+The FN key of handhelds such as the R36 Ultra is `KEY_FN` on an input
+device of its own, which SDL does not pass on, so it is read here and
+drives the FN layer in `main.c` (TAB on a keyboard does the same).
 
 The MIDI backends only deliver raw bytes (`plat_midi_read`). Parsing
 (running status, sysex, real-time bytes), MIDI learn and actions are in
@@ -222,7 +227,7 @@ per-user folder on desktops):
 | File | Content |
 |--|--|
 | `settings.conf` | `key=value` settings |
-| `mapping.conf` | `pad plain|select|start BUTTON ACTION` and `midi note|cc CHANNEL NUMBER ACTION` lines |
+| `mapping.conf` | `pad plain|select|start BUTTON ACTION`, `fn BUTTON ACTION` (the FN layer: a line of its own, so versions before it skip it) and `midi note|cc CHANNEL NUMBER ACTION` lines |
 | `cache/*.od2` | analysis per track (BPM, grid, waveform bands), keyed by path + size + mtime |
 | `cache/*.grid` | hand-edited beat grids |
 | `cache/*.stemoff` | stems' offset against their track (seconds), the match, the track's hash |
@@ -248,7 +253,7 @@ No audio or video hardware needed; runs faster than real time.
 `eqlow=`, `killhi` / `killmid` / `killlow`, `jog=`). Others: `xfade=`,
 `xcurve=`, `skin=` (1.1 numbers), `look=`, `pal=`, `wave=`, `shot=FILE.png`, `browser=1`, `settings=1`,
 `setsel=N`, `subsel=N`, `press=BUTTON`, `release=BUTTON`, `midi=B0_14_7F`,
-`outmode=`, `pflA=1`, `pflB=1`, `hpauto=0/1`, `kbhints=0/1`, `select=1` (hold SELECT), `bpmrange=K` (0 AUTO, K = 50+10K .. 2x), `waitlib` (wait for analysis), `stickAx=` / `stickAy=` / `stickBx=` / `stickBy=` (fake stick positions, -1..1), `fxstate`, `map=LBBAA` (layer L, button BB, action AA, e.g. `map=312`), `cuemix=`, `cuelvl=`, `mono`, `pq`,
+`outmode=`, `pflA=1`, `pflB=1`, `hpauto=0/1`, `kbhints=0/1`, `select=1` (hold SELECT), `start=1` (show the START layer), `fn=1` (hold FN), `eqstate` (log the EQ kills), `bpmrange=K` (0 AUTO, K = 50+10K .. 2x), `waitlib` (wait for analysis), `stickAx=` / `stickAy=` / `stickBx=` / `stickBy=` (fake stick positions, -1..1), `fxstate`, `map=LBBAA` (layer L: 0 plain, 1 SELECT, 2 START, 3 FN; button BB, action AA, e.g. `map=312`), `cuemix=`, `cuelvl=`, `mono`, `pq`,
 `fxAu` / `fxAd` / `fxBu` / `fxBd`, `hpfA` / `hpfB`, `editor=N`, `edseek=`,
 `edshift=`, `edbpm=`, `edbeat`, `edzoom=`, `edlog`, `edclose`, `state`,
 `vols`, `bench=FRAMES`. See `run_cmd()` in `main.c`.

@@ -63,7 +63,7 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
 - **Mixer:** HPF lock, FX lock and backspin (stick + SELECT), five crossfader curves; three skins (REGULAR, DESKTOP 95, FRUTIGER AERO) with 17 colour palettes and 8 waveform colour sets, chosen separately.
 - **Beat grid editor** for each track: bar count, offset, BPM, metronome and a drift check.
 - **Folder browser:** browse the whole storage (other SD cards, USB sticks, any disk); sort by name, artist, BPM, key, length or not-played; tracks played in this set are ticked; BPM range per folder.
-- **Button & MIDI mapping:** three pad layers (plain, hold SELECT, hold START) and MIDI learn. MIDI works on Linux, Windows and macOS.
+- **Button & MIDI mapping:** three pad layers (plain, hold SELECT, hold START), a fourth on handhelds with an FN key (hold FN), and MIDI learn. MIDI works on Linux, Windows and macOS.
 - **Audio routing:**
   - stereo, split cue, a 4-channel interface, or two devices
   - per-deck headphone cue, and the headphones play the master while no cue is on (optional)

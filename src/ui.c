@@ -1925,6 +1925,7 @@ static const char *const KB_KEY[B_COUNT] = {
     [B_R3] = "M", [B_UP] = "UP", [B_DOWN] = "DOWN", [B_LEFT] = "LEFT", [B_RIGHT] = "RIGHT",
 };
 static const char *btn_label(int b) { return g_ui.kb_hints ? KB_KEY[b] : BNAME[b]; }
+static const char *fn_label(void) { return g_ui.kb_hints ? "TAB" : "FN"; }      /* the FN layer key */
 
 /* a pair of buttons, first for deck A / left / up, second for deck B / right / down */
 static void pair_label(int b1, int b2, char *o, size_t n) {
@@ -1987,34 +1988,63 @@ static void hcat(char *o, size_t n, const char *sep, const char *item) {
     strncat(o, item, n - strlen(o) - 1);
 }
 
-/* the START layer: whatever is on it, deck A's then deck B's, short names */
-static const char *start_name(int a) {
+/* the START and FN layers: whatever is on one, deck A's then deck B's, short names */
+static int is_stem(int a) {
+    switch (a) {
+    case ACT_A_STEM_VOC: case ACT_B_STEM_VOC: case ACT_A_STEM_DRM: case ACT_B_STEM_DRM:
+    case ACT_A_STEM_BAS: case ACT_B_STEM_BAS: case ACT_A_STEM_INS: case ACT_B_STEM_INS:
+    case ACT_A_STEMS_ALL: case ACT_B_STEMS_ALL: return 1;
+    }
+    return 0;
+}
+static int is_kill(int a) {
+    switch (a) {
+    case ACT_A_KILL_HI: case ACT_B_KILL_HI: case ACT_A_KILL_MID: case ACT_B_KILL_MID:
+    case ACT_A_KILL_LOW: case ACT_B_KILL_LOW: return 1;
+    }
+    return 0;
+}
+static const char *layer_name(int a) {
     switch (a) {
     case ACT_A_STEM_VOC: case ACT_B_STEM_VOC: return "vocals";
     case ACT_A_STEM_DRM: case ACT_B_STEM_DRM: return "drums";
     case ACT_A_STEM_BAS: case ACT_B_STEM_BAS: return "bass";
     case ACT_A_STEM_INS: case ACT_B_STEM_INS: return "other";
     case ACT_A_STEMS_ALL: case ACT_B_STEMS_ALL: return "all stems";
+    case ACT_A_KILL_HI: case ACT_B_KILL_HI: return "hi kill";
+    case ACT_A_KILL_MID: case ACT_B_KILL_MID: return "mid kill";
+    case ACT_A_KILL_LOW: case ACT_B_KILL_LOW: return "low kill";
+    case ACT_A_EQ_RESET: case ACT_B_EQ_RESET: return "EQ flat";
     }
     return NULL;
 }
-static void start_hints(char *l1, char *l2, size_t n) {
-    char ga[300] = "", gb[300] = "", go[400] = "", it[120];
+static int layer_kills(int layer) {
+    for (int b = 0; b < B_COUNT; b++) if (is_kill(g_pad_map[layer][b])) return 1;
+    return 0;
+}
+static void layer_hints(int layer, char *l1, char *l2, size_t n) {
+    char ga[300] = "", gb[300] = "", go[400] = "", it[120], k[16], idle[200] = "";
+    int stems = 0, kills = 0;
     for (int b = 0; b < B_COUNT; b++) {
-        int a = g_pad_map[LAYER_START][b];
+        int a = g_pad_map[layer][b];
         if (!a) continue;
-        const char *nm = start_name(a);
+        const char *nm = layer_name(a);
         int dk = action_deck(a);
+        stems |= is_stem(a); kills |= is_kill(a);
         if (nm && dk >= 0) { snprintf(it, sizeof it, "%s %s", btn_label(b), nm); hcat(dk ? gb : ga, dk ? sizeof gb : sizeof ga, "  ", it); }
         else { snprintf(it, sizeof it, "%s %s", btn_label(b), action_name(a)); hcat(go, sizeof go, "   ", it); }
     }
-    const char *k = g_ui.kb_hints ? "ENTER+  " : "START+  ";
+    const char *key = layer == LAYER_FN ? fn_label() : btn_label(B_START);
+    snprintf(k, sizeof k, "%s+  ", key);
+    if (stems) hcat(idle, sizeof idle, "  \xC2\xB7  ", "stems mute / come back as you press");
+    if (kills) hcat(idle, sizeof idle, "  \xC2\xB7  ", "a kill cuts its band until pressed again");
+    snprintf(it, sizeof it, "let %s go to return", key); hcat(idle, sizeof idle, "  \xC2\xB7  ", it);
     snprintf(l1, n, "%s%s%s%s%s%s", k, ga[0] ? "A:  " : "", ga, ga[0] && gb[0] ? "      " : "", gb[0] ? "B:  " : "", gb);
-    snprintf(l2, n, "%s%s", go[0] ? k : "", go[0] ? go : "stems mute / come back as you press  \xC2\xB7  let START go to return");
+    snprintf(l2, n, "%s%s", go[0] ? k : "", go[0] ? go : idle);
 }
 
 static void deck_hints(int layer, char *l1, char *l2, size_t n) {
-    if (layer == LAYER_START) { start_hints(l1, l2, n); return; }
+    if (layer == LAYER_START || layer == LAYER_FN) { layer_hints(layer, l1, l2, n); return; }
     const int off = ACT_B_CUE - ACT_A_CUE, nd = (int)(sizeof HINT_DECK / sizeof HINT_DECK[0]);
     char it[96], ga[300] = "", gb[300] = "";
     l1[0] = l2[0] = 0;
@@ -2057,6 +2087,9 @@ static void deck_hints(int layer, char *l1, char *l2, size_t n) {
     if (bb >= 0) { snprintf(it, sizeof it, "%s browse", btn_label(bb)); hcat(g, sizeof g, "   ", it); }
     if (!layer) { snprintf(it, sizeof it, "hold %s", btn_label(B_SELECT)); hcat(g, sizeof g, "   ", it); }
     if (!layer && mapping_layer_used(LAYER_START)) { snprintf(it, sizeof it, "hold %s stems", btn_label(B_START)); hcat(g, sizeof g, "   ", it); }
+    if (!layer && mapping_layer_used(LAYER_FN) && (g_ui.fn_key || g_ui.kb_hints)) {
+        snprintf(it, sizeof it, "hold %s%s", fn_label(), layer_kills(LAYER_FN) ? " kills" : ""); hcat(g, sizeof g, "   ", it);
+    }
     snprintf(l2, n, "%s%s", layer ? (g_ui.kb_hints ? "SHIFT+  " : "SEL+  ") : "", g);
     if (layer) { char t[640]; snprintf(t, sizeof t, "%s%s", g_ui.kb_hints ? "SHIFT+  " : "SEL+  ", l1); snprintf(l1, n, "%s", t); }
 }
@@ -2069,7 +2102,7 @@ static void draw_pane_hints(int y0, int browser) {
      * device or the mapping: build and measure them only then. */
     int screen = g_ed.open && !g_ui.settings ? 1 : g_ui.settings ? 10 + g_ui.sub : browser ? 7 : 8;
     uint32_t key = 2166136261u;
-    int parts[4] = { screen, g_ui.select_held + 2 * g_ui.start_held, g_ui.kb_hints, SCREEN_W };
+    int parts[4] = { screen, g_ui.select_held + 2 * g_ui.start_held + 4 * g_ui.fn_held + 8 * g_ui.fn_key, g_ui.kb_hints, SCREEN_W };
     for (int i = 0; i < 4; i++) { key ^= (uint32_t)parts[i]; key *= 16777619u; }
     if (screen == 8) for (int i = 0; i < NLAYERS * B_COUNT; i++) { key ^= (uint32_t)g_pad_map[i / B_COUNT][i % B_COUNT]; key *= 16777619u; }
     static uint32_t ckey; static int cfs, cvalid; static float cw[2]; static char l1[640], l2[640];
@@ -2099,7 +2132,7 @@ static void draw_pane_hints(int y0, int browser) {
         t1 = g_set.single==1 ? "@DPAD select    @Y load    @B reference    @L1 / @R1 page" : g_set.single ? "@DPAD select    @LEFT / @RIGHT folders    @L1 / @R1 page    @Y / @B load" : "@DPAD[ / L-STICK] select    @LEFT / @RIGHT folder up / open    @L1 / @R1 page    @Y / @B load A / B";
         t2 = layout_single_deck() ? "@X / @A play    @L2 GRID EDITOR    @R2 SETTINGS    @START close" : "@X / @A play A / B    @L2 GRID EDITOR    @R2 SETTINGS    @SEL+@UP/@DOWN sort    @START close";
     } else {
-        deck_hints(g_ui.select_held ? LAYER_SELECT : g_ui.start_held ? LAYER_START : LAYER_PLAIN, l1, l2, sizeof l1);
+        deck_hints(g_ui.select_held ? LAYER_SELECT : g_ui.fn_held ? LAYER_FN : g_ui.start_held ? LAYER_START : LAYER_PLAIN, l1, l2, sizeof l1);
         t1 = t2 = NULL;
     }
     if (t1) { hint_expand(t1, l1, sizeof l1); hint_expand(t2, l2, sizeof l2); }
@@ -2108,7 +2141,7 @@ static void draw_pane_hints(int y0, int browser) {
     ckey = key; cvalid = 1;
     }
     int fs = cfs;
-    Col c = g_ui.select_held || (g_ui.start_held && screen == 8) ? LOOPC : DIM;
+    Col c = g_ui.select_held || ((g_ui.start_held || g_ui.fn_held) && screen == 8) ? LOOPC : DIM;
     for (int k = 0; k < 2; k++) {
         const char *l = k ? l2 : l1; float y = y0 + (k ? 23 : 4);
         float w = cw[k];
@@ -2526,7 +2559,8 @@ static void draw_mapping(void) {
         if (g_ui.map_wait) {
             int left = (int)(g_ui.map_wait_until - SDL_GetTicks()) / 1000 + 1;
             text_c(F_SEMI, 20, SCREEN_W / 2, py + 64, LOOPC, "Press the pad button for it");
-            snprintf(b, sizeof b, "hold SELECT for the SELECT layer   \xC2\xB7   %d s", left);
+            if (g_ui.fn_key) snprintf(b, sizeof b, "hold SELECT, START or FN for that layer   \xC2\xB7   %d s", left);
+            else snprintf(b, sizeof b, "hold SELECT for the SELECT layer   \xC2\xB7   %d s", left);
             text_c(F_SEMI, 15, SCREEN_W / 2, py + 100, DIM, b);
         } else {
             snprintf(b, sizeof b, "Move a control on %s", md ? md : "your MIDI device");

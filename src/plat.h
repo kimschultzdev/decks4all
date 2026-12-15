@@ -26,3 +26,10 @@ void plat_midi_close(void);
 int  plat_midi_out_open(char *name, size_t n);
 int  plat_midi_out_write(const uint8_t *buf, int len);
 void plat_midi_out_close(void);
+
+/* The FN key some handhelds have (the R36 Ultra's): Linux reports it as
+ * KEY_FN on an input device of its own, which SDL does not pass on.
+ * open: how many such devices were found (Linux handhelds; 0 elsewhere).
+ * poll: every frame, without blocking: -1 = no change, else 1 down / 0 up. */
+int  plat_fn_open(void);
+int  plat_fn_poll(void);

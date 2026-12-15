@@ -635,9 +635,10 @@ enum {
     NACT
 };
 typedef struct { uint8_t type, ch, num; } MidiBind;      /* type 0 none, 1 note, 2 CC */
-/* three pad layers: plain, SELECT held, START held */
-enum { LAYER_PLAIN, LAYER_SELECT, LAYER_START, NLAYERS };
-extern const char *LAYER_PREFIX[NLAYERS];                 /* "", "SELECT + ", "START + " */
+/* four pad layers: plain, SELECT held, START held, FN held (handhelds with an
+ * FN key; TAB on a keyboard) */
+enum { LAYER_PLAIN, LAYER_SELECT, LAYER_START, LAYER_FN, NLAYERS };
+extern const char *LAYER_PREFIX[NLAYERS];                 /* "", "SELECT + ", "START + ", "FN + " */
 extern int      g_pad_map[NLAYERS][B_COUNT];
 int         mapping_layer_used(int layer);                /* any button on that layer */
 extern MidiBind g_midi_map[NACT];
@@ -670,6 +671,8 @@ typedef struct {
     int   scroll;
     int   select_held;
     int   start_held;             /* the START layer is in use (START down and another button pressed) */
+    int   fn_held;                /* FN is down: the FN layer */
+    int   fn_key;                 /* this device has an FN key the app can read */
     int   kb_hints;               /* hint bar shows keyboard keys (last input was the keyboard) */
     int   reanalyse;              /* the BPM range changed: re-analyse when Settings closes */
     int   fx_lock[2][2];          /* [deck][0 up, 1 down] stick FX locked (stick + SELECT) */

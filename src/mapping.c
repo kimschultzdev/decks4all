@@ -3,12 +3,14 @@
 /* Button & MIDI mapping for the deck screen.
  *
  * Every deck-screen function is an action; pad buttons point at actions on
- * three layers (plain, SELECT held, START held), and any action can also take
- * one MIDI note or CC. The default table is the original fixed layout plus
- * the stems on the START layer. Things stay fixed so the app can never lock
- * you out: SELECT and START are the layer keys, SELECT + START quits, and
- * BROWSE always keeps a pad button. START's own action (BROWSE by default)
- * happens when START is let go without another button.
+ * four layers (plain, SELECT held, START held, FN held), and any action can
+ * also take one MIDI note or CC. The default table is the original fixed
+ * layout plus the stems on the START layer; the FN layer starts empty.
+ * Things stay fixed so the app can never lock you out: SELECT and START are
+ * the layer keys, SELECT + START quits, and BROWSE always keeps a pad button
+ * off the FN layer (not every device has an FN key). START's own action
+ * (BROWSE by default) happens when START is let go without another button.
+ * FN has no action of its own; while it is held START is a plain button.
  *
  * MIDI bytes come from the platform backend in plat.c (ALSA raw MIDI on
  * Linux, WinMM on Windows, CoreMIDI on macOS) and are parsed here, once per
@@ -24,7 +26,7 @@
 #include <string.h>
 
 int      g_pad_map[NLAYERS][B_COUNT];
-const char *LAYER_PREFIX[NLAYERS] = { "", "SELECT + ", "START + " };
+const char *LAYER_PREFIX[NLAYERS] = { "", "SELECT + ", "START + ", "FN + " };
 MidiBind g_midi_map[NACT];
 float    g_midi_fx[2];
 static uint8_t g_midi_held[NACT];
@@ -566,6 +568,7 @@ int mapping_assign_pad(int act, int layer, int btn, char *msg, size_t n) {
     if (btn == B_SELECT) { snprintf(msg, n, "SELECT is the layer key -- pick another button"); return 0; }
     if (layer == LAYER_SELECT && btn == B_START) { snprintf(msg, n, "SELECT + START always quits"); return 0; }
     if (layer == LAYER_START && btn == B_START) { snprintf(msg, n, "START is the START layer key -- pick another button"); return 0; }
+    if (layer == LAYER_FN && act == ACT_BROWSER) { snprintf(msg, n, "BROWSE stays off the FN layer -- pick another button"); return 0; }
     int prev = g_pad_map[layer][btn];
     if (prev == ACT_BROWSER && act != ACT_BROWSER && pad_count(ACT_BROWSER) <= 1) {
         snprintf(msg, n, "That button opens BROWSE -- move BROWSE first"); return 0;
@@ -609,9 +612,13 @@ void mapping_save(void) {
     fprintf(f, "# decks4all button & MIDI mapping. Edit in the app: BROWSE > R2 > Button & MIDI mapping.\n");
     fprintf(f, "# Delete this file to get the default layout back.\n");
     static const char *LN[NLAYERS] = { "plain", "select", "start" };
-    for (int l = 0; l < NLAYERS; l++)
+    for (int l = 0; l < LAYER_FN; l++)
         for (int b = 0; b < B_COUNT; b++)
             if (g_pad_map[l][b]) fprintf(f, "pad %s %s %s\n", LN[l], BNAME[b], ACT[g_pad_map[l][b]].key);
+    /* The FN layer has a line of its own: a "pad" line with a layer it does
+     * not know would land on the plain layer in an older version. */
+    for (int b = 0; b < B_COUNT; b++)
+        if (g_pad_map[LAYER_FN][b]) fprintf(f, "fn %s %s\n", BNAME[b], ACT[g_pad_map[LAYER_FN][b]].key);
     fprintf(f, "start_layer_saved 1\n");
     if (map_single) fprintf(f,"performance_layer_saved 1\nsingle_controls 2\n");
     for (int a = 1; a < NACT; a++) {
@@ -636,7 +643,10 @@ void mapping_load(const char *data_dir) {
         if (!strncmp(line,"single_controls 2",17)) { updated=1; continue; }
         if (!strncmp(line,"performance_layer_saved",23)) { perf_saved=1; continue; }
         if (!strncmp(line, "start_layer_saved", 17)) { start_saved = 1; continue; }
-        if (sscanf(line, "pad %15s %15s %31s", w2, w3, w4) == 3) {
+        if (sscanf(line, "fn %15s %31s", w3, w4) == 2) {
+            int b = btn_by_name(w3), a = act_by_key(w4);
+            if (b >= 0 && b != B_SELECT && a && a != ACT_BROWSER && !action_continuous(a)) g_pad_map[LAYER_FN][b] = a;
+        } else if (sscanf(line, "pad %15s %15s %31s", w2, w3, w4) == 3) {
             int b = btn_by_name(w3), a = act_by_key(w4), l = !strcmp(w2, "select") ? LAYER_SELECT : !strcmp(w2, "start") ? LAYER_START : LAYER_PLAIN;
             if (b >= 0 && b != B_SELECT && a && !action_continuous(a) && !(l != LAYER_PLAIN && b == B_START)) g_pad_map[l][b] = a;
         } else if (sscanf(line, "midi %15s %d %d %31s", w1, &ch, &num, w4) == 4) {

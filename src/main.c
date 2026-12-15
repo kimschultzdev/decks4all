@@ -84,6 +84,7 @@ const char *BNAME[B_COUNT] = { "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "SELE
                                "L3", "R3", "UP", "DOWN", "LEFT", "RIGHT" };
 static int    g_map[64];
 static int    g_held[B_COUNT];
+static int    g_fn_held;                 /* FN is down (any source): the FN layer */
 static Uint32 g_down_at[B_COUNT], g_repeat_at[B_COUNT];
 static int    g_axis[4];
 static double g_last_input;              /* idle throttling: last button / stick activity */
@@ -274,9 +275,10 @@ static void mapping_menu_press(int b) {
     }
     int act = g_ui.sub_sel;                          /* row 0 = reset, row k = action k */
     if (g_ui.map_wait) {
-        if (b == B_SELECT || b == B_START) return;    /* layer keys: START alone is assigned when let go */
+        /* layer keys: START alone is assigned when let go; with FN held it is a plain button */
+        if (b == B_SELECT || (b == B_START && !g_fn_held)) return;
         g_ui.map_wait = 0;
-        mapping_assign_pad(act, g_held[B_SELECT] ? LAYER_SELECT : g_held[B_START] ? LAYER_START : LAYER_PLAIN, b, m, sizeof m);
+        mapping_assign_pad(act, g_held[B_SELECT] ? LAYER_SELECT : g_fn_held ? LAYER_FN : g_held[B_START] ? LAYER_START : LAYER_PLAIN, b, m, sizeof m);
         if (m[0]) ui_toast("%s", m);
         return;
     }
@@ -577,7 +579,7 @@ static void press(int b) {
     Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
     g_last_input = now_seconds();
     g_held[b] = 1; g_ui.pad_held[b] = 1; g_down_at[b] = g_repeat_at[b] = SDL_GetTicks();
-    if (b == B_START && !g_held[B_SELECT] && g_ui.settings && g_ui.sub == 1 && g_ui.map_wait) { g_start_map = 1; return; }
+    if (b == B_START && !g_held[B_SELECT] && !g_fn_held && g_ui.settings && g_ui.sub == 1 && g_ui.map_wait) { g_start_map = 1; return; }
     if (b != B_START && b != B_SELECT) g_start_map = 0;
     /* Any companion button makes this a START-layer gesture, never a tap.
      * Set this before routing to editor, browser, mixer or deck handlers so
@@ -596,7 +598,7 @@ static void press(int b) {
         editor_press(b); return;
     }
     if (g_ui.browser) { browser_press(b); return; }
-    if (g_ui.mixer_open && layout_single_deck() && !g_set.hide_mixer && b>=B_UP && !g_held[B_SELECT] && !g_held[B_START]) {
+    if (g_ui.mixer_open && layout_single_deck() && !g_set.hide_mixer && b>=B_UP && !g_held[B_SELECT] && !g_held[B_START] && !g_fn_held) {
         int count=mixer_count();
         if (b==B_LEFT || b==B_RIGHT)
             g_ui.mix_sel=(g_ui.mix_sel+count+(b==B_LEFT?-1:1))%count;
@@ -607,8 +609,8 @@ static void press(int b) {
         return;
     }
     /* the deck screen: whatever the mapping says (the default is the original layout) */
-    if (b == B_START && !g_held[B_SELECT]) { g_start_armed = 1; g_start_used = 0; return; }
-    int layer = g_held[B_SELECT] ? LAYER_SELECT : g_held[B_START] && g_start_armed ? LAYER_START : LAYER_PLAIN;
+    if (b == B_START && !g_held[B_SELECT] && !g_fn_held) { g_start_armed = 1; g_start_used = 0; return; }
+    int layer = g_held[B_SELECT] ? LAYER_SELECT : g_fn_held ? LAYER_FN : g_held[B_START] && g_start_armed ? LAYER_START : LAYER_PLAIN;
     mapping_pad_press(b, layer);
     (void)A; (void)B;
 }
@@ -647,6 +649,21 @@ static void release(int b) {
         return;
     }
     mapping_pad_release(b);
+}
+
+/* FN (the handheld's FN key, TAB on a keyboard) is a layer key like SELECT:
+ * buttons pressed while it is held use the FN layer. It has no action of its
+ * own, and START is a plain button while it is held. Each source is tracked
+ * apart, so one letting go does not end the layer the other still holds. */
+enum { FN_DEVICE = 1, FN_KEYBOARD = 2 };
+static int g_fn_src;
+static void fn_source(int src, int down) {
+    int was = g_fn_held;
+    g_fn_src = down ? g_fn_src | src : g_fn_src & ~src;
+    g_fn_held = g_ui.fn_held = g_fn_src != 0;
+    if (g_fn_held == was) return;
+    g_last_input = now_seconds();
+    if (g_fn_held && g_held[B_START] && g_start_armed) g_start_used = 1;   /* START + FN is not a START tap */
 }
 
 /* Handheld sticks rarely reach full scale (the R36 Ultra tops out near 80 %).
@@ -767,7 +784,7 @@ static void continuous(float dt) {
         int bn = (remote_library_client()) ? link_remote_library_count() : g_lib.n;
         if (g_ui.sel >= bn) g_ui.sel = bn - 1;
     } else {
-        if (g_ui.mixer_open && layout_single_deck() && !g_set.hide_mixer && !g_held[B_SELECT])
+        if (g_ui.mixer_open && layout_single_deck() && !g_set.hide_mixer && !g_held[B_SELECT] && !g_fn_held)
             for (int b=B_UP;b<=B_DOWN;b++) if (g_held[b] && now-g_down_at[b]>250) {
                 int i=g_ui.mix_sel;
                 mixer_set(i,mixer_value(i)+(b==B_UP?dt:-dt)*.75f);
@@ -983,12 +1000,16 @@ static void run_cmd(const char *c) {
     else if (IS("pflA")) g_eng.pfl[0] = (int)v;
     else if (IS("pflB")) g_eng.pfl[1] = (int)v;
     else if (IS("kbhints")) g_ui.kb_hints = (int)v;
+    else if (IS("fn")) fn_source(FN_KEYBOARD, v != 0);
+    else if (IS("eqstate")) od2_log("eqstate: A kill %d %d %d | B kill %d %d %d",
+        g_eng.deck[0].eq_kill[0], g_eng.deck[0].eq_kill[1], g_eng.deck[0].eq_kill[2],
+        g_eng.deck[1].eq_kill[0], g_eng.deck[1].eq_kill[1], g_eng.deck[1].eq_kill[2]);
     else if (IS("stickAx") || IS("stickAy") || IS("stickBx") || IS("stickBy")) {
         g_fake_on = 1; g_fake_axis[(c[5] == 'B') * 2 + (c[6] == 'y')] = (float)v;
     }
     else if (IS("map")) {                              /* map=LAYER*100+BUTTON*... test helper: see docs */
         int layer = (int)v / 10000, b = ((int)v / 100) % 100, a = (int)v % 100;
-        if (layer >= 0 && layer < 2 && b >= 0 && b < B_COUNT && a >= 0 && a < NACT) g_pad_map[layer][b] = a;
+        if (layer >= 0 && layer < NLAYERS && b >= 0 && b < B_COUNT && a >= 0 && a < NACT) g_pad_map[layer][b] = a;
     }
     else if (IS("hpauto")) { g_set.hp_auto = (int)v; g_eng.hp_auto = (int)v; }
     else if (IS("cuemix")) { g_set.cue_mix = (int)v; g_eng.cue_mix = v / 100.f; }
@@ -1394,6 +1415,7 @@ int main(int argc, char **argv) {
                            SDL_JoystickNumButtons(g_joy), SDL_JoystickNumAxes(g_joy), SDL_JoystickNumHats(g_joy),
                            g_pad_native ? ", firmware map" : ", no SDL mapping: default indices -- see pad.conf");
     } else if (!g_gc) od2_log("pad: none found");
+    g_ui.fn_key = plat_fn_open() > 0;            /* a handheld's FN key: the FN layer */
     g_ui.show_pad_debug = envi("OD2_PAD_DEBUG", 0);
     g_ui.kb_hints = g_desktop && !g_gc && !g_joy;  /* a computer with no gamepad: key names */
     if (!audio_ok) ui_toast("NO AUDIO DEVICE -- check log.txt");
@@ -1597,6 +1619,7 @@ int main(int argc, char **argv) {
                 case SDLK_LEFT: b = B_LEFT; break; case SDLK_RIGHT: b = B_RIGHT; break;
                 case SDLK_RETURN: b = B_START; break; case SDLK_LSHIFT: b = B_SELECT; break;
                 case SDLK_z: b = B_L3; break; case SDLK_m: b = B_R3; break;
+                case SDLK_TAB: fn_source(FN_KEYBOARD, e.type == SDL_KEYDOWN); break;
                 case SDLK_ESCAPE: g_quit = 1; break;
                 case SDLK_F11:                         /* desktop: fullscreen on / off */
                     if (g_desktop && e.type == SDL_KEYDOWN)
@@ -1611,6 +1634,7 @@ int main(int argc, char **argv) {
         double now = now_seconds();
         float dt = (float)(now - last); last = now;
         if (dt > 0.1f) dt = 0.1f;
+        { int fn = plat_fn_poll(); if (fn >= 0) fn_source(FN_DEVICE, fn); }
         continuous(dt);
         link_tick(now);
         service_remote_library_request();

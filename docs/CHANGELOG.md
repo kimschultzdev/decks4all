@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- TWO DEVICES: the headphone cue now holds a short, constant latency. The
+  second device is resampled within 0.5 % by a PI controller that follows
+  the clock drift between the two outputs, instead of a free-running FIFO
+  whose delay wandered between about 40 and 130 ms and could run dry. The
+  headphone device runs 256-frame blocks (about 19 ms in total with a USB
+  DAC on the R36 Ultra). DECK TWO uses the same path for deck B.
+- Added Settings > Audio routing > Master / headphone sync: delays the
+  master or the headphones by up to 150 ms in 2 ms steps, crossfaded.
+  The routing screen shows the buffer, drift and dropouts.
+
 ## 1.43
 
 - Improved octave detection for tempo analysis: added harmonic comb filter

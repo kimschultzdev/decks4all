@@ -2710,8 +2710,9 @@ static void draw_layout_page(void) {
         "Single deck unloads deck B. Stop B before switching. Mixer controls stay mapped when hidden.",
         "Hiding the hint lines gives the waveforms their room.",
         "On a deck with stems, the stem faders take the EQ's place (the EQ still works if mapped).",
+        "Text size: bigger text and controls on sharp screens; the waveforms get shorter.",
     };
-    draw_rows_page("LAYOUT", NLAYOUTROWS, layout_row_name, layout_row_value, info, 3);
+    draw_rows_page("LAYOUT", NLAYOUTROWS, layout_row_name, layout_row_value, info, 4);
 }
 
 /* ---- credits (Settings > Credits) ----------------------------------------------

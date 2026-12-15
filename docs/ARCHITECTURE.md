@@ -103,6 +103,12 @@ thread picks up at the next sub-block.
   - Taller than 900 lines: drawn at 720 lines and scaled up
     (1920x1080 -> 1280x720).
   - The width always follows the screen's shape (at least 640, at most 1920).
+  - Settings > Layout > Text size (`g_set.text_size`) draws fewer lines
+    and scales them up, for sharp screens: LARGE halfway to 600 lines,
+    LARGEST at 600 (1024x768 -> 912x684 / 800x600). Screens already at
+    600 lines or fewer keep their size. A change applies at once
+    (`g_ui.relayout`, `text_size_apply()`: the same steps as a desktop
+    window resize).
 - `SCREEN_W` / `SCREEN_H` are variables (`g_sw`, `g_sh`). Every position
   in `ui.c` is either from the left/top edge, or written as
   `SCREEN_W - n` / `SCREEN_H - n`, where `n` is chosen so the result is the

@@ -282,6 +282,7 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "layout_eq")) g_set.lay_eq = v != 0;
             else if (!strcmp(k, "layout_hint_lines")) g_set.lay_hints = v != 0;
             else if (!strcmp(k, "layout_stem_lanes")) g_set.lay_lanes = v != 0;
+            else if (!strcmp(k, "text_size")) g_set.text_size = clampi(v, 0, 2);
             /* Big resolution mode was removed. Ignore its old keys so older
              * settings files remain readable without reviving the feature. */
             else if (!strcmp(k, "dual_view")) g_set.dual_view = clampi(v, 0, 7);
@@ -325,6 +326,7 @@ void settings_save(void) {
             g_set.single, g_set.hide_mixer, (int)(2*g_set.jump_beats));
     fprintf(f, "layout_stem_faders = %d\nlayout_eq = %d\nlayout_hint_lines = %d\nlayout_stem_lanes = %d\n",
             g_set.lay_stem_faders, g_set.lay_eq, g_set.lay_hints, g_set.lay_lanes);
+    fprintf(f, "text_size = %d\n", g_set.text_size);
     fprintf(f, "dual_view = %d\n", g_set.dual_view);
     fprintf(f,"pair_swap = %d\ndeck_a_dev = %s\ndeck_b_dev = %s\nquad_dev = %s\n",
             g_set.pair_swap,g_set.deck_dev[0],g_set.deck_dev[1],g_set.quad_dev);
@@ -519,7 +521,9 @@ static const char *LAYOUT_NAMES[NLAYOUTROWS] = {
     "Stem faders (in place of the EQ on a stem deck)", "EQ bars (HI / MID / LOW)",
     "Hint lines at the bottom (cheat sheet)", "Stem lanes in the waveform",
     "Theme", "Theme colours", "Waveform colours", "Background (FRUTIGER AERO)",
+    "Text size",
 };
+static const char *TEXT_SIZE_NAMES[] = { "NORMAL", "LARGE", "LARGEST" };
 const char *layout_row_name(int i) { return i >= 0 && i < NLAYOUTROWS ? LAYOUT_NAMES[i] : ""; }
 void layout_row_value(int i, char *b, size_t n) {
     if (!i) {
@@ -534,6 +538,13 @@ void layout_row_value(int i, char *b, size_t n) {
     if (i == 9) { snprintf(b, n, "%s", ui_palette_name(g_set.skin, g_set.palette)); return; }
     if (i == 10) { snprintf(b, n, "%s", ui_wave_name(g_set.wave)); return; }
     if (i == 11) { snprintf(b, n, "%s", BACKDROP_NAMES[g_set.backdrop]); return; }
+    if (i == 12) {                     /* with what it does on this screen */
+        int pct = screen_text_pct(g_set.text_size);
+        if (!g_set.text_size) snprintf(b, n, "%s", TEXT_SIZE_NAMES[0]);
+        else if (pct > 100) snprintf(b, n, "%s  (+%d %%)", TEXT_SIZE_NAMES[g_set.text_size], pct - 100);
+        else snprintf(b, n, "%s  (no room on this screen)", TEXT_SIZE_NAMES[g_set.text_size]);
+        return;
+    }
     i -= 4;
     int v = i == 0 ? g_set.lay_stem_faders : i == 1 ? g_set.lay_eq : i == 2 ? g_set.lay_hints : g_set.lay_lanes;
     snprintf(b, n, "%s", v ? "SHOWN" : "HIDDEN");
@@ -581,6 +592,7 @@ void layout_row_change(int i, int dir) {
     if (i == 9) { int np=ui_palette_count(g_set.skin); g_set.palette=(g_set.palette+dir+np)%np; ui_apply_look(); return; }
     if (i == 10) { g_set.wave=(g_set.wave+dir+NWAVESETS)%NWAVESETS; ui_apply_look(); return; }
     if (i == 11) { g_set.backdrop=(g_set.backdrop+dir+NBACKDROPS)%NBACKDROPS; ui_apply_look(); return; }
+    if (i == 12) { g_set.text_size = (g_set.text_size + dir + 3) % 3; g_ui.relayout = 1; return; }
     i -= 4;
     int *v = i == 0 ? &g_set.lay_stem_faders : i == 1 ? &g_set.lay_eq : i == 2 ? &g_set.lay_hints : &g_set.lay_lanes;
     *v = !*v;

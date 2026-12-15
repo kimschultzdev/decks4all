@@ -73,12 +73,14 @@ static inline float fast_sin_full(float phase) {
 /* The layout is drawn in logical pixels. 720x720 is the reference: there
  * everything is exactly as designed. Other screens get the same rows
  * stretched to their width, and the waveforms take the spare height
- * (screen_pick() in main.c). */
+ * (screen_pick() in main.c). Settings > Layout > Text size draws fewer
+ * lines and scales them up. */
 extern int g_sw, g_sh;
 #define SCREEN_W g_sw
 #define SCREEN_H g_sh
 extern int g_desktop;
 void screen_pick(int w, int h);
+int  screen_text_pct(int level);    /* how much bigger a Text size level draws here, % */
 
 /* ---- PCM storage ------------------------------------------------------- */
 /* Decoded audio lives in fixed chunks so the loader can keep appending while
@@ -672,6 +674,7 @@ typedef struct {
     int   start_held;             /* the START layer is in use (START down and another button pressed) */
     int   kb_hints;               /* hint bar shows keyboard keys (last input was the keyboard) */
     int   reanalyse;              /* the BPM range changed: re-analyse when Settings closes */
+    int   relayout;               /* Text size changed: lay the screen out again */
     int   fx_lock[2][2];          /* [deck][0 up, 1 down] stick FX locked (stick + SELECT) */
     float fx_lock_val[2][2];      /* the locked amounts, 0..1 */
     float zoom;                   /* seconds visible in the deck waveforms */
@@ -749,6 +752,7 @@ typedef struct {
     int dual_view;         /* reserved for the detailed dual-display submenu */
     int pair_swap;
     char deck_dev[2][256], quad_dev[256];
+    int text_size;         /* Layout > Text size: 0 normal, 1 large, 2 largest (screen_pick) */
 } Settings;
 int settings_row_height(int n);
 #define DVS_ROWS 6
@@ -863,7 +867,7 @@ enum {
 };
 /* stems and layout submenu rows (settings.c) */
 #define NSTEMROWS 3
-#define NLAYOUTROWS 12
+#define NLAYOUTROWS 13
 const char *stem_row_name(int i);
 void        stem_row_value(int i, char *buf, size_t n);
 void        stem_row_change(int i, int dir);

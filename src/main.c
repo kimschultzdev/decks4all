@@ -874,16 +874,33 @@ static SDL_Renderer *g_shot_r; static SDL_Surface *g_shot_s;
  * short screens (under 400 lines, e.g. 480x320) are drawn at 480 lines with
  * the compact layout; short ones at 600 logical lines and scaled down (640x480 -> 800x600),
  * very tall ones at 720 and scaled up (1920x1080 -> 1280x720), so text keeps a
- * sensible size; the width always follows the screen's shape. */
+ * sensible size; the width always follows the screen's shape.
+ * Settings > Layout > Text size draws fewer lines and scales them up, for
+ * sharp screens where the text comes out small: LARGE halfway to 600 lines,
+ * LARGEST at 600, the least the full layout needs (1024x768 -> 912x684 /
+ * 800x600). Screens already at 600 lines or fewer stay as they are. */
 int g_sw = 720, g_sh = 720;
-void screen_pick(int w, int h) {
-    if (w < 64 || h < 64) { w = 720; h = 720; }
+static int g_phys_w = 720, g_phys_h = 720;          /* the size screen_pick() was last given */
+static void layout_size(int w, int h, int text, double *pw, double *ph) {
     /* Keep the shared layout bounded on desktop and handheld alike. */
     double lh = h < 400 ? 480 : h < 600 ? 600 : (h > 900 ? 720 : h), lw = w * lh / h;   /* 480x320 -> 720x480 (compact) */
+    if (text > 0 && lh > 600) { double t = text >= 2 ? 600 : (lh + 600) / 2; lw = lw * t / lh; lh = t; }
     if (lw < 640) { lh = lh * 640 / lw; lw = 640; }
     if (lw > 1920) { lh = lh * 1920 / lw; lw = 1920; }
     if (lh > 1200) lh = 1200;
+    *pw = lw; *ph = lh;
+}
+void screen_pick(int w, int h) {
+    if (w < 64 || h < 64) { w = 720; h = 720; }
+    g_phys_w = w; g_phys_h = h;
+    double lw, lh; layout_size(w, h, g_set.text_size, &lw, &lh);
     g_sw = (int)(lw + 0.5); g_sh = (int)(lh + 0.5);
+}
+int screen_text_pct(int level) {
+    double w0, h0, w1, h1;
+    layout_size(g_phys_w, g_phys_h, 0, &w0, &h0);
+    layout_size(g_phys_w, g_phys_h, level, &w1, &h1);
+    return (int)(100 * h0 / h1 + 0.5);
 }
 static int env_res(int *w, int *h) {
     const char *e = getenv("OD2_RES");
@@ -901,7 +918,10 @@ static void desktop_resize(SDL_Window *win, SDL_Renderer *r, int w, int h) {
 
 static void screenshot(const char *path) {
     if (!g_shot_s) {
-        g_shot_s = SDL_CreateRGBSurfaceWithFormat(0, SCREEN_W, SCREEN_H, 32, SDL_PIXELFORMAT_ABGR8888);
+        /* sized for Text size NORMAL, the largest layout, so a Text size
+         * change later in the run still fits: the shot is its top-left part */
+        double w, h; layout_size(g_phys_w, g_phys_h, 0, &w, &h);
+        g_shot_s = SDL_CreateRGBSurfaceWithFormat(0, (int)(w + 0.5), (int)(h + 0.5), 32, SDL_PIXELFORMAT_ABGR8888);
         g_shot_r = SDL_CreateSoftwareRenderer(g_shot_s);
         if (ui_init(g_shot_r) != 0) { od2_log("test: ui_init failed"); return; }
     }
@@ -1124,6 +1144,8 @@ static int run_test(void) {
     setup_paths(NULL);
     engine_open(envi("OD2_RATE", 44100), 512, 1);
     load_settings();
+    screen_pick(g_phys_w, g_phys_h);                   /* again, with the saved Text size */
+    if (g_set.text_size) od2_log("text size %d: layout %dx%d", g_set.text_size, SCREEN_W, SCREEN_H);
     if (envi("OD2_TEST_DESKTOP", 0)) {
         int w = 1280, h = 800;
         env_res(&w, &h);
@@ -1189,6 +1211,11 @@ static int run_test(void) {
     double t = 0, next_log = 0; int ci = 0; long frames_out = 0; int silent_blocks = 0, playing_blocks = 0;
     while (t < dur) {
         while (ci < nc && cmds[ci].t <= t) run_cmd(cmds[ci++].c);
+        if (g_ui.relayout) {                           /* Text size changed in Settings */
+            g_ui.relayout = 0; screen_pick(g_phys_w, g_phys_h);
+            if (g_shot_r) ui_init(g_shot_r);           /* the shot surface fits any Text size */
+            od2_log("text size %d: layout %dx%d", g_set.text_size, SCREEN_W, SCREEN_H);
+        }
         if (!remote_library_client()) editor_poll();
         mapping_midi_poll();
         static int was_playing[2];
@@ -1298,6 +1325,20 @@ static void update_second(int pw,int ph) {
     }
     od2_log("Screen B: %s",SDL_GetError());
     close_second(); g_set.dual=0; ui_toast("Cannot open screen B");
+}
+
+/* Settings > Layout > Text size changed: lay both screens out again at once,
+ * the same way a desktop window resize does */
+static void text_size_apply(SDL_Renderer *r) {
+    screen_pick(g_phys_w, g_phys_h);
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");    /* now scaled: smooth textures */
+    SDL_RenderSetLogicalSize(r, SCREEN_W, SCREEN_H);
+    ui_init(r);
+    if (second_renderer) {
+        SDL_RenderSetLogicalSize(second_renderer, SCREEN_W, SCREEN_H);
+        ui_screen(1); ui_init(second_renderer); ui_screen(0);
+    }
+    od2_log("text size %d: layout %dx%d", g_set.text_size, SCREEN_W, SCREEN_H);
 }
 
 int main(int argc, char **argv) {
@@ -1621,6 +1662,7 @@ int main(int argc, char **argv) {
         apply_pending_cues();
         editor_poll();
         const char *m = deck_message(); if (m) ui_toast("%s", m);
+        if (g_ui.relayout) { g_ui.relayout = 0; text_size_apply(r); }
 
         update_second(pw,ph);
         if (second_renderer) {

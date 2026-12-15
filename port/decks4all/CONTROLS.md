@@ -169,7 +169,8 @@ Short screens (640x480, 854x480...) are drawn at 600 lines and scaled down a
 little; very short ones (480x320 and alike) at 480 lines with slimmer deck
 headers, so the text stays sharp; big ones (1080p and up) at 720 lines and
 scaled up. The size used is
-in `log.txt` (`screen:` line).
+in `log.txt` (`screen:` line). Text too small on a sharp screen? Settings >
+Layout > Text size makes it bigger.
 
 ## Getting started
 Opens on BROWSE, in the folder you browsed last (at first: the music
@@ -418,6 +419,12 @@ and MIDI.
   waveforms get the room.
 - **Stem lanes in the waveform** -- SHOWN / HIDDEN (hidden: the usual
   3-colour waveform on a stem deck too).
+- **Text size** -- NORMAL / LARGE / LARGEST: for sharp screens where the text
+  comes out small (1024x768 on a handheld, for one). The screen is drawn at
+  fewer lines and scaled up, so text and controls get bigger and the
+  waveforms shorter; the value shows how much bigger (LARGEST is +28 % on
+  1024x768). Applies at once. Screens already drawn at 600 lines or fewer
+  have no room for it.
 
 ## Button & MIDI mapping (Settings > Button & MIDI mapping)
 Every deck-screen function is listed with its pad button and MIDI control.

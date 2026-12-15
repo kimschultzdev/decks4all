@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Added Settings > Layout > Text size (NORMAL / LARGE / LARGEST) for sharp
+  screens where the text comes out small, such as 1024x768 handhelds. The
+  screen is drawn at fewer lines and scaled up, so text and controls get up
+  to 28 % bigger there. Applies at once and is saved.
+
 ## 1.43
 
 - Improved octave detection for tempo analysis: added harmonic comb filter

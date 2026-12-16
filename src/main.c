@@ -567,6 +567,35 @@ static void select_gestures(void) {
     }
 }
 
+/* Mixer mode (double deck): on the plain layer the shoulders pick each deck's
+ * strip control -- L1 / R1 up the channel (towards HI), L2 / R2 down (towards
+ * VOL), round from one end to the other, so L2 from VOL goes to HI -- instead
+ * of their mapped functions. A shoulder that turns the mode itself on and off
+ * keeps that job. */
+static int mixmode_press(int b) {
+    if (!g_ui.mixmode || layout_single_deck()) return 0;
+    if (b != B_L1 && b != B_L2 && b != B_R1 && b != B_R2) return 0;
+    if (g_pad_map[LAYER_PLAIN][b] == ACT_MIX_MODE) return 0;
+    int k = b == B_R1 || b == B_R2, n = mixmode_count(k);
+    int i = g_ui.mixmode_sel[k] < n ? g_ui.mixmode_sel[k] : n - 1;
+    i += b == B_L1 || b == B_R1 ? -1 : 1;
+    g_ui.mixmode_sel[k] = (i + n) % n;
+    return 1;
+}
+
+/* Mixer mode, every frame: the stick's up / down sets deck k's selected
+ * control (gently near the centre); an EQ band stops at 0 dB until the stick
+ * has come back, so flat is easy to find. */
+static int g_mix_detent[2];
+static void mixmode_stick(Deck *d, int k, float y, float dt) {
+    if (fabsf(y) < 0.2f || g_mix_detent[k]) return;
+    int c = mixmode_control(k, g_ui.mixmode_sel[k]);
+    float *p = c == MIXC_VOL ? &d->volume : c <= MIXC_LOW ? &d->eq[c - MIXC_HI] : &d->stem_vol[c - MIXC_VOC];
+    float v0 = *p, v = v0 - y * fabsf(y) * 0.9f * dt;   /* stick up (y < 0) raises */
+    if (c <= MIXC_LOW && ((v0 < 0.5f && v >= 0.5f) || (v0 > 0.5f && v <= 0.5f))) { v = 0.5f; g_mix_detent[k] = 1; }
+    *p = v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
 /* START is a layer key on the deck screen: buttons pressed while it is held
  * use the START layer (stems by default); START's own action (BROWSE) runs
  * when it is let go without another button. In the mapping menu, START let
@@ -609,6 +638,7 @@ static void press(int b) {
     /* the deck screen: whatever the mapping says (the default is the original layout) */
     if (b == B_START && !g_held[B_SELECT]) { g_start_armed = 1; g_start_used = 0; return; }
     int layer = g_held[B_SELECT] ? LAYER_SELECT : g_held[B_START] && g_start_armed ? LAYER_START : LAYER_PLAIN;
+    if (layer == LAYER_PLAIN && mixmode_press(b)) return;
     mapping_pad_press(b, layer);
     (void)A; (void)B;
 }
@@ -690,6 +720,13 @@ static void continuous(float dt) {
                 else deck_tempo_nudge(d, delta);
             }
             if (y != 0) { d->volume -= y * 0.9f * dt; if (d->volume < 0) d->volume = 0; if (d->volume > 1) d->volume = 1; }
+        } else if (g_ui.mixmode && !layout_single_deck()) {
+            /* mixer mode: up / down sets the selected control, left / right still jogs */
+            if (fabsf(y) < 0.2f) g_mix_detent[k] = 0;
+            if (fabsf(x) >= fabsf(y)) d->jog = x;
+            else { d->jog = 0; mixmode_stick(d, k, reach_scale(k * 2 + 1, y), dt); }
+            if (!d->jog) d->jog = mapping_jog(k);
+            ftarget = g_midi_fx[k];                        /* a MIDI FX knob still works */
         } else {
             if (layout_single_deck()) {
                 float rx=st[2], ry=st[3];
@@ -1010,6 +1047,10 @@ static void run_cmd(const char *c) {
         g_eng.deck[1].ag_ui, g_eng.deck[1].gain_ui, g_eng.deck[1].track ? g_eng.deck[1].track->lufs : 0, g_eng.deck[1].track ? g_eng.deck[1].track->lufs_loud : 0, g_eng.deck[1].track ? atomic_load(&g_eng.deck[1].track->loud_ok) : 0);
     else if (IS("controlstate")) od2_log("controls: jog %.2f midi %.2f tempo %.3f level %.2f mixer %d",
         g_eng.deck[0].jog,mapping_jog(0),g_eng.deck[0].tempo,g_eng.deck[0].volume,g_ui.mixer_open);
+    else if (IS("mixstate")) od2_log("mixstate: mode %d sel %d %d | A vol %.3f eq %.3f %.3f %.3f | B vol %.3f eq %.3f %.3f %.3f | mixer %d",
+        g_ui.mixmode, mixmode_control(0, g_ui.mixmode_sel[0]), mixmode_control(1, g_ui.mixmode_sel[1]),
+        g_eng.deck[0].volume, g_eng.deck[0].eq[0], g_eng.deck[0].eq[1], g_eng.deck[0].eq[2],
+        g_eng.deck[1].volume, g_eng.deck[1].eq[0], g_eng.deck[1].eq[1], g_eng.deck[1].eq[2], g_ui.mixer_open);
     else if (IS("vols")) od2_log("vols: A %.3f B %.3f xfade %.3f midi_fx %.2f %.2f", g_eng.deck[0].volume, g_eng.deck[1].volume, g_eng.xfade, g_midi_fx[0], g_midi_fx[1]);
     else if (IS("fxstate")) od2_log("fxstate: A up %.2f dn %.2f lock %d/%d | B up %.2f dn %.2f lock %d/%d",
         g_eng.deck[0].fx_amt[0], g_eng.deck[0].fx_amt[1], g_ui.fx_lock[0][0], g_ui.fx_lock[0][1],

@@ -131,6 +131,7 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_SYNC_MASTER] = {"SYNC_MASTER","Switch beat master",-1,0},
     [ACT_RELOOP] = {"RELOOP","Reloop / exit",0,0},
     [ACT_MIXER] = {"MIXER","Show mixer", -1,0},
+    [ACT_MIX_MODE] = {"MIX_MODE","Mixer mode: sticks set EQ / VOL", -1,0},
     [ACT_BANK] = {"BANK","Hot cue bank",0,0},
     [ACT_HOT1] = {"HOT1","Hot cue A / E",0,0},
     [ACT_HOT2] = {"HOT2","Hot cue B / F",0,0},
@@ -395,6 +396,12 @@ static void action_down(int a) {
     case ACT_MIXER:
         if (layout_single_deck()) { g_ui.hot_open = 0; g_ui.mixer_open ^= 1; }
         else g_set.hide_mixer ^= 1;
+        break;
+    case ACT_MIX_MODE:                                 /* single deck: its MIXER panel does this */
+        if (layout_single_deck()) { g_ui.hot_open = 0; g_ui.mixer_open ^= 1; break; }
+        g_ui.mixmode ^= 1;
+        for (int k = 0; k < 2; k++) g_ui.mixmode_sel[k] = mixmode_count(k) - 1;   /* start on VOL */
+        ui_toast(g_ui.mixmode ? "MIXER MODE  \xC2\xB7  shoulders pick, sticks set" : "MIXER MODE OFF");
         break;
     case ACT_A_CUE: deck_cue_down(A); break;          case ACT_B_CUE: deck_cue_down(B); break;
     case ACT_A_PLAY: deck_play(A); break;             case ACT_B_PLAY: deck_play(B); break;

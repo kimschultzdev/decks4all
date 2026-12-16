@@ -277,7 +277,7 @@ static SDL_Renderer *R;
 static int screen_index;
 void ui_screen(int screen) { screen_index=screen; }
 static int mixer_visible(void) {
-    return g_set.dual ? !(g_set.placement & (1<<screen_index)) : !g_set.hide_mixer;
+    return g_set.dual ? !(g_set.placement & (1<<screen_index)) : !g_set.hide_mixer || g_ui.mixmode;   /* mixer mode shows it */
 }
 static void col(Col c) { SDL_SetRenderDrawColor(R, c.r, c.g, c.b, c.a); }
 static void cola(Col c, Uint8 a) { SDL_SetRenderDrawColor(R, c.r, c.g, c.b, a); }
@@ -1037,7 +1037,7 @@ static int g_ring = 2048, wave_heights[2], g_edwave_h = 270, g_dw = 228;
  * SELECT to see them), no drift check in the grid editor. */
 static int g_compact, g_hints_on = 1;
 #define HDR_H   (g_compact ? 56 : 74)
-#define MIX_H   (g_compact ? 92 : 116)
+#define MIX_H   (g_ui.mixmode ? (g_compact ? 124 : 168) : g_compact ? 92 : 116)   /* mixer mode draws it bigger */
 #define RING      g_ring
 #define g_wave_h wave_heights[screen_index]
 #define WAVE_H    g_wave_h       /* deck waveforms: (height - 420) / 2, 150 at 720 */
@@ -1767,6 +1767,12 @@ static int fx_label(char *b, size_t n, int k, const float *amt) {
     return l0 || l1;
 }
 
+static int g_barlab = 13;               /* fader label size: bigger while mixer mode draws the strip */
+/* where EQ band / stem i of n sits on deck k's side of the strip, counted
+ * from GAIN inwards: deck B's run the other way, the same HI-MID-LOW order
+ * on both sides */
+static int strip_slot(int k, int i, int n) { return k ? n - 1 - i : i; }
+
 /* EQ indicator, centre-zero like the knob it shows: the white tick is 0 dB,
  * up = boost (to +6 dB at the top), down = cut, red cap + label = killed */
 static void eq_bar(int x, int y, int w, int h, float knob, int killed, Col c, const char *lab) {
@@ -1779,7 +1785,7 @@ static void eq_bar(int x, int y, int w, int h, float knob, int killed, Col c, co
         if (len > 0) { col(c); if (t > 0) fill(x + 2, mid - len, w - 4, len + 1); else fill(x + 2, mid, w - 4, len + 1); }
     } else { col(BARC); fill(x + 2, y + h - 6, w - 4, 4); }
     col(TEXT); fill(x - 2, mid, w + 4, 1);                  /* 0 dB tick */
-    text_c(F_BOLD, 13, x + w / 2.f, y + h + 1, kill ? BARC : DIM, lab);
+    text_c(F_BOLD, g_barlab, x + w / 2.f, y + h + 1, kill ? BARC : DIM, lab);
 }
 
 /* stem fader: the stem's level from the bottom (full = as split), in its
@@ -1789,7 +1795,7 @@ static void stem_bar(int x, int y, int w, int h, float vol, int muted, Col c, co
     int len = (int)(vol * (h - 4) + 0.5f);
     if (len > 0) { if (muted) cola(FAINT, 120); else col(c); fill(x + 2, y + h - 2 - len, w - 4, len); }
     if (muted) { col(BARC); fill(x + 2, y + 2, w - 4, 4); }
-    text_c(F_BOLD, 13, x + w / 2.f, y + h + 1, muted ? BARC : DIM, lab);
+    text_c(F_BOLD, g_barlab, x + w / 2.f, y + h + 1, muted ? BARC : DIM, lab);
 }
 
 /* GAIN meter, centre-zero like the EQ: the bar is the total input gain
@@ -1809,11 +1815,45 @@ static void gain_bar(int x, int y, int w, int h, float total, float aut, int on,
         col(TEXT); fill(x + 1, ay - 1, w - 2, 2);
     }
     int knob = fabsf(trim) >= 0.5f;
-    text_c(F_BOLD, 13, x + w / 2.f, y + h + 1, knob ? c : DIM, "GAIN");
+    text_c(F_BOLD, g_barlab, x + w / 2.f, y + h + 1, knob ? c : DIM, "GAIN");
 }
 
+/* Mixer mode's controls: what the strip shows for the deck, top to bottom
+ * like a mixer channel -- HI MID LOW, or the stem faders in their place, then
+ * VOL. */
+static int strip_stems(int k) { return g_set.lay_stem_faders && deck_stem_mode(k); }
+int mixmode_count(int k) { return strip_stems(k) ? NSTEMS + 1 : 4; }
+int mixmode_control(int k, int i) {
+    int n = mixmode_count(k);
+    if (i >= n - 1) return MIXC_VOL;
+    if (i < 0) i = 0;
+    return strip_stems(k) ? MIXC_VOC + i : MIXC_HI + i;
+}
+/* its name and value, for mixer mode's readout: "A  MID" and "-4.5 dB";
+ * 1 when the control is killed or muted (the value turns red) */
+static int mixmode_label(int k, const Deck *d, char *nm, size_t nn, char *val, size_t vn) {
+    static const char *NM[] = { "HI", "MID", "LOW", "VOC", "DRM", "BAS", "INS", "VOL" };
+    int c = mixmode_control(k, g_ui.mixmode_sel[k]);
+    snprintf(nm, nn, "%c  %s", 'A' + k, NM[c]);
+    if (c == MIXC_VOL) { snprintf(val, vn, "%d%%", (int)lroundf(d->volume * 100)); return 0; }
+    if (c >= MIXC_VOC) {
+        int st = c - MIXC_VOC;
+        if (d->stem_mute[st]) { snprintf(val, vn, "MUTED"); return 1; }
+        snprintf(val, vn, "%d%%", (int)lroundf(d->stem_vol[st] * 100));
+        return 0;
+    }
+    float v = d->eq[c - MIXC_HI];
+    if (d->eq_kill[c - MIXC_HI] || v <= 0.002f) { snprintf(val, vn, "KILL"); return 1; }
+    snprintf(val, vn, "%+.1f dB", v < 0.5f ? 40.f * log10f(v / 0.5f) : (v - 0.5f) * 12.f);
+    return 0;
+}
+
+/* The mixer strip. Mixer mode draws it bigger (MIX_H grows, the waveforms
+ * give up the room): faders half as big again with bigger labels, and the
+ * selected controls' names and values large over the crossfader, in place of
+ * the FX / LOOP / KEY LOCK and QUANTIZE lines. */
 static void draw_mixer(int y0) {
-    const int h = MIX_H, cp = g_compact;
+    const int h = MIX_H, cp = g_compact, big = g_ui.mixmode;
     surface(0, y0, SCREEN_W, h);
     col(LINE); SDL_RenderDrawLine(R, 0, y0, SCREEN_W, y0);
     char b[48];
@@ -1821,51 +1861,73 @@ static void draw_mixer(int y0) {
      * its labels move out by one fader and the crossfader gets shorter */
     int stemv[2], any_stem = 0;
     for (int k = 0; k < 2; k++) { stemv[k] = g_set.lay_stem_faders && deck_stem_mode(k); any_stem |= stemv[k]; }
+    /* from the screen edge inwards: VOL, level meter, GAIN, HI MID LOW (or the stems), labels */
+#define MZ(v) (big ? (v) * 3 / 2 : (v))
+    const int o_fx = MZ(12), w_fx = MZ(14), o_vx = MZ(32), w_vx = MZ(6), o_gn = MZ(48), w_gn = MZ(12),
+              o_eq = MZ(74), p_eq = big ? 36 : 22, w_eq = MZ(12);
+#undef MZ
+    const int ty = y0 + (big ? (cp ? 8 : 10) : cp ? 6 : 8), th = big ? (cp ? 90 : 130) : cp ? 62 : 82;
+    const int lr = cp ? 16 : 22, lf = cp ? 13 : 15;
+    int o_lab[2];
+    for (int k = 0; k < 2; k++)
+        o_lab[k] = big ? o_eq + (stemv[k] ? NSTEMS - 1 : 2) * p_eq + w_eq + 16 : stemv[k] ? 162 : 140;
+    g_barlab = big ? 15 : 13;
     for (int k = 0; k < 2; k++) {
         const Deck *d = &g_eng.deck[k];
         Col dc = DECKC[k];
         int left = k == 0;
-        /* from the screen edge inwards: VOL, level meter, GAIN, HI MID LOW (or the stems), labels */
-        const int o_fx = 12, o_vx = 32, o_gn = 48, o_eq = 74, o_lab = stemv[k] ? 162 : 140;
-        int fx = left ? o_fx : SCREEN_W - o_fx - 14;
-        int vx = left ? o_vx : SCREEN_W - o_vx - 6;
-        int ty = y0 + (cp ? 6 : 8), th = cp ? 62 : 82, lr = cp ? 16 : 22, lf = cp ? 13 : 15;
-        col(BG); fill(fx, ty, 14, th); col(LINE); frame(fx, ty, 14, th);
+        int fx = left ? o_fx : SCREEN_W - o_fx - w_fx;
+        int vx = left ? o_vx : SCREEN_W - o_vx - w_vx;
+        col(BG); fill(fx, ty, w_fx, th); col(LINE); frame(fx, ty, w_fx, th);
         int fh = (int)(d->volume * (th - 4));
-        col(dc); fill(fx + 2, ty + th - 2 - fh, 10, fh);
-        text_c(F_BOLD, 13, fx + 7.f, ty + th + 1, DIM, "VOL");
+        col(dc); fill(fx + 2, ty + th - 2 - fh, w_fx - 4, fh);
+        text_c(F_BOLD, g_barlab, fx + w_fx / 2.f, ty + th + 1, DIM, "VOL");
         {
-            int gx = left ? o_gn : SCREEN_W - o_gn - 12;
-            gain_bar(gx, ty, 12, th, d->gain_ui, d->ag_ui, g_eng.ag_on && d->track && atomic_load(&d->track->loud_ok) == 1, d->trim_db, dc);
+            int gx = left ? o_gn : SCREEN_W - o_gn - w_gn;
+            gain_bar(gx, ty, w_gn, th, d->gain_ui, d->ag_ui, g_eng.ag_on && d->track && atomic_load(&d->track->loud_ok) == 1, d->trim_db, dc);
         }
         static const char *BL[3] = { "HI", "MID", "LOW" };
         if (stemv[k]) {                                     /* same VOC-DRM-BAS-INS order on both sides */
             for (int st = 0; st < NSTEMS; st++) {
-                int slot = left ? st : NSTEMS - 1 - st;
-                int ex = left ? o_eq + slot * 22 : SCREEN_W - o_eq - slot * 22 - 12;
+                int slot = strip_slot(k, st, NSTEMS);
+                int ex = left ? o_eq + slot * p_eq : SCREEN_W - o_eq - slot * p_eq - w_eq;
                 int has = d->track && (d->track->stem_mask >> st & 1);
-                stem_bar(ex, ty, 12, th, has ? d->stem_vol[st] : 0, d->stem_mute[st], lane_col(st), STEM_SHORT[st]);
+                stem_bar(ex, ty, w_eq, th, has ? d->stem_vol[st] : 0, d->stem_mute[st], lane_col(st), STEM_SHORT[st]);
             }
-        } else if (g_set.lay_eq)
+        } else if (g_set.lay_eq || big)
         for (int bnd = 0; bnd < 3; bnd++) {                 /* same HI-MID-LOW order on both sides */
-            int slot = left ? bnd : 2 - bnd;
-            int ex = left ? o_eq + slot * 22 : SCREEN_W - o_eq - slot * 22 - 12;
-            eq_bar(ex, ty, 12, th, d->eq[bnd], d->eq_kill[bnd], dc, BL[bnd]);
+            int slot = strip_slot(k, bnd, 3);
+            int ex = left ? o_eq + slot * p_eq : SCREEN_W - o_eq - slot * p_eq - w_eq;
+            eq_bar(ex, ty, w_eq, th, d->eq[bnd], d->eq_kill[bnd], dc, BL[bnd]);
         }
         /* vu, decays in the UI */
         float v = g_ui.vu[k];
         float db = v > 1e-5f ? 20 * log10f(v) : -60;
         float lvl = (db + 48) / 48; if (lvl < 0) lvl = 0; if (lvl > 1) lvl = 1;
-        col(BG); fill(vx, ty, 6, th);
+        col(BG); fill(vx, ty, w_vx, th);
         int segs = 16;
         for (int s = 0; s < segs; s++) {
             float on = (float)(s + 1) / segs <= lvl;
             Col c = s >= segs - 2 ? BARC : s >= segs - 5 ? LOOPC : GOOD;
             cola(c, on ? 255 : 40);
-            fill(vx, ty + th - (s + 1) * (th / segs), 6, th / segs - 1);
+            fill(vx, ty + th - (s + 1) * (th / segs), w_vx, th / segs - 1);
+        }
+        if (big) {
+            /* mixer mode: a frame round the selected control, wide enough for its label */
+            static const char *NM[] = { "HI", "MID", "LOW", "VOC", "DRM", "BAS", "INS", "VOL" };
+            int c = mixmode_control(k, g_ui.mixmode_sel[k]), x = fx, w = w_fx;
+            if (c != MIXC_VOL) {
+                int slot = c >= MIXC_VOC ? strip_slot(k, c - MIXC_VOC, NSTEMS) : strip_slot(k, c - MIXC_HI, 3);
+                x = left ? o_eq + slot * p_eq : SCREEN_W - o_eq - slot * p_eq - w_eq; w = w_eq;
+            }
+            int fw = w + 8, tw = (int)text_w(F_BOLD, g_barlab, NM[c]) + 6;
+            if (tw > fw) fw = tw;
+            int fl = x + w / 2 - fw / 2;
+            col(dc); frame(fl, ty - 4, fw, th + g_barlab + 9); frame(fl + 1, ty - 3, fw - 2, th + g_barlab + 7);
+            continue;                                       /* the readout over the crossfader stands in for the labels */
         }
         /* labels */
-        int lx = left ? o_lab : SCREEN_W - o_lab;
+        int lx = left ? o_lab[k] : SCREEN_W - o_lab[k];
         snprintf(b, sizeof b, "CH %c  %d%%", 'A' + k, (int)lroundf(d->volume * 100));
         if (left) text(F_SEMI, lf, lx, ty, dc, b); else text_r(F_SEMI, lf, lx, ty, dc, b);
         int live = fx_label(b, sizeof b, k, d->fx_amt);
@@ -1885,12 +1947,36 @@ static void draw_mixer(int y0) {
         snprintf(b, sizeof b, "KEY LOCK %s", d->keylock ? "ON" : "OFF");
         if (left) text(F_SEMI, lf, lx, ty + 3 * lr, d->keylock ? MTC : FAINT, b); else text_r(F_SEMI, lf, lx, ty + 3 * lr, d->keylock ? MTC : FAINT, b);
     }
+    g_barlab = 13;
     /* crossfader */
-    int xw = SCREEN_W - (any_stem ? 580 : 500), xx = (SCREEN_W - xw) / 2, xy = y0 + (cp ? 46 : 64);
-    snprintf(b, sizeof b, "CROSSFADER \xC2\xB7 %s", XCURVE_NAMES[g_eng.xcurve]);
-    text_c(F_SEMI, 13, SCREEN_W / 2, y0 + (cp ? 4 : 8), FAINT, b);
-    snprintf(b, sizeof b, "QUANTIZE %s", g_eng.quantize ? "ON" : "OFF");
-    text_c(F_SEMI, 13, SCREEN_W / 2, y0 + (cp ? 18 : 26), g_eng.quantize ? DIM : FAINT, b);
+    int xw = SCREEN_W - (any_stem ? 580 : 500), xy = y0 + (cp ? 46 : 64);
+    if (big) {
+        /* the selected controls, large: deck A's from the left, B's from the right,
+         * both values at the biggest size the room between the faders takes */
+        char nm[2][16], val[2][16];
+        int red[2], x0 = o_lab[0], x1 = SCREEN_W - o_lab[1], cw = x1 - x0;
+        for (int k = 0; k < 2; k++) red[k] = mixmode_label(k, &g_eng.deck[k], nm[k], sizeof nm[k], val[k], sizeof val[k]);
+        static const int VS[] = { 30, 24, 20, 17 };
+        int vs = 17;
+        for (int i = cp; i < 4; i++)
+            if (text_w(F_BOLD, VS[i], val[0]) + text_w(F_BOLD, VS[i], val[1]) + 24 <= cw) { vs = VS[i]; break; }
+        int ns = cp ? 15 : 17, ny = y0 + (cp ? 6 : 8), vy = ny + ns + 4;
+        text(F_BOLD, ns, x0, ny, DECKC[0], nm[0]);
+        text_r(F_BOLD, ns, x1, ny, DECKC[1], nm[1]);
+        text(F_BOLD, vs, x0, vy, red[0] ? BARC : TEXT, val[0]);
+        text_r(F_BOLD, vs, x1, vy, red[1] ? BARC : TEXT, val[1]);
+        if (xw > cw - 60) xw = cw - 60;
+        xy = y0 + (cp ? 74 : 110);
+    }
+    int xx = (SCREEN_W - xw) / 2;
+    if (!big || !cp) {
+        snprintf(b, sizeof b, "CROSSFADER \xC2\xB7 %s", XCURVE_NAMES[g_eng.xcurve]);
+        text_c(F_SEMI, 13, SCREEN_W / 2, big ? y0 + 78 : y0 + (cp ? 4 : 8), FAINT, b);
+    }
+    if (!big) {
+        snprintf(b, sizeof b, "QUANTIZE %s", g_eng.quantize ? "ON" : "OFF");
+        text_c(F_SEMI, 13, SCREEN_W / 2, y0 + (cp ? 18 : 26), g_eng.quantize ? DIM : FAINT, b);
+    }
     col(BG); fill(xx, xy - 3, xw, 6);
     col(FAINT); vline(xx + xw / 2, xy - 8, xy + 8);
     text(F_BOLD, 17, xx - 18, xy - 11, DECKC[0], "A");
@@ -1903,7 +1989,7 @@ static void draw_mixer(int y0) {
         float tot = g_eng.master_db + g_eng.mg_auto;
         if (g_eng.mg_on) snprintf(b, sizeof b, "MASTER %+.1f dB  \xC2\xB7  AUTO %+.1f", tot, g_eng.mg_auto);
         else snprintf(b, sizeof b, "MASTER %+.1f dB", tot);
-        text_c(F_SEMI, 13, SCREEN_W / 2, y0 + (cp ? 68 : 84), fabsf(g_eng.master_db) >= 0.5f ? TEXT : FAINT, b);
+        text_c(F_SEMI, 13, SCREEN_W / 2, big ? y0 + (cp ? 93 : 132) : y0 + (cp ? 68 : 84), fabsf(g_eng.master_db) >= 0.5f ? TEXT : FAINT, b);
     }
     /* load / diagnostics */
     if (g_set.show_stats) {
@@ -1975,6 +2061,7 @@ static const struct { int a1, a2; const char *pair, *n1, *n2; } HINT_GLOB[] = {
     { ACT_XF_CENTRE, 0, NULL, "centre", NULL },
     { ACT_ZOOM_IN, ACT_ZOOM_OUT, "zoom", "zoom +", "zoom -" },
     { ACT_QUANTIZE, 0, NULL, "quantize", NULL },
+    { ACT_MIX_MODE, 0, NULL, "mixer mode", NULL },
 };
 
 static int btn_for(int layer, int act) {           /* first button with this action, -1 none */
@@ -2069,7 +2156,7 @@ static void draw_pane_hints(int y0, int browser) {
      * device or the mapping: build and measure them only then. */
     int screen = g_ed.open && !g_ui.settings ? 1 : g_ui.settings ? 10 + g_ui.sub : browser ? 7 : 8;
     uint32_t key = 2166136261u;
-    int parts[4] = { screen, g_ui.select_held + 2 * g_ui.start_held, g_ui.kb_hints, SCREEN_W };
+    int parts[4] = { screen, g_ui.select_held + 2 * g_ui.start_held + 4 * g_ui.mixmode, g_ui.kb_hints, SCREEN_W };
     for (int i = 0; i < 4; i++) { key ^= (uint32_t)parts[i]; key *= 16777619u; }
     if (screen == 8) for (int i = 0; i < NLAYERS * B_COUNT; i++) { key ^= (uint32_t)g_pad_map[i / B_COUNT][i % B_COUNT]; key *= 16777619u; }
     static uint32_t ckey; static int cfs, cvalid; static float cw[2]; static char l1[640], l2[640];
@@ -2098,6 +2185,17 @@ static void draw_pane_hints(int y0, int browser) {
     } else if (browser) {
         t1 = g_set.single==1 ? "@DPAD select    @Y load    @B reference    @L1 / @R1 page" : g_set.single ? "@DPAD select    @LEFT / @RIGHT folders    @L1 / @R1 page    @Y / @B load" : "@DPAD[ / L-STICK] select    @LEFT / @RIGHT folder up / open    @L1 / @R1 page    @Y / @B load A / B";
         t2 = layout_single_deck() ? "@X / @A play    @L2 GRID EDITOR    @R2 SETTINGS    @START close" : "@X / @A play A / B    @L2 GRID EDITOR    @R2 SETTINGS    @SEL+@UP/@DOWN sort    @START close";
+    } else if (g_ui.mixmode && !g_ui.select_held && !g_ui.start_held && !layout_single_deck()) {
+        /* mixer mode: how to pick and set, and the button that ends it */
+        static char ex[160];
+        int l, bt;
+        ex[0] = 0;
+        if (mapping_pad_of(ACT_MIX_MODE, &l, &bt))
+            snprintf(ex, sizeof ex, "    %s%s exits", l == LAYER_SELECT ? "@SEL + " : l == LAYER_START ? "@START + " : LAYER_PREFIX[l], btn_label(bt));
+        t1 = "MIXER MODE    @L1 / @L2 deck A up / down the strip    @R1 / @R2 deck B[    sticks U/D set it, L/R jog]";
+        static char t2b[240];
+        snprintf(t2b, sizeof t2b, "EQ stops at 0 dB: let go and push again to pass%s", ex);
+        t2 = t2b;
     } else {
         deck_hints(g_ui.select_held ? LAYER_SELECT : g_ui.start_held ? LAYER_START : LAYER_PLAIN, l1, l2, sizeof l1);
         t1 = t2 = NULL;
@@ -2108,7 +2206,7 @@ static void draw_pane_hints(int y0, int browser) {
     ckey = key; cvalid = 1;
     }
     int fs = cfs;
-    Col c = g_ui.select_held || (g_ui.start_held && screen == 8) ? LOOPC : DIM;
+    Col c = g_ui.select_held || ((g_ui.start_held || g_ui.mixmode) && screen == 8) ? LOOPC : DIM;
     for (int k = 0; k < 2; k++) {
         const char *l = k ? l2 : l1; float y = y0 + (k ? 23 : 4);
         float w = cw[k];

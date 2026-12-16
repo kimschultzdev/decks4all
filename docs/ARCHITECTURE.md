@@ -250,7 +250,7 @@ No audio or video hardware needed; runs faster than real time.
 `setsel=N`, `subsel=N`, `press=BUTTON`, `release=BUTTON`, `midi=B0_14_7F`,
 `outmode=`, `pflA=1`, `pflB=1`, `hpauto=0/1`, `kbhints=0/1`, `select=1` (hold SELECT), `bpmrange=K` (0 AUTO, K = 50+10K .. 2x), `waitlib` (wait for analysis), `stickAx=` / `stickAy=` / `stickBx=` / `stickBy=` (fake stick positions, -1..1), `fxstate`, `map=LBBAA` (layer L, button BB, action AA, e.g. `map=312`), `cuemix=`, `cuelvl=`, `mono`, `pq`,
 `fxAu` / `fxAd` / `fxBu` / `fxBd`, `hpfA` / `hpfB`, `editor=N`, `edseek=`,
-`edshift=`, `edbpm=`, `edbeat`, `edzoom=`, `edlog`, `edclose`, `state`,
+`edshift=`, `edbpm=`, `edbeat`, `edzoom=`, `edlog`, `edclose`, `state`, `mixstate` (mixer mode, its selections, faders and EQ),
 `vols`, `bench=FRAMES`. See `run_cmd()` in `main.c`.
 
 `OD2_RES=WxH` picks the screen size in test mode (default 720x720).

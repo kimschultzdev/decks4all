@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Added mixer mode for Double Deck: ride the EQ and channel faders of both
+  decks at once on the sticks. Map "Mixer mode" to a button in Settings >
+  Button & MIDI mapping (it has no default button; START + a D-pad direction
+  is free in the default mapping), then press it to start and again to stop.
+  While it is on, L1 / L2 move deck A's selection up and down its strip (HI,
+  MID, LOW, VOL; the stems when the strip shows stem faders), round from one
+  end to the other, so L2 from VOL goes to HI; R1 / R2 do the same for deck B; each stick's up / down sets its deck's control and
+  left / right still jogs. An EQ band stops at 0 dB until the stick has come
+  back, so flat is easy to find. The mixer strip grows while it is on
+  (faders half as big again, the waveforms a little shorter but still in
+  view): the selected control is framed, and both decks' selected controls
+  and values are shown large over the crossfader. In Single Deck the same
+  button opens the deck's MIXER panel.
+
 ## 1.43
 
 - Improved octave detection for tempo analysis: added harmonic comb filter

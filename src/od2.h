@@ -632,6 +632,7 @@ enum {
     ACT_SLIP, ACT_VINYL, ACT_ROLL, ACT_REVERSE, ACT_LOOP_IN, ACT_LOOP_OUT, ACT_MEM_SAVE, ACT_MEM_PREV, ACT_MEM_NEXT, ACT_MEM_DELETE, ACT_HOT_CLEAR,
     ACT_SHIFT_DOWN, ACT_SHIFT_UP, ACT_SHIFT_RESET, ACT_REV_TOGGLE, ACT_SLIP_REV,
     ACT_A_JOG, ACT_B_JOG, ACT_A_JOG64, ACT_B_JOG64,
+    ACT_MIX_MODE,
     NACT
 };
 typedef struct { uint8_t type, ch, num; } MidiBind;      /* type 0 none, 1 note, 2 CC */
@@ -685,6 +686,8 @@ typedef struct {
     int   set_sel;
     int   set_scroll;             /* first visible settings row */
     int   mixer_open, hot_open, bank, mix_sel;
+    int   mixmode;                /* double deck: mixer mode (shoulders pick, sticks set) */
+    int   mixmode_sel[2];         /* each deck's selected strip control, see mixmode_control() */
     int   sub;                    /* settings submenu: 0 none, 1 mapping, 2 audio */
     int   sub_sel, sub_scroll;
     int   map_wait;               /* waiting for a pad button to assign */
@@ -871,6 +874,11 @@ const char *layout_row_name(int i);
 void        layout_row_value(int i, char *buf, size_t n);
 void        layout_row_change(int i, int dir);
 int         deck_stem_mode(int k);     /* the deck plays stems (deck has them and they loaded) */
+/* Mixer mode (double deck): the shoulders pick one control of each deck's
+ * strip, top to bottom like a mixer channel, and the sticks set it (ui.c). */
+enum { MIXC_HI, MIXC_MID, MIXC_LOW, MIXC_VOC, MIXC_DRM, MIXC_BAS, MIXC_INS, MIXC_VOL };
+int         mixmode_count(int k);      /* deck k's controls: HI MID LOW (or its stems), then VOL */
+int         mixmode_control(int k, int i);   /* the i-th (clamped), MIXC_* */
 const char *settings_name(int i);
 int         settings_visible_count(void);
 int         settings_row_at(int row);

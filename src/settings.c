@@ -566,7 +566,7 @@ void layout_row_change(int i, int dir) {
         g_eng.deck[0].pll = g_eng.deck[1].pll = 1;
         g_eng.pfl[1] = 0;
         engine_unlock();
-        g_ui.mix_sel = g_ui.hot_open = g_ui.mixer_open = 0;
+        g_ui.mix_sel = g_ui.hot_open = g_ui.mixer_open = g_ui.mixmode = 0;
         return;
     }
     if (i == 1) { g_set.hide_mixer ^= 1; g_ui.mixer_open = 0; return; }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed Settings > Layout > "Deck B's EQ / stem fader order" missing from
+  the Layout page since 1.5: it had the same row as Text size. It is back as
+  the last row.
+
 ## 1.5.6
 
 - **FN layer** (double deck): holding the FN key now gives instant access to

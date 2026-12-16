@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- **CONTROLS page:** every button on one scrolling page, built from the
+  current mapping (every layer: plain, SELECT, START and FN, so a remap shows
+  up), plus the sticks and BROWSE. Open it with L3 or R3 (click a stick) in
+  BROWSE, or Settings > Controls. UP / DOWN scroll, L1 / R1 scroll faster,
+  B closes it. Text size (Settings > Layout) scales it like everything else.
+
 ## 1.5.6
 
 - **FN layer** (double deck): holding the FN key now gives instant access to

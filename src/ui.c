@@ -2862,6 +2862,122 @@ static void draw_browser(void) {
     else if (g_bd.open) draw_menu_dlg();
 }
 
+/* ---- CONTROLS: every button on one page ----------------------------------
+ * Built from the live mapping (g_pad_map, every layer), so a remap shows up
+ * here too, plus the sticks and BROWSE, which are not remappable. One line per
+ * entry; when key and action don't fit side by side, the action goes on a
+ * second line. Text size (Settings > Layout) scales it with everything else. */
+typedef struct { char k[48], v[96]; int sec, deck; } CtlLine;
+#define CTL_MAX 200
+
+static int ctl_add(CtlLine *L, int n, int sec, int deck, const char *k, const char *v) {
+    if (n >= CTL_MAX) return n;
+    snprintf(L[n].k, sizeof L[n].k, "%s", k); snprintf(L[n].v, sizeof L[n].v, "%s", v);
+    L[n].sec = sec; L[n].deck = deck;
+    return n + 1;
+}
+
+static int ctl_build(CtlLine *L) {
+    static const int ORDER[] = { B_Y, B_X, B_B, B_A, B_L1, B_R1, B_L2, B_R2, B_L3, B_R3,
+                                 B_UP, B_DOWN, B_LEFT, B_RIGHT, B_START };
+    char k[64], t[64], head[48];
+    int n = 0;
+    for (int l = 0; l < NLAYERS; l++) {
+        int any = 0;
+        for (size_t i = 0; i < sizeof ORDER / sizeof ORDER[0]; i++) any |= g_pad_map[l][ORDER[i]] != 0;
+        if (!any) continue;                                  /* e.g. no FN layer mapped on this handheld */
+        const char *key = l == LAYER_SELECT ? btn_label(B_SELECT) : l == LAYER_START ? btn_label(B_START) : fn_label();
+        if (l == LAYER_PLAIN) snprintf(head, sizeof head, "DECK SCREEN");
+        else snprintf(head, sizeof head, "HOLD %s +", key);
+        n = ctl_add(L, n, 1, -1, "", head);
+        for (size_t i = 0; i < sizeof ORDER / sizeof ORDER[0]; i++) {
+            int b = ORDER[i], a = g_pad_map[l][b];
+            if (!a || (l == LAYER_START && b == B_START)) continue;
+            snprintf(t, sizeof t, "%s%s", b == B_START && l == LAYER_PLAIN ? "tap " : "", btn_label(b));
+            if (l == LAYER_PLAIN) snprintf(k, sizeof k, "%s", t);
+            else snprintf(k, sizeof k, "%s + %s", key, t);
+            n = ctl_add(L, n, 0, action_deck(a), k, action_name(a));
+        }
+        if (l == LAYER_SELECT) { snprintf(k, sizeof k, "%s + %s", btn_label(B_SELECT), btn_label(B_START)); n = ctl_add(L, n, 0, -1, k, "QUIT decks4all"); }
+    }
+    n = ctl_add(L, n, 1, -1, "", "STICKS  (left = deck A, right = deck B)");
+    n = ctl_add(L, n, 0, -1, "stick LEFT / RIGHT", "jog: nudge while playing, scrub while paused");
+    n = ctl_add(L, n, 0, -1, "stick UP / DOWN", "stick FX (push depth = amount)");
+    hint_expand("@SEL + stick L/R", k, sizeof k); n = ctl_add(L, n, 0, -1, k, "tempo");
+    hint_expand("@SEL + stick U/D", k, sizeof k); n = ctl_add(L, n, 0, -1, k, "volume");
+    hint_expand("stick U/D, then @SEL", k, sizeof k); n = ctl_add(L, n, 0, -1, k, "lock the FX at that amount (again: unlock)");
+    hint_expand("stick L/R, then @SEL", k, sizeof k); n = ctl_add(L, n, 0, -1, k, "backspin");
+    n = ctl_add(L, n, 1, -1, "", "BROWSE");
+    static const char *BR[][2] = {
+        { "@UP / @DOWN", "pick a track or folder" }, { "@RIGHT", "open a folder" }, { "@LEFT", "up a folder" },
+        { "@L1 / @R1", "a page up / down" }, { "@Y / @B", "load to deck A / B" }, { "@X / @A", "play deck A / B" },
+        { "@L2", "grid editor" }, { "@R2", "settings" }, { "@L3 / @R3", "this CONTROLS page" }, { "@START", "back to the decks" },
+        { "@SEL + @L1 / @R1", "previous / next tab" }, { "@SEL + @UP / @DOWN", "sort" },
+        { "@SEL + @LEFT / @RIGHT", "jump to the previous / next letter, BPM or key" },
+        { "@SEL + @Y", "favorite / unfavorite" }, { "@SEL + @L2", "add to PREPARE" }, { "@SEL + @B", "add to a playlist" },
+        { "@SEL + @A", "menu: every action for the row" }, { "@SEL + @X", "remove from this list" },
+        { "@SEL + @R2", "export this list" },
+    };
+    for (size_t i = 0; i < sizeof BR / sizeof BR[0]; i++) { hint_expand(BR[i][0], k, sizeof k); n = ctl_add(L, n, 0, -1, k, BR[i][1]); }
+    n = ctl_add(L, n, 1, -1, "", "THIS PAGE");
+    static const char *PG[][2] = { { "@UP / @DOWN", "scroll" }, { "@L1 / @R1", "scroll faster" }, { "@B", "close" } };
+    for (size_t i = 0; i < sizeof PG / sizeof PG[0]; i++) { hint_expand(PG[i][0], k, sizeof k); n = ctl_add(L, n, 0, -1, k, PG[i][1]); }
+    return n;
+}
+
+static void draw_controls(void) {
+    static CtlLine L[CTL_MAX];
+    const int px = SCREEN_W >= 900 ? 24 : 20, hpx = SCREEN_W >= 900 ? 20 : 17;
+    int n = ctl_build(L);
+    backdrop();
+    const int head_h = 54, foot_h = 44, top = head_h + 6, bottom = SCREEN_H - foot_h - 4, avail = bottom - top;
+    surface(0, 0, SCREEN_W, head_h);
+    text(F_BOLD, 26, 14, 12, TEXT, "CONTROLS");
+    text_r(F_SEMI, 16, SCREEN_W - 14, 20, DIM, "from your current mapping");
+    /* the key column: as wide as the widest key, up to 45 % of the screen */
+    float kw = 0;
+    for (int i = 0; i < n; i++) if (!L[i].sec) { float w = text_w(F_BOLD, px, L[i].k); if (w > kw) kw = w; }
+    float kmax = SCREEN_W * 0.45f; if (kw > kmax) kw = kmax;
+    const int x0 = 18, vx = x0 + (int)kw + 24, vmax = SCREEN_W - vx - 18;
+    static int h[CTL_MAX];
+    for (int i = 0; i < n; i++) {
+        if (L[i].sec) h[i] = hpx * 2 + 4;
+        else if (text_w(F_BOLD, px, L[i].k) <= kw && text_w(F_SEMI, px, L[i].v) <= vmax) h[i] = px * 3 / 2;
+        else h[i] = px * 3 / 2 + px * 5 / 4;                  /* key, then the action under it */
+    }
+    /* scroll: never past the point where the last line sits at the bottom */
+    int maxs = n, acc = 0;
+    while (maxs > 0 && acc + h[maxs - 1] <= avail) { acc += h[maxs - 1]; maxs--; }
+    if (g_ui.ctl_scroll > maxs) g_ui.ctl_scroll = maxs;
+    if (g_ui.ctl_scroll < 0) g_ui.ctl_scroll = 0;
+    int y = top;
+    for (int i = g_ui.ctl_scroll; i < n && y + h[i] <= bottom; i++) {
+        if (L[i].sec) {
+            text(F_BOLD, hpx, x0, y + hpx / 2 + 2, LOOPC, L[i].v);
+            col(LINE); fill(x0, y + hpx * 2 - 2, SCREEN_W - 2 * x0, 2);
+        } else {
+            Col kc = L[i].deck >= 0 && L[i].deck < 2 ? DECKC[L[i].deck] : TEXT;
+            int one = h[i] == px * 3 / 2;
+            text_fit(F_BOLD, px, x0, y + px / 6, one ? kw + 4 : SCREEN_W - 2 * x0, kc, L[i].k);
+            if (one) text_fit(F_SEMI, px, vx, y + px / 6, vmax, TEXT, L[i].v);
+            else text_fit(F_SEMI, px, x0 + 28, y + px / 6 + px * 5 / 4, SCREEN_W - x0 - 46, TEXT, L[i].v);
+            col(PANEL); fill(x0, y + h[i] - 2, SCREEN_W - 2 * x0, 1);
+        }
+        y += h[i];
+    }
+    if (maxs > 0) {                                           /* scrollbar */
+        int bh = avail * (n - maxs) / n; if (bh < 24) bh = 24;
+        int by = top + (avail - bh) * g_ui.ctl_scroll / maxs;
+        col(LINE); fill(SCREEN_W - 6, top, 4, avail);
+        col(DIM); fill(SCREEN_W - 6, by, 4, bh);
+    }
+    const int y0 = SCREEN_H - foot_h;                         /* footer hint */
+    if (STYLE == STYLE_FLAT) { col(BG); fill(0, y0, SCREEN_W, foot_h); } else surface(0, y0, SCREEN_W, foot_h);
+    col(LINE); SDL_RenderDrawLine(R, 0, y0, SCREEN_W, y0);
+    char l[160]; hint_expand("@UP/@DOWN scroll    @L1/@R1 faster    @B close", l, sizeof l);
+    text_c(F_SEMI, 18, SCREEN_W / 2, y0 + (foot_h - 18) / 2 - 2, DIM, l);
+}
+
 /* ---- grid editor ------------------------------------------------------- */
 
 /* three small fixed windows across the track (20 / 50 / 80 %): if the BPM is
@@ -3991,7 +4107,8 @@ void ui_draw(SDL_Renderer *r) {
     }
     col(BG); SDL_RenderClear(R);
     g_halo = 0;                                     /* backdrop() turns it on for the busy scenes */
-    if (!screen_index && g_ui.settings) { draw_settings(); }
+    if (!screen_index && g_ui.controls) { draw_controls(); }
+    else if (!screen_index && g_ui.settings) { draw_settings(); }
     else if (screen_index && g_set.dual==2) {
         if (g_ed.open) draw_editor();
         else {

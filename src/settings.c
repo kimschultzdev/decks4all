@@ -27,7 +27,7 @@ static char g_path[1100];
 /* Main settings view order. Theme colour controls live under Layout, so they
  * remain valid settings keys but are intentionally omitted from this list. */
 static const int SETTINGS_ORDER[] = {
-    SET_LINK, SET_LAYOUT, SET_MAPPING, SET_AUDIO, SET_GAIN, SET_STEMS, SET_DVS, SET_CREDITS,
+    SET_LINK, SET_LAYOUT, SET_MAPPING, SET_CONTROLS, SET_AUDIO, SET_GAIN, SET_STEMS, SET_DVS, SET_CREDITS,
     SET_FPS, SET_HPF, SET_MASTER_GAIN, SET_KEYLOCK, SET_RANGE, SET_QUANTIZE,
     SET_QUANT_DIV, SET_STATS, SET_ZOOM, SET_XCURVE, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,
     SET_PLAY_QUANT, SET_SYNC_LOCK, SET_PLAYED, SET_KEYSRC, SET_BPM_RANGE
@@ -77,6 +77,7 @@ static const char *NAMES[NSETTINGS] = {       /* the list's labels, by row (od2.
     [SET_GAIN] = "Gain & loudness (auto-gain, master, limiter)",
     [SET_PLAYED] = "Played-track marks (this set)", [SET_KEYSRC] = "Key shown", [SET_BPM_RANGE] = "BPM range for this folder",
     [SET_STEMS] = "Stems", [SET_DVS] = "DVS decoder", [SET_LINK] = "Sync over WiFi", [SET_LAYOUT] = "Layout", [SET_MAPPING] = "Button & MIDI mapping",
+    [SET_CONTROLS] = "Controls -- every button on one page",
     [SET_AUDIO] = "Audio routing & headphone cue", [SET_CREDITS] = "Credits",
 };
 const char *BACKDROP_NAMES[NBACKDROPS] = { "GRADIENT", "BUBBLES", "PILLS", "BEACH", "UNDERWATER", "SMILEY" };
@@ -118,7 +119,7 @@ void settings_value(int i, char *b, size_t n) {
         if (from[0]) snprintf(b, n, "%s  (from %s)", v, from); else snprintf(b, n, "%s", v);
         break;
     }
-    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_DVS: case SET_LINK: case SET_LAYOUT: snprintf(b, n, "OPEN"); break;
+    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_DVS: case SET_LINK: case SET_LAYOUT: case SET_CONTROLS: snprintf(b, n, "OPEN"); break;
     default: b[0] = 0;
     }
 }
@@ -196,6 +197,7 @@ void settings_change(int i, int dir) {
         folder_range_set(g_lib.root, k);
         g_set.bpm_range = k; g_ui.reanalyse = 1; break;
     }
+    case SET_CONTROLS: g_ui.controls = 1; g_ui.ctl_scroll = 0; return;
     case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_DVS: case SET_LINK: case SET_LAYOUT:
         g_ui.sub = i == SET_MAPPING ? 1 : i == SET_AUDIO ? 2 : i == SET_GAIN ? 4 : i == SET_STEMS ? 5 : i == SET_LAYOUT ? 6 : i == SET_LINK ? 7 : i == SET_DVS ? 8 : 3;
         g_ui.sub_sel = 0; g_ui.sub_scroll = 0; g_ui.map_confirm = 0; return;

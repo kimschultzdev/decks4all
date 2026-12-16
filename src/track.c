@@ -369,8 +369,10 @@ int cache_load_raw(const char *dir, const char *path, AnalysisResult *r) {
     FILE *f = fopen(fn, "rb");
     if (!f) return -1;
     CacheHdr h;
-    int ok = fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, CACHE_MAGIC, 4) && h.ver == cache_ver() &&
-             h.wave_cols <= (uint32_t)MAX_WAVE_COLS;
+    int ok = fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, CACHE_MAGIC, 4) && h.ver == cache_ver();
+    /* older versions saved every column of a long track: keep the first
+     * MAX_WAVE_COLS (all a deck can show) instead of rejecting the file */
+    if (ok && h.wave_cols > (uint32_t)MAX_WAVE_COLS) h.wave_cols = MAX_WAVE_COLS;
     if (ok) {
         memset(r, 0, sizeof *r);
         r->bpm = h.bpm; r->first_beat = h.first_beat; r->audio_start = h.audio_start;
@@ -398,13 +400,17 @@ void cache_save(const char *dir, const char *path, const AnalysisResult *r) {
     memcpy(h.magic, CACHE_MAGIC, 4); h.ver = cache_ver();
     h.bpm = r->bpm; h.first_beat = r->first_beat; h.audio_start = r->audio_start;
     h.default_cue = r->default_cue; h.duration = r->duration; h.confidence = r->confidence;
-    h.wave_gain = r->wave_gain; h.wave_cols = r->wave_cols;
+    /* a long track's analysis has more columns than a deck shows; store only
+     * those, so cache_load_raw() accepts the file and the track is not
+     * analysed again on every start */
+    uint32_t cols = r->wave_cols > MAX_WAVE_COLS ? (uint32_t)MAX_WAVE_COLS : (uint32_t)r->wave_cols;
+    h.wave_gain = r->wave_gain; h.wave_cols = cols;
     h.lufs = r->lufs; h.lufs_loud = r->lufs_loud; h.peak_db = r->peak_db;
     memcpy(h.lufs_top, r->lufs_top, sizeof h.lufs_top);
     h.key = r->key; h.key_conf = r->key_conf;
     h.bar_phase = r->bar_phase;
     int ok = fwrite(&h, sizeof h, 1, f) == 1 &&
-             (r->wave_cols == 0 || fwrite(r->wave, NBANDS, r->wave_cols, f) == (size_t)r->wave_cols);
+             (cols == 0 || fwrite(r->wave, NBANDS, cols, f) == (size_t)cols);
     ok &= fclose(f) == 0;
     if (ok) plat_replace_file(tmp, fn); else remove(tmp);
 }

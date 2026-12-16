@@ -215,6 +215,7 @@ checks: host tempo-test
 	sh test/fn_layer.sh
 	sh test/mixer_mode.sh
 	sh test/seek_test.sh
+	sh test/cache_long.sh
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

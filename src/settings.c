@@ -564,7 +564,7 @@ void layout_row_value(int i, char *b, size_t n) {
         else snprintf(b, n, "%s  (bigger browser rows)", TEXT_SIZE_NAMES[g_set.text_size]);
         return;
     }
-    if (i == 12) { snprintf(b, n, "%s", g_set.lay_mirror ? "MIRRORED" : "SAME AS DECK A"); return; }
+    if (i == 13) { snprintf(b, n, "%s", g_set.lay_mirror ? "MIRRORED" : "SAME AS DECK A"); return; }
     i -= 4;
     int v = i == 0 ? g_set.lay_stem_faders : i == 1 ? g_set.lay_eq : i == 2 ? g_set.lay_hints : g_set.lay_lanes;
     snprintf(b, n, "%s", v ? "SHOWN" : "HIDDEN");
@@ -613,7 +613,7 @@ void layout_row_change(int i, int dir) {
     if (i == 10) { g_set.wave=(g_set.wave+dir+NWAVESETS)%NWAVESETS; ui_apply_look(); return; }
     if (i == 11) { g_set.backdrop=(g_set.backdrop+dir+NBACKDROPS)%NBACKDROPS; ui_apply_look(); return; }
     if (i == 12) { g_set.text_size = (g_set.text_size + dir + 3) % 3; g_ui.relayout = 1; return; }
-    if (i == 12) { g_set.lay_mirror ^= 1; return; }
+    if (i == 13) { g_set.lay_mirror ^= 1; return; }
     i -= 4;
     int *v = i == 0 ? &g_set.lay_stem_faders : i == 1 ? &g_set.lay_eq : i == 2 ? &g_set.lay_hints : &g_set.lay_lanes;
     *v = !*v;

@@ -72,3 +72,14 @@ points=[float(p) for p in re.findall(r'pos=(\d+\.\d+)',open(sys.argv[1]).read())
 print('Slip reverse and latched reverse positions',points)
 assert len(points)==4 and all(abs(p-q)<.08 for p,q in zip(points,[8,12,11,12]))
 PY
+# Settings > Layout > Deck B's EQ / stem fader order: off by default, MIRRORED
+# is saved, and the next start keeps it.
+mkdir "$base/mirror"
+OD2_DATA="$base/mirror" OD2_SECONDS=2 OD2_SCRIPT="0:settings=1,0.5:settings=0" build/decks4all.host >"$base/mirror-default.log" 2>&1
+grep -qx 'layout_mirror_strip = 0' "$base/mirror/settings.conf"
+OD2_DATA="$base/mirror" OD2_SECONDS=2 \
+OD2_SCRIPT="0:settings=1,0:sub=6,0:subsel=12,0.5:press=RIGHT,0.5:release=RIGHT,1:settings=0" build/decks4all.host >"$base/mirror.log" 2>&1
+grep -qx 'layout_mirror_strip = 1' "$base/mirror/settings.conf"
+OD2_DATA="$base/mirror" OD2_SECONDS=2 OD2_SCRIPT="0:settings=1,0.5:settings=0" build/decks4all.host >"$base/mirror-restart.log" 2>&1
+grep -qx 'layout_mirror_strip = 1' "$base/mirror/settings.conf"
+echo "Mirrored mixer strip: off by default, saved and restored"

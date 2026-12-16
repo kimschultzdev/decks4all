@@ -1767,6 +1767,11 @@ static int fx_label(char *b, size_t n, int k, const float *amt) {
     return l0 || l1;
 }
 
+/* where EQ band / stem i of n sits on deck k's side of the strip, counted
+ * from GAIN inwards: deck B's run the other way, the same HI-MID-LOW order
+ * on both sides, unless Settings > Layout mirrors the strip */
+static int strip_slot(int k, int i, int n) { return k && !g_set.lay_mirror ? n - 1 - i : i; }
+
 /* EQ indicator, centre-zero like the knob it shows: the white tick is 0 dB,
  * up = boost (to +6 dB at the top), down = cut, red cap + label = killed */
 static void eq_bar(int x, int y, int w, int h, float knob, int killed, Col c, const char *lab) {
@@ -1839,16 +1844,16 @@ static void draw_mixer(int y0) {
             gain_bar(gx, ty, 12, th, d->gain_ui, d->ag_ui, g_eng.ag_on && d->track && atomic_load(&d->track->loud_ok) == 1, d->trim_db, dc);
         }
         static const char *BL[3] = { "HI", "MID", "LOW" };
-        if (stemv[k]) {                                     /* same VOC-DRM-BAS-INS order on both sides */
+        if (stemv[k]) {                                     /* VOC-DRM-BAS-INS, see strip_slot() */
             for (int st = 0; st < NSTEMS; st++) {
-                int slot = left ? st : NSTEMS - 1 - st;
+                int slot = strip_slot(k, st, NSTEMS);
                 int ex = left ? o_eq + slot * 22 : SCREEN_W - o_eq - slot * 22 - 12;
                 int has = d->track && (d->track->stem_mask >> st & 1);
                 stem_bar(ex, ty, 12, th, has ? d->stem_vol[st] : 0, d->stem_mute[st], lane_col(st), STEM_SHORT[st]);
             }
         } else if (g_set.lay_eq)
-        for (int bnd = 0; bnd < 3; bnd++) {                 /* same HI-MID-LOW order on both sides */
-            int slot = left ? bnd : 2 - bnd;
+        for (int bnd = 0; bnd < 3; bnd++) {                 /* HI-MID-LOW, see strip_slot() */
+            int slot = strip_slot(k, bnd, 3);
             int ex = left ? o_eq + slot * 22 : SCREEN_W - o_eq - slot * 22 - 12;
             eq_bar(ex, ty, 12, th, d->eq[bnd], d->eq_kill[bnd], dc, BL[bnd]);
         }

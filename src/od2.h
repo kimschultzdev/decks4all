@@ -749,6 +749,7 @@ typedef struct {
     int dual_view;         /* reserved for the detailed dual-display submenu */
     int pair_swap;
     char deck_dev[2][256], quad_dev[256];
+    int lay_mirror;        /* Layout: deck B's EQ / stem faders mirror deck A's (HI next to GAIN on both sides) */
 } Settings;
 int settings_row_height(int n);
 #define DVS_ROWS 6
@@ -863,7 +864,7 @@ enum {
 };
 /* stems and layout submenu rows (settings.c) */
 #define NSTEMROWS 3
-#define NLAYOUTROWS 12
+#define NLAYOUTROWS 13
 const char *stem_row_name(int i);
 void        stem_row_value(int i, char *buf, size_t n);
 void        stem_row_change(int i, int dir);

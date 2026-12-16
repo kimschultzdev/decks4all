@@ -386,6 +386,12 @@ letter buttons belong to that deck while its stick is pushed. To place a cue
 exactly: pause, scrub with the stick left / right, then stick up / down + a
 letter. While a stick is pushed the hint bar shows which letter is which cue.
 
+## CONTROLS page
+Every button on one scrolling page, built from your current mapping (every
+layer, so a remapped button shows its new action), plus the sticks and
+BROWSE. Open it with **L3 or R3** (click a stick) in BROWSE, or **Settings >
+Controls**. UP / DOWN scroll, L1 / R1 scroll faster, B closes it.
+
 ## Settings (from BROWSE, press R2)
 A scrolling list: **Skin**, **Colours**, **Waveform colours** and **Background** (see below), frame rate (60 / 30),
 HPF lock frequency (300–1500 Hz, default 600), master gain (manual, -12 to

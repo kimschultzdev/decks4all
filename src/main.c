@@ -792,6 +792,9 @@ static void browser_press(int b) {
     case B_A:     deck_play(&g_eng.deck[!layout_single_deck()]); break;
     case B_START: g_ui.browser = 0; break;
     case B_R2:    g_ui.settings = 1; break;
+    case B_L3: case B_R3:                              /* click a stick: the CONTROLS page */
+        if (!g_held[B_START] && !g_fn_held) { g_ui.controls = 1; g_ui.ctl_scroll = 0; }
+        break;
     case B_L2:
         if (g_lib.n > 0 && g_lib.e[g_ui.sel].kind == LIB_TRACK) editor_open(g_lib.e[g_ui.sel].path, g_cache);
         break;
@@ -1245,6 +1248,18 @@ static int deck_screen_gestures(int b) {  /* 1: the press was a stick gesture */
     return 0;
 }
 
+/* ---- the CONTROLS page -------------------------------------------------------
+ * A read-only list drawn in ui.c (which also clamps the scroll). */
+static void controls_press(int b) {
+    switch (b) {
+    case B_UP:    if (g_ui.ctl_scroll > 0) g_ui.ctl_scroll--; break;
+    case B_DOWN:  g_ui.ctl_scroll++; break;
+    case B_L1: case B_L2: g_ui.ctl_scroll = g_ui.ctl_scroll > 5 ? g_ui.ctl_scroll - 5 : 0; break;
+    case B_R1: case B_R2: g_ui.ctl_scroll += 5; break;
+    case B_A: case B_B: case B_START: case B_L3: case B_R3: g_ui.controls = 0; break;
+    }
+}
+
 static void press(int b) {
     Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
     g_last_input = now_seconds();
@@ -1257,6 +1272,7 @@ static void press(int b) {
     if (b != B_START && b != B_SELECT && g_held[B_START] && g_start_armed) g_start_used = 1;
     if (b == B_SELECT) { if (!g_ui.settings && !g_ed.open && !g_ui.browser) select_gestures(); return; }
     if (g_held[B_SELECT] && b == B_START) { if (g_ui.settings) settings_save(); g_quit = 1; return; }
+    if (g_ui.controls) { controls_press(b); return; }
     if (g_ui.settings) { settings_press(b); return; }
     if (g_ed.open) {
         /* Grid Editor uses the same tap/hold START gesture as the deck. Do not
@@ -1429,7 +1445,7 @@ static void continuous(float dt) {
             if (fabsf(x) < 0.15f && fabsf(y) < 0.15f) g_stick_used[k] = 0;
             else x = y = 0;
         }
-        if (g_ui.settings || g_ed.open) { d->jog = 0; }
+        if (g_ui.settings || g_ed.open || g_ui.controls) { d->jog = 0; }
         else if (g_ui.browser) {
             d->jog = 0;
             if (k == 0 && fabsf(y) > 0.2f && !g_bd.open && g_bd.move < 0) {
@@ -1488,7 +1504,11 @@ static void continuous(float dt) {
         float v = d->vu; d->vu = 0;
         g_ui.vu[k] = fmaxf(v, g_ui.vu[k] * powf(0.05f, dt));
     }
-    if (g_ed.open && !g_ui.settings) {
+    if (g_ui.controls) {                              /* held UP / DOWN scroll the CONTROLS page */
+        for (int b = B_UP; b <= B_DOWN; b++)
+            if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) { g_repeat_at[b] = now; controls_press(b); }
+    }
+    else if (g_ed.open && !g_ui.settings) {
         for (int b = 0; b < B_COUNT && !remote_library_client(); b++) {
             if (g_editor_hot_pending[b] && g_held[b] && !g_editor_hot_deleted[b] && now - g_down_at[b] >= 650) {
                 if (g_ed.cues.mask & (1u << g_editor_hot_slot[b])) {
@@ -1822,6 +1842,8 @@ static void run_cmd(const char *c) {
     else if (IS("dsel")) g_bd.sel = (int)v;
     else if (IS("played")) { for (int i = 0, c = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && c++ == (int)v) library_mark_played(g_lib.e[i].path); }
     else if (IS("setsel")) g_ui.set_sel = (int)v;
+    else if (IS("controls")) { g_ui.controls = (int)v; g_ui.ctl_scroll = 0; }
+    else if (IS("ctlscroll")) g_ui.ctl_scroll = (int)v;
     else if (IS("xcurve")) { g_set.xcurve = (int)v; g_eng.xcurve = (int)v; }
     else if (IS("pq")) { g_set.play_quant = (int)v; g_eng.play_quant = (int)v; }
     else if (IS("outmode")) { g_set.out_mode = (int)v; audio_apply_routing(); }
@@ -2436,7 +2458,10 @@ int main(int argc, char **argv) {
                 break;
             }
             case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
-                if (e.button.button == SDL_BUTTON_RIGHT && e.type == SDL_MOUSEBUTTONDOWN && g_ui.browser && !g_ui.settings && !g_ed.open &&
+                if (g_ui.controls) {                    /* CONTROLS page: a click in the top or bottom bar closes it */
+                    if (e.type == SDL_MOUSEBUTTONDOWN && (e.button.y < 56 || e.button.y > SCREEN_H - 48)) g_ui.controls = 0;
+                    g_last_input = now_seconds();
+                } else if (e.button.button == SDL_BUTTON_RIGHT && e.type == SDL_MOUSEBUTTONDOWN && g_ui.browser && !g_ui.settings && !g_ed.open &&
                     e.button.windowID == SDL_GetWindowID(win)) {
                     browser_click(e.button.x, e.button.y, 3, 1);
                     g_last_input = now_seconds();
@@ -2488,7 +2513,11 @@ int main(int argc, char **argv) {
                     ui_settings_hover(e.motion.y);
                 break;
             case SDL_MOUSEWHEEL:
-                if (g_ui.browser && !g_ui.settings && !g_ed.open && e.wheel.y) {
+                if (g_ui.controls && e.wheel.y) {
+                    g_ui.ctl_scroll -= e.wheel.y * 2;
+                    if (g_ui.ctl_scroll < 0) g_ui.ctl_scroll = 0;     /* ui.c clamps the bottom */
+                    g_last_input = now_seconds();
+                } else if (g_ui.browser && !g_ui.settings && !g_ed.open && e.wheel.y) {
                     if (g_bd.open == BD_KEYS) break;
                     if (g_bd.open) { for (int i = 0; i < 2; i++) dlg_press(e.wheel.y > 0 ? B_UP : B_DOWN); }
                     else if (g_bd.move >= 0) move_by(e.wheel.y > 0 ? -1 : 1);

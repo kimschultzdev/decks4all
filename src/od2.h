@@ -774,6 +774,8 @@ typedef struct {
     Uint32 splash_until;             /* shared three-second startup splash */
     int   tab;                    /* browser tab: 0 FOLDERS 1 FAVORITES 2 PLAYLISTS 3 PREPARE 4 HISTORY */
     char  fav_base[1024];         /* a favorite folder opened from FAVORITES (LEFT there goes back) */
+    int   controls;               /* the CONTROLS page (every button, from the live mapping) is open */
+    int   ctl_scroll;             /* its first visible line */
 } UiState;
 /* browser dialogs (main.c runs them, ui.c draws them) */
 enum { BD_NONE, BD_MENU, BD_PICK, BD_KEYS, BD_CONFIRM, BD_COLS, BD_SORT };
@@ -977,6 +979,7 @@ enum {
     SET_PLAY_QUANT, SET_SYNC_LOCK,
     SET_PLAYED, SET_KEYSRC,
     SET_BPM_RANGE,                     /* the folder on screen (folder_range) */
+    SET_CONTROLS,                      /* opens the CONTROLS page (g_ui.controls); listed after Button mapping */
     NSETTINGS
 };
 /* stems and layout submenu rows (settings.c) */

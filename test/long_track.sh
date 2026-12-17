@@ -86,6 +86,26 @@ grep -q '^acache_window_s = 120$' "$base/data/settings.conf" || fail "window not
 now=$(sed -n 's/.*pcm: now \([0-9]*\) MB.*/\1/p' "$log" | tail -1)
 [ -n "$now" ] && [ "$now" -le 60 ] || fail "decoded audio after lowering the window: ${now:-?} MB (want <= 60)"
 
+# disc play: with 200 MB free the file is too big to hold in RAM; it plays
+# from the disk, jumps join late without a gap, and the browser shows its
+# row in yellow with "large file: disc play only"
+SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data" OD2_MUSIC="$base/music" OD2_LOAD_A="$song" \
+  OD2_MEMAVAIL_MB=200 OD2_WAIT_ANALYSIS=1 OD2_PACE=5 OD2_SECONDS=14 \
+  OD2_SCRIPT="0:A.play,2:A.seek=2000,6:A.seek=3000,10:browser=1,12:shot=$base/disc.png" \
+  build/decks4all.host >"$base/disc.log" 2>&1
+log="$base/disc.log"
+grep -q 'load: long mix windowed: 4200\.0 s, window [0-9:]*, disc play' "$log" || { grep 'load:' "$log"; fail "not disc play with 200 MB free"; }
+grep -q 'test: [0-9]* playing blocks, 0 silent' "$log" || { grep -E 'test:|silent:' "$log" | head; fail "disc play: silent blocks"; }
+[ "$(grep -c 'join: target' "$log")" -eq 2 ] || fail "disc play: jumps did not join"
+ffmpeg -loglevel error -i "$base/disc.png" -f rawvideo -pix_fmt rgb24 -y "$base/disc.rgb"
+python3 - "$base/disc.rgb" <<'PY' || fail "no yellow disc-play rows in the browser"
+import sys
+b = open(sys.argv[1], 'rb').read()
+yellow = sum(1 for i in range(0, len(b), 3) if b[i] > 70 and b[i + 1] > 60 and b[i + 2] < 0.5 * b[i + 1])
+print('yellow pixels', yellow)
+sys.exit(0 if yellow > 10000 else 1)
+PY
+
 # caching off (enough memory on this host): the whole track is decoded into RAM
 printf 'acache_off = 1\n' >>"$base/data/settings.conf"
 run full 3 "0:A.play"

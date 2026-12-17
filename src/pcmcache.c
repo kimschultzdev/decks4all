@@ -171,7 +171,8 @@ PcmCache *pcmcache_start(Track *t, const char *seek_file) {
     if (!c) return NULL;
     c->t = t; c->dec_pos = 0;
     atomic_store(&c->urgent, -1);
-    c->dec = decoder_open_mem(t->file_data, t->file_size, t->path, t->rate);
+    c->dec = t->disc ? decoder_open(t->path, t->rate)                 /* disc play: from the SD card */
+                     : decoder_open_mem(t->file_data, t->file_size, t->path, t->rate);
     if (!c->dec) { free(c); return NULL; }
     if (seek_file) {
         snprintf(c->seek_file, sizeof c->seek_file, "%s", seek_file);

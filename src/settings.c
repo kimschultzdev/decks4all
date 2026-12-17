@@ -472,6 +472,19 @@ void acache_row_change(int i, int dir) {
 
 /* the memory guard: the window in force when memory is short (0 = the setting) */
 static _Atomic int g_acache_trim;
+static _Atomic long long g_acache_file_budget = -1;     /* -1: not known yet (no limit) */
+
+int acache_is_discplay(long long file_bytes, double length_s) {
+    if (g_set.acache_off || length_s <= 0 || length_s <= g_set.acache_window_s) return 0;   /* decoded in full */
+    long long b = atomic_load(&g_acache_file_budget);
+    if (b < 0) {                                        /* before the first tick: from the memory free now */
+        long av = mem_available_mb();
+        if (av < 0) return 0;
+        AcacheSettings st = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+        b = acache_file_budget(av, 0, &st, g_eng.rate ? g_eng.rate : 44100);
+    }
+    return file_bytes > b;
+}
 
 AcacheSettings acache_current(void) {
     AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
@@ -490,6 +503,9 @@ void acache_tick(void) {
     long avail = mem_available_mb();
     int rate = g_eng.rate ? g_eng.rate : 44100;
     AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+    long long heldf = 0;                                 /* files of loaded long tracks count as free for the budget */
+    for (int k = 0; k < 2; k++) { Track *t = g_eng.deck[k].track; if (t && t->windowed && !t->disc) heldf += (long long)t->file_size; }
+    atomic_store(&g_acache_file_budget, avail < 0 ? -1 : acache_file_budget(avail, heldf, &s, rate));
     AcacheBytes d[2]; memset(d, 0, sizeof d);
     long long held = 0; int any = 0;
     for (int k = 0; k < 2; k++) {

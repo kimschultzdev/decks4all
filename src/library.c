@@ -26,6 +26,7 @@ static LibEntry *add(const char *path, const char *rel, int kind) {
     snprintf(e->path, sizeof e->path, "%s", path);
     snprintf(e->rel, sizeof e->rel, "%s", rel);
     e->kind = kind;
+    if (kind == LIB_TRACK) { struct stat st; if (stat(path, &st) == 0) e->fsize = (long long)st.st_size; }
     if (kind == LIB_TRACK) g_lib.ntracks++; else if (kind == LIB_DIR) g_lib.ndirs++;
     return e;
 }

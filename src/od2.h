@@ -617,6 +617,7 @@ typedef struct {
     int    user_grid;             /* grid edited by hand */
     int    kind;                  /* LIB_TRACK, LIB_DIR (a sub-folder), LIB_UP (the parent folder) */
     int    stems;                 /* stems found next to it */
+    long long fsize;              /* file size, bytes (disc play: too big to hold in RAM) */
     int    damaged;               /* 1 would not open or decoded with errors, 0 clean, -1 not checked, -2 being checked */
     char   album[128], genre[64]; /* ID3 TALB / TCON (browser columns) */
     float  lufs;                  /* integrated loudness from the analysis cache, 0 = unknown */
@@ -641,7 +642,7 @@ extern Library g_lib;
  * key index (-1 none, sent as 0xffffffff), dur = seconds, flags = RL_* | played index << 8.
  * All four are sent in network byte order. */
 typedef struct { char title[96], artist[96], rel[256]; int kind; uint32_t bpm100, key, dur, flags; } RemoteLibEntry;
-enum { RL_FAV = 1, RL_STEMS = 2, RL_GRID = 4, RL_DAMAGED = 8, RL_NEW = 16 };
+enum { RL_FAV = 1, RL_STEMS = 2, RL_GRID = 4, RL_DAMAGED = 8, RL_NEW = 16, RL_DISCPLAY = 32 };
 extern Deck remote_decks[3];
 extern unsigned library_revision;
 double remote_seconds(int side);
@@ -1119,7 +1120,10 @@ void        acache_row_change(int i, int dir);
 void        acache_apply(void);        /* settings changed: tell the loaded tracks' caches */
 int         acache_max_window(void);   /* largest window (s) the memory allows now */
 AcacheSettings acache_current(void);
-void        acache_tick(void);         /* main loop: fit the windows into memory (every 2 s, and when tracks change) */   /* the settings in force (the window may be trimmed, see acache_trim) */
+void        acache_tick(void);
+/* a long track whose file is larger than a deck may hold in RAM plays from the
+ * SD card ("disc play"; budget from the last acache_tick) */
+int         acache_is_discplay(long long file_bytes, double length_s);         /* main loop: fit the windows into memory (every 2 s, and when tracks change) */   /* the settings in force (the window may be trimmed, see acache_trim) */
 /* what Settings > Audio cache shows below its rows */
 typedef struct {
     AcacheBytes need;          /* one deck, worst case */

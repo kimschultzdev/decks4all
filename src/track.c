@@ -459,11 +459,11 @@ int track_read_sync(Track *t, int64_t f, int16_t *out, int n) {
         memcpy(out, c, (size_t)n * 2 * sizeof *out);
         return n;
     }
-    if (!t->windowed || !t->file_data || n > SYNC_FRAMES) return 0;
+    if (!t->windowed || (!t->file_data && !t->disc) || n > SYNC_FRAMES) return 0;
     SyncRd *r = t->sync_rd;
     if (!r) {
         if (!(r = calloc(1, sizeof *r))) return 0;
-        r->d = decoder_open_mem(t->file_data, t->file_size, t->path, t->rate);
+        r->d = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(t->file_data, t->file_size, t->path, t->rate);
         if (!r->d) { free(r); return 0; }
         t->sync_rd = r;
     }
@@ -642,9 +642,12 @@ static unsigned char *read_file(const char *path, size_t *size) {
  * the audio. Returns 0 when it took the track, -1 to decode it the usual way. */
 static int load_windowed(Track *t, int cached, double t0) {
     size_t size = 0;
-    unsigned char *data = read_file(t->path, &size);
-    if (!data) return -1;
-    Decoder *d = decoder_open_mem(data, size, t->path, t->rate);
+    unsigned char *data = NULL;
+    struct stat st;
+    long long fbytes = stat(t->path, &st) == 0 ? (long long)st.st_size : 0;
+    if (acache_is_discplay(fbytes, t->cached_dur > 0 ? t->cached_dur : 1e9)) t->disc = 1;   /* too big for RAM: from the SD card */
+    else if (!(data = read_file(t->path, &size))) return -1;
+    Decoder *d = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate);
     int64_t len = d ? decoder_length(d) : -1;
     if (d) decoder_close(d);
     if (len <= 0) { free(data); return -1; }
@@ -657,8 +660,10 @@ static int load_windowed(Track *t, int cached, double t0) {
     engine_lock(); t->cache = pcmcache_start(t, sf); engine_unlock();
     if (!t->cache) { od2_log("load: %s -- cannot start its cache", t->title); atomic_store(&t->decode_state, -1); return 0; }
     AcacheSettings s = acache_current();
-    od2_log("load: %s windowed: %.1f s, window %d:%02d, file %.1f MB in RAM", t->title, (double)len / t->rate,
-            s.window_s / 60, s.window_s % 60, size / 1e6);
+    if (t->disc) od2_log("load: %s windowed: %.1f s, window %d:%02d, disc play (%.1f MB file)", t->title, (double)len / t->rate,
+                         s.window_s / 60, s.window_s % 60, fbytes / 1e6);
+    else od2_log("load: %s windowed: %.1f s, window %d:%02d, file %.1f MB in RAM", t->title, (double)len / t->rate,
+                 s.window_s / 60, s.window_s % 60, size / 1e6);
     /* ready once the cue region is there (a few hundred ms) */
     for (int i = 0; i < 500 && !atomic_load(&t->cancel); i++) {
         int64_t cue = (int64_t)(t->default_cue * t->rate);
@@ -671,14 +676,14 @@ static int load_windowed(Track *t, int cached, double t0) {
      * because this format needs long pre-roll after a seek */
     char lf[1200]; lowres_file(g_cache_dir, t->path, lf, sizeof lf);
     int want_lr = g_set.acache_lowres == ACACHE_LOWRES_ALL || (g_set.acache_lowres == ACACHE_LOWRES_DISC && t->disc);
-    { Decoder *cd = decoder_open_mem(data, size, t->path, t->rate); if (cd) { want_lr |= decoder_caps(cd).needs_lowres; decoder_close(cd); } }
+    { Decoder *cd = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate); if (cd) { want_lr |= decoder_caps(cd).needs_lowres; decoder_close(cd); } }
     Lowres *lr = want_lr ? lowres_load(lf, t->rate) : NULL;
     if (lr) { engine_lock(); t->lowres = lr; engine_unlock(); want_lr = 0; }
     if (cached && !want_lr) return 0;
     atomic_store(&t->lowres_busy, want_lr);
     /* one pass over the whole track, nothing kept: the analysis (when not
      * cached) and the low-res backup audio (when wanted and not made yet) */
-    Decoder *ad = decoder_open_mem(data, size, t->path, t->rate);
+    Decoder *ad = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate);
     if (!ad) { atomic_store(&t->lowres_busy, 0); return 0; }
     Analyzer *an = cached ? NULL : analyzer_new(t->rate, t);
     LowresEnc *le = want_lr ? lowres_enc_new(t->rate) : NULL;

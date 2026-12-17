@@ -2415,7 +2415,7 @@ static void icon_up(int x, int y, float s, Col c) {
 /* one row, from the library or the host's (remote) library */
 typedef struct {
     const char *title, *artist, *album, *genre, *rel, *path;
-    int kind, analysed, pending, played, loaded, fav, stems, grid, damaged, special;
+    int kind, analysed, pending, played, loaded, fav, stems, grid, damaged, discplay, special;
     double bpm, dur; float lufs; char key[48];
 } BRow;
 enum { SP_NONE, SP_NEW, SP_PREP, SP_HIST, SP_LIST, SP_XML };
@@ -2428,7 +2428,7 @@ static void brow_get(int remote, int i, BRow *r) {
         r->kind = e->kind; r->bpm = e->bpm100 / 100.0; r->analysed = e->bpm100 > 0; r->dur = e->dur;
         if (e->kind == LIB_TRACK && e->key != 0xffffffffu) key_label("", (int)e->key, r->key, sizeof r->key);
         r->fav = !!(e->flags & RL_FAV); r->stems = !!(e->flags & RL_STEMS); r->grid = !!(e->flags & RL_GRID);
-        r->damaged = !!(e->flags & RL_DAMAGED); r->played = (int)(e->flags >> 8);
+        r->damaged = !!(e->flags & RL_DAMAGED); r->discplay = !!(e->flags & RL_DISCPLAY); r->played = (int)(e->flags >> 8);
         return;
     }
     const LibEntry *e = &g_lib.e[i];
@@ -2438,6 +2438,7 @@ static void brow_get(int remote, int i, BRow *r) {
         r->analysed = e->state == 1; r->pending = e->state == 0 || e->state == 2; r->bpm = e->bpm; r->dur = e->duration;
         key_label(e->key, e->key_det, r->key, sizeof r->key);
         r->played = library_played(e->path); r->stems = e->stems; r->grid = e->user_grid; r->damaged = e->damaged > 0; r->lufs = e->lufs;
+        r->discplay = !r->damaged && acache_is_discplay(e->fsize, e->duration);
         for (int k = 0; k < 2; k++) if (g_eng.deck[k].track && !strcmp(g_eng.deck[k].track->path, e->path)) r->loaded |= 1 << k;
         r->fav = fav_is(e->path);
     } else if (e->kind == LIB_DIR) {
@@ -2789,6 +2790,10 @@ static void draw_browser(void) {
             static const Col RED_ = { 210, 40, 40, 255 };
             if (sel) { cola(RED_, 120); fill(x0 + 4, y, W - x0 - 12, rh - 2); }
             else { col(mixc(BG, RED_, lum(BG) > 0.55f ? 0.35f : 0.45f)); fill(x0, y, W - x0 - 8, rh - 2); }
+        } else if (e.kind == LIB_TRACK && e.discplay) {        /* too big for RAM: plays from the SD card */
+            static const Col YEL_ = { 220, 190, 40, 255 };
+            if (sel) { cola(YEL_, 120); fill(x0 + 4, y, W - x0 - 12, rh - 2); }
+            else { col(mixc(BG, YEL_, lum(BG) > 0.55f ? 0.35f : 0.45f)); fill(x0, y, W - x0 - 8, rh - 2); }
         }
         if (i == g_bd.move) { col(LOOPC); frame(x0, y, W - x0 - 8, rh - 2); frame(x0 + 1, y + 1, W - x0 - 10, rh - 4); }
         hit(x0, y, W - x0 - 8, rh, HIT_ROW, i);
@@ -2834,6 +2839,7 @@ static void draw_browser(void) {
                     if (e.stems) { text(F_BOLD, 13, tx, ty + 3, LOOPC, "STEMS"); tx += text_w(F_BOLD, 13, "STEMS") + 8; }
                     if (e.grid) { text(F_BOLD, 13, tx, ty + 3, HPFC, "GRID"); tx += text_w(F_BOLD, 13, "GRID") + 8; }
                     if (e.damaged) text(F_BOLD, 13, tx, ty + 3, TEXT, "DAMAGED");
+                    else if (e.discplay) text(F_BOLD, 13, tx, ty + 3, TEXT, "large file: disc play only");
                     break;
                 }
                 }
@@ -2888,6 +2894,7 @@ static void draw_browser(void) {
         if (bc & BC_TAGS) {
             float gx = lx < W - rb - 2 ? lx : W - rb - 2;
             if (e.damaged) { text_r(F_BOLD, 13, gx, y + 31 * s, TEXT, "DAMAGED"); gx -= text_w(F_BOLD, 13, "DAMAGED") + 8; }
+            else if (e.discplay) { text_r(F_BOLD, 13, gx, y + 31 * s, TEXT, "large file: disc play only"); gx -= text_w(F_BOLD, 13, "large file: disc play only") + 8; }
             if (e.grid) { text_r(F_BOLD, 13, gx, y + 31 * s, HPFC, "GRID"); gx -= text_w(F_BOLD, 13, "GRID") + 8; }
             if (e.stems) text_r(F_BOLD, 13, gx, y + 31 * s, LOOPC, "STEMS");
         }

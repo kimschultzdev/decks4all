@@ -465,6 +465,8 @@ int track_read_sync(Track *t, int64_t f, int16_t *out, int n) {
         if (!(r = calloc(1, sizeof *r))) return 0;
         r->d = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(t->file_data, t->file_size, t->path, t->rate);
         if (!r->d) { free(r); return 0; }
+        char sf[1200]; seek_file(g_cache_dir, t->path, sf, sizeof sf);
+        decoder_seek_table_load(r->d, sf);              /* MP3: the cache thread's table, not a second scan here */
         t->sync_rd = r;
     }
     if (f < r->at || f + n > r->at + r->n) {           /* refill 1 s from f */
@@ -649,6 +651,7 @@ static int load_windowed(Track *t, int cached, double t0) {
     if (acache_is_discplay(fbytes, t->cached_dur > 0 ? t->cached_dur : 1e9)) t->disc = 1;   /* too big for RAM: from the SD card */
     else if (!(data = read_file(t->path, &size))) t->disc = 1;   /* cannot hold it in RAM: from the SD card */
     Decoder *d = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate);
+    if (d) decoder_set_cancel(d, &t->cancel);          /* MP3 without a length header: a scan, stopped by an unload */
     int64_t len = d ? decoder_length(d) : -1;
     if (d) decoder_close(d);
     if (len <= 0) { free(data); t->disc = 0; return -1; }

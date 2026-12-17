@@ -36,6 +36,10 @@ struct Decoder {
     uint64_t native;               /* frames read from the file */
     drmp3_seek_point *seek;        /* MP3 seek table (built on the first seek or loaded) */
     drmp3_uint32 nseek;
+    _Atomic int *cancel;           /* set: the MP3 reader reports the end at once (decoder_set_cancel) */
+    drmp3_read_proc mp3_read;      /* dr_mp3's own reader and its data, wrapped while cancel is set */
+    drmp3_seek_proc mp3_seekp;
+    void   *mp3_user;
     int64_t  length;               /* output frames, 0 = not asked yet, -1 unknown */
 };
 
@@ -171,6 +175,27 @@ int decoder_read(Decoder *d, int16_t *out, int max) {
 }
 
 /* native frame count, -1 unknown */
+static int cancelled(const Decoder *d) { return d->cancel && atomic_load(d->cancel); }
+
+/* MP3: dr_mp3 reads through these while a stop flag is attached, so a scan
+ * of the whole file (frame count, seek table) ends at the next read */
+static size_t mp3_read_cb(void *u, void *out, size_t n) {
+    Decoder *d = u;
+    return cancelled(d) ? 0 : d->mp3_read(d->mp3_user, out, n);
+}
+static drmp3_bool32 mp3_seek_cb(void *u, int off, drmp3_seek_origin o) {
+    Decoder *d = u;
+    return d->mp3_seekp(d->mp3_user, off, o);
+}
+
+void decoder_set_cancel(Decoder *d, _Atomic int *flag) {
+    if (!d) return;
+    d->cancel = flag;
+    if (d->type != DEC_MP3 || d->mp3_read) return;
+    d->mp3_read = d->mp3.onRead; d->mp3_seekp = d->mp3.onSeek; d->mp3_user = d->mp3.pUserData;
+    d->mp3.onRead = mp3_read_cb; d->mp3.onSeek = mp3_seek_cb; d->mp3.pUserData = d;
+}
+
 static int64_t native_length(Decoder *d) {
     switch (d->type) {
     case DEC_MP3:  return (int64_t)drmp3_get_pcm_frame_count(&d->mp3);
@@ -184,6 +209,7 @@ static int64_t native_length(Decoder *d) {
 int64_t decoder_length(Decoder *d) {
     if (d->length) return d->length;
     int64_t n = native_length(d);
+    if (cancelled(d)) return -1;                   /* stopped half way: not known (and not kept) */
     if (n < 0) return d->length = -1;
     if (d->in_rate == d->out_rate) return d->length = n;
     /* the resampler makes output frames while floor(k * in / out) < n */
@@ -193,10 +219,12 @@ int64_t decoder_length(Decoder *d) {
 static int mp3_seek_table(Decoder *d) {
     if (d->seek) return 0;
     int64_t n = (int64_t)drmp3_get_pcm_frame_count(&d->mp3);
+    if (cancelled(d)) return -1;
     drmp3_uint32 want = (drmp3_uint32)(n / (d->in_rate / MP3_SEEK_PER_SECOND) + 2);
     drmp3_seek_point *p = malloc(sizeof *p * want);
     if (!p) return -1;
-    if (!drmp3_calculate_seek_points(&d->mp3, &want, p) || !drmp3_bind_seek_table(&d->mp3, want, p)) { free(p); return -1; }
+    if (!drmp3_calculate_seek_points(&d->mp3, &want, p) || cancelled(d) ||   /* a stopped scan leaves half a table */
+        !drmp3_bind_seek_table(&d->mp3, want, p)) { free(p); return -1; }
     d->seek = p; d->nseek = want;
     return 0;
 }
@@ -265,7 +293,9 @@ int decoder_seek_table_load(Decoder *d, const char *file) {
 void decoder_close(Decoder *d) {
     if (!d) return;
     switch (d->type) {
-    case DEC_MP3:  drmp3_uninit(&d->mp3); break;
+    case DEC_MP3:
+        if (d->mp3_read) { d->mp3.onRead = d->mp3_read; d->mp3.onSeek = d->mp3_seekp; d->mp3.pUserData = d->mp3_user; }   /* uninit closes its own file */
+        drmp3_uninit(&d->mp3); break;
     case DEC_FLAC: drflac_close(d->flac); break;
     case DEC_WAV:  drwav_uninit(&d->wav); break;
     case DEC_M4A:  m4a_close(d->m4a); break;

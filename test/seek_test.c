@@ -103,6 +103,20 @@ int main(int argc, char **argv) {
         DecoderCaps c = decoder_caps(s);
         assert(c.seekable);
 
+        /* MP3: a stop request ends the seek table scan at once: the seek
+         * fails, nothing is saved, and once the flag is clear the table is
+         * built in full (no half table left behind) */
+        if (strstr(path, ".mp3")) {
+            _Atomic int stop = 1;
+            Decoder *c3 = decoder_open_mem(data, size, path, rate); assert(c3);
+            decoder_set_cancel(c3, &stop);
+            char cf[1100]; snprintf(cf, sizeof cf, "%s.cancel.seek", path);
+            if (decoder_seek(c3, total / 2) == 0) { fprintf(stderr, "%s: seek with a stop request did not fail\n", path); exit(1); }
+            if (decoder_seek_table_save(c3, cf) == 0 || fopen(cf, "rb")) { fprintf(stderr, "%s: seek table saved although stopped\n", path); exit(1); }
+            stop = 0;
+            for (int i = 0; i < 10; i++) check(c3, lin, total, path, (int64_t)((double)rand() / RAND_MAX * (total - 1)), buf);
+            decoder_close(c3);
+        }
         /* MP3: a saved seek table gives the same results in a fresh decoder */
         if (strstr(path, ".mp3")) {
             char tf[1100]; snprintf(tf, sizeof tf, "%s.seek", path);

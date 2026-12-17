@@ -281,6 +281,9 @@ DecoderCaps decoder_caps(const Decoder *d);
  * need none and return 0. 0 on success. */
 int      decoder_seek_table_save(Decoder *d, const char *file);
 int      decoder_seek_table_load(Decoder *d, const char *file);
+/* while *flag is set, a scan of the whole file (MP3 frame count and seek
+ * table) stops at once and the seek fails; nothing half-built is kept */
+void     decoder_set_cancel(Decoder *d, _Atomic int *flag);
 /* Reads up to max frames of stereo int16 at out_rate. Returns frames read,
  * 0 at end, -1 on error. */
 int      decoder_read(Decoder *d, int16_t *out, int max);

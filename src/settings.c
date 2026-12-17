@@ -208,7 +208,7 @@ void settings_change(int i, int dir) {
 void settings_load(const char *data_dir) {
     snprintf(g_path, sizeof g_path, "%s/settings.conf", data_dir);
     g_set.bcols = BC_DEFAULT;
-    g_set.acache_pre_s = 5; g_set.acache_window_s = 15 * 60; g_set.acache_lowres = ACACHE_LOWRES_DISC; g_set.acache_lowres_bg = 1;
+    g_set.acache_pre_s = 5; g_set.acache_window_s = 5 * 60;  g_set.acache_lowres = ACACHE_LOWRES_DISC; g_set.acache_lowres_bg = 1;
     const char *e = getenv("OD2_FPS");
     if (e && *e) g_set.fps = atoi(e) >= 45 ? 60 : 30;
     FILE *f = fopen(g_path, "r");

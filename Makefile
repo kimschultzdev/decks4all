@@ -21,7 +21,7 @@
 VERSION = 1.5.7
 SRC = src/main.c src/engine.c src/track.c src/decoder.c src/analysis.c src/library.c src/ui.c \
       src/settings.c src/fx.c src/editor.c src/mapping.c src/fonts.c src/third.c src/plat.c src/key.c \
-      src/stems.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
+      src/stems.c src/lowres.c src/acache.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
       src/m4a.c $(wildcard third_party/faad2/libfaad/*.c) \
       third_party/alac/alac_dec.c third_party/alac/ag_dec.c third_party/alac/dp_dec.c \
       third_party/alac/matrix_dec.c third_party/alac/ALACBitUtilities.c \
@@ -204,7 +204,7 @@ android-tools:
 	sh platform/android/prepare.sh
 android:
 	sh platform/android/package.sh
-checks: host tempo-test lowres-test
+checks: host tempo-test lowres-test acache-test
 	sh test/touch.sh
 	sh test/split_deck.sh
 	sh test/player_test.sh
@@ -216,6 +216,13 @@ checks: host tempo-test lowres-test
 	sh test/mixer_mode.sh
 	sh test/seek_test.sh
 	sh test/cache_long.sh
+
+.PHONY: acache-test
+acache-test: build/acache_test
+	./build/acache_test
+build/acache_test: test/acache_test.c src/acache.c src/acache.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/acache_test.c src/acache.c -lm
 
 .PHONY: lowres-test
 lowres-test: build/lowres_test

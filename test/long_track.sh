@@ -4,6 +4,7 @@
 # playhead forwards, through a loop longer than the window and in reverse,
 # without a single silent block, and its analysis is cached.
 set -eu
+export LC_ALL=C          # awk reads decimal points
 base=$(mktemp -d build/long-track.XXXXXX)
 mkdir "$base/music" "$base/data"
 song="$base/music/long mix.mp3"
@@ -35,9 +36,28 @@ grep -qE 't=2[23][0-9]\.0  A +(2[0-9]|[3-9][0-9]|1[0-9][0-9])\.[0-9]+s' "$log" |
 a=$(sed -n 's/.*t=250\.0  A *\([0-9.]*\)s.*/\1/p' "$log"); b=$(sed -n 's/.*t=270\.0  A *\([0-9.]*\)s.*/\1/p' "$log")
 awk -v a="$a" -v b="$b" 'BEGIN { exit !(b < a - 15) }' || fail "reverse did not go backwards ($a -> $b)"
 
+# Jumps to positions that are not decoded: the deck keeps playing and lands
+# late at target + elapsed time (late join), never silent. Two jumps in one
+# block: the last wins. A hot cue is pre-decoded: no join. Jumps past the
+# end clamp; PLAY right after a jump on a stopped deck waits for the audio.
+# A second long file keeps the library busy: it pauses during the jumps.
+ln "$song" "$base/music/long mix copy.mp3"
+run jumps 40 "0:A.play,2:A.seek=2000,6:A.seek=3500,6:A.seek=500,10:A.seek=1200,12:A.hc=1,14:A.seek=3000,18:A.hc=1,22:A.seek=4195,29:A.seek=4100,29.5:A.seek=5000,31:A.seek=100,31:A.play"
+log="$base/jumps.log"
+grep -q 'test: [0-9]* playing blocks, 0 silent' "$log" || { grep -E 'test:|silent:' "$log" | head; fail "silent blocks around jumps"; }
+targets=$(sed -n 's/.*join: target \([0-9]*\)\.[0-9]* s landed.*/\1/p' "$log" | tr '\n' ' ')
+[ "$targets" = "2000 500 1200 3000 4195 " ] || fail "late joins at [$targets], want [2000 500 1200 3000 4195 ]"
+# each landed at target + its lateness (within one block, 12 ms)
+sed -n 's/.*join: target \([0-9.]*\) s landed at \([0-9.]*\) s, \([0-9.]*\) ms late.*/\1 \2 \3/p' "$log" |
+  awk '{ d = ($2 - $1) - $3 / 1000; if (d < -0.012 || d > 0.012) { print "join off by " d " s"; bad = 1 } } END { exit bad }' || fail "late join not at target + elapsed"
+grep -q 'library: paused for a jump' "$log" || fail "library did not pause for the jumps"
+grep -qE 't= 28\.0  A 4200\.00s [0-9.]+ BPM {6}' "$log" || { grep -E 't= 2[78]\.0' "$log"; fail "did not stop at the end"; }
+grep -qE 't= 30\.0  A 4200\.00s' "$log" || { grep -E 't= (29|30)\.0' "$log"; fail "a jump past the end did not clamp"; }
+grep -qE 't= 34\.0  A +10[1-3]\.[0-9]+s [0-9.]+ BPM PLAY' "$log" || { grep -E 't= 3[2-4]\.0' "$log"; fail "PLAY after a jump on a stopped deck"; }
+
 # cached: a restart takes the analysis from the cache (deck and library)
 run again 1 ""
-grep -q '1 tracks (1 already analysed)' "$base/again.log" || { grep 'library:' "$base/again.log"; fail "analysis not cached"; }
+grep -qE "2 tracks \([12] already analysed\)" "$base/again.log" || { grep 'library:' "$base/again.log"; fail "analysis not cached"; }
 if grep -q 'analysis: long mix' "$base/again.log"; then fail "deck analysed again"; fi
 echo "long_track: ok (peak $peak MB)"
 rm -rf "$base"

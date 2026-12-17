@@ -175,8 +175,19 @@ void library_set_grid(const char *path, double bpm, int user_grid) {
 
 /* Decode a track to the end only to see whether it is damaged (tracks that
  * were analysed before the check existed). Yields to loading decks. */
+/* wait while a deck loads or a jump on a long track waits for audio */
+static void yield_to_decks(void) {
+    int told = 0;
+    while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_urgent) > 0) && !atomic_load(&g_lib.stop)) {
+        if (atomic_load(&g_urgent) > 0) {
+            if (!told) { od2_log("library: paused for a jump"); told = 1; }
+            SDL_Delay(5);
+        } else SDL_Delay(100);
+    }
+}
+
 static void check_only(const char *path) {
-    while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(200);
+    while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_urgent) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(atomic_load(&g_urgent) > 0 ? 5 : 200);
     if (atomic_load(&g_lib.stop)) return;
     Decoder *dec = decoder_open(path, g_lib.rate);
     if (!dec) { library_set_damaged(path, 1); return; }
@@ -184,7 +195,7 @@ static void check_only(const char *path) {
     int aborted = 0;
     while (decoder_read(dec, buf, 4096) > 0) {
         if (atomic_load(&g_lib.stop)) { aborted = 1; break; }
-        while (atomic_load(&g_loaders) > 0 && !atomic_load(&g_lib.stop)) SDL_Delay(100);
+        yield_to_decks();
     }
     if (!aborted) library_set_damaged(path, decoder_damaged(dec));
     decoder_close(dec);
@@ -213,7 +224,7 @@ static int worker(void *p) {
         SDL_UnlockMutex(g_lib.mu);
         if (!found) break;
         if (found == 2) { check_only(path); continue; }
-        while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(200);
+        while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_urgent) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(atomic_load(&g_urgent) > 0 ? 5 : 200);
         if (atomic_load(&g_lib.stop)) break;
         double t0 = now_seconds();
         AnalysisResult r; memset(&r, 0, sizeof r);
@@ -226,7 +237,7 @@ static int worker(void *p) {
             analyzer_feed(an, buf, n);
             if (atomic_load(&g_lib.stop)) { aborted = 1; break; }
             /* yield to a deck that started loading */
-            while (atomic_load(&g_loaders) > 0 && !atomic_load(&g_lib.stop)) SDL_Delay(100);
+            yield_to_decks();
         }
         if (!aborted) library_set_damaged(path, decoder_damaged(dec));
         decoder_close(dec);

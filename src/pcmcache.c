@@ -36,6 +36,8 @@ struct PcmCache {
     int            nret;
 };
 
+_Atomic int g_urgent;
+
 static void retire(PcmCache *c, int ci) {
     for (int i = 0; i < c->nret; i++) if (c->ret[i].ci == ci) return;
     if (c->nret == MAX_RETIRE) return;                 /* keep it for now; tried again next round */
@@ -112,7 +114,8 @@ static int next_work(PcmCache *c, const AcacheRegion *r, int n, int64_t ph, int 
         int k = (int)(u >> CHUNK_SHIFT);
         if (need(t, k, u, u + 3 * (int64_t)t->rate, a, b, lo, hi)) { *ci = k; return 1; }
         if (need(t, k + 1, u, u + 3 * (int64_t)t->rate, a, b, lo, hi)) { *ci = k + 1; return 1; }
-        atomic_store(&c->urgent, -1);
+        int64_t was = u;                                /* 3 s there: the library may go on */
+        if (atomic_compare_exchange_strong(&c->urgent, &was, -1)) atomic_fetch_sub(&g_urgent, 1);
     }
     for (int i = 0; i < n; i++) {
         int first = (int)(r[i].from >> CHUNK_SHIFT), last = (int)((r[i].to - 1) >> CHUNK_SHIFT);
@@ -144,6 +147,10 @@ static int cache_main(void *p) {
         int64_t len = t->total_frames;
         AcacheRegion r[MAX_REGIONS];
         int n = acache_regions(h.playhead, h.slip, h.points, h.npoints, h.loop_in, h.loop_out, &s, t->rate, len, r, MAX_REGIONS);
+        int64_t u = atomic_load(&c->urgent);
+        if (u >= 0 && n < MAX_REGIONS) {                /* an urgent request is never evicted while it is filled */
+            r[n].from = u; r[n].to = u + 3 * (int64_t)t->rate < len ? u + 3 * (int64_t)t->rate : len; r[n].prio = 0; n++;
+        }
         /* drop what no region needs (first published empty, freed later) */
         int ne = acache_evict_order((const int16_t *const *)t->chunk, (int)((len >> CHUNK_SHIFT) + 1), r, n, h.playhead, ev);
         for (int i = 0; i < ne; i++) {
@@ -179,10 +186,14 @@ void pcmcache_stop(PcmCache *c) {
     if (!c) return;
     atomic_store(&c->stop, 1);
     SDL_WaitThread(c->th, NULL);
+    if (atomic_exchange(&c->urgent, -1) >= 0) atomic_fetch_sub(&g_urgent, 1);
     c->nret = 0;                                        /* the track frees every chunk it still has */
     decoder_close(c->dec);
     free(c);
 }
 
-void pcmcache_urgent(PcmCache *c, int64_t frame) { if (c) atomic_store(&c->urgent, frame < 0 ? 0 : frame); }
+void pcmcache_urgent(PcmCache *c, int64_t frame) {
+    if (!c) return;
+    if (atomic_exchange(&c->urgent, frame < 0 ? 0 : frame) < 0) atomic_fetch_add(&g_urgent, 1);
+}
 int  pcmcache_ready_at(const PcmCache *c, int64_t frame) { return c && track_has(c->t, frame); }

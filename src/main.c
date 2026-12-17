@@ -2100,6 +2100,12 @@ static int run_test(void) {
         }
         float pk = 0;
         for (int i = 0; i < 1024; i++) { float v = buf[i]; if (fabsf(v) > pk) pk = fabsf(v); s16[i] = (int16_t)lrintf(v * 32767); }
+        for (int k = 0; k < 2; k++) {                   /* late joins on long tracks */
+            static int seen[2];
+            Deck *d = &g_eng.deck[k];
+            int jn = atomic_load(&d->join_n);
+            if (jn != seen[k]) { seen[k] = jn; od2_log("join: target %.3f s landed at %.3f s, %.1f ms late", d->join_log_target, d->join_log_pos, d->join_log_late_ms); }
+        }
         if (g_eng.deck[0].playing || g_eng.deck[1].playing) {
             playing_blocks++;
             if (pk < 1e-4f && ++silent_blocks <= 20)          /* where: the first ones are logged */

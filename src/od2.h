@@ -191,6 +191,7 @@ PcmCache *pcmcache_start(Track *t, const char *seek_file);
 void      pcmcache_stop(PcmCache *c);
 void      pcmcache_urgent(PcmCache *c, int64_t frame);      /* decode from frame first (a jump) */
 int       pcmcache_ready_at(const PcmCache *c, int64_t frame);
+extern _Atomic int g_urgent;            /* jumps waiting for audio: the library analysis pauses */
 /* stereo frames [f, f+n) for code outside the audio thread that needs them
  * now (the grid editor): from the chunks when decoded, else decoded on the
  * spot (windowed tracks). UI thread only. Returns frames read. */
@@ -429,6 +430,15 @@ typedef struct Deck {
     int     ws_active;
     float   vu;                   /* peak since the UI last read it */
     float   declick;              /* short fade after a jump */
+    /* late join (long tracks): a jump to audio that is not decoded yet keeps
+     * the old position playing and lands at join_target + the time since
+     * join_t0 once it is decoded -- no gap, beat phase kept */
+    int     join_pending;
+    double  join_target;          /* frames */
+    int64_t join_t0;              /* g_eng.clock at the jump */
+    int     play_latch;           /* PLAY pressed before the position was decoded */
+    _Atomic int join_n;           /* landings so far (the log reads the last one) */
+    double  join_log_target, join_log_pos, join_log_late_ms;
     double  cur_speed;            /* source frames per output frame, 0 when still */
 
     FxSlot  fx[2];                /* 0 stick up, 1 stick down */
@@ -529,6 +539,7 @@ typedef struct Engine {
     /* UI clock: deck ui_pos/ui_speed valid at ui_time (seconds) */
     _Atomic unsigned ui_seq;
     double  ui_time;
+    int64_t clock;                /* output frames rendered (audio thread) */
 } Engine;
 
 extern Engine g_eng;

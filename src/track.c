@@ -16,6 +16,7 @@
  * is_audio_file() (here; the browser uses it). Bump CACHE_VER only when the analysis itself
  * changes: every library is analysed again after that. */
 #define _GNU_SOURCE
+#include "tmpname.h"
 #include "od2.h"
 #include "m4a.h"
 #include <ctype.h>
@@ -405,7 +406,7 @@ int cache_load_raw(const char *dir, const char *path, AnalysisResult *r) {
 void cache_save(const char *dir, const char *path, const AnalysisResult *r) {
     char fn[1200], tmp[1300];
     cache_file(dir, path, fn, sizeof fn);
-    snprintf(tmp, sizeof tmp, "%s.tmp", fn);
+    tmp_name(fn, tmp, sizeof tmp);                     /* a deck and the library may save it at once */
     FILE *f = fopen(tmp, "wb");
     if (!f) return;
     CacheHdr h; memset(&h, 0, sizeof h);
@@ -648,7 +649,7 @@ static int load_windowed(Track *t, int cached, double t0) {
     unsigned char *data = NULL;
     struct stat st;
     long long fbytes = stat(t->path, &st) == 0 ? (long long)st.st_size : 0;
-    if (acache_is_discplay(fbytes, t->cached_dur > 0 ? t->cached_dur : 1e9)) t->disc = 1;   /* too big for RAM: from the SD card */
+    if (acache_file_too_big(fbytes)) t->disc = 1;         /* windowed already (caching off may have fallen back here) */
     else if (!(data = read_file(t->path, &size))) t->disc = 1;   /* cannot hold it in RAM: from the SD card */
     Decoder *d = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate);
     if (d) decoder_set_cancel(d, &t->cancel);          /* MP3 without a length header: a scan, stopped by an unload */

@@ -1,6 +1,7 @@
 /* decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
  * SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE */
 /* Low-res backup audio: see lowres.h. */
+#include "tmpname.h"
 #include "lowres.h"
 #include <math.h>
 #include <stdio.h>
@@ -140,7 +141,7 @@ int lowres_enc_finish(LowresEnc *e, const char *file) {
     produce(e, 1);
     int64_t total = e->out_n;
     while (e->k) put_sample(e, 0.f), e->out_n--;          /* pad the last block (not counted) */
-    char tmp[1200]; snprintf(tmp, sizeof tmp, "%s.tmp", file);
+    char tmp[1200]; tmp_name(file, tmp, sizeof tmp);
     FILE *f = fopen(tmp, "wb");
     int ok = f != NULL;
     if (ok) {

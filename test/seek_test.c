@@ -13,6 +13,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define SPAN 8192
 
@@ -120,7 +122,11 @@ int main(int argc, char **argv) {
         /* MP3: a saved seek table gives the same results in a fresh decoder */
         if (strstr(path, ".mp3")) {
             char tf[1100]; snprintf(tf, sizeof tf, "%s.seek", path);
-            assert(decoder_seek_table_save(s, tf) == 0);
+            char shared[1200]; snprintf(shared, sizeof shared, "%s.tmp", tf);
+            assert(mkdir(shared, 0755) == 0);             /* in the way under the old shared temporary name */
+            int sv = decoder_seek_table_save(s, tf);
+            rmdir(shared);
+            if (sv) { fprintf(stderr, "%s: seek table save blocked by another writer's %s\n", path, shared); exit(1); }
             Decoder *s2 = decoder_open_mem(data, size, path, rate); assert(s2);
             assert(decoder_seek_table_load(s2, tf) == 0);
             for (int i = 0; i < 20; i++) check(s2, lin, total, path, (int64_t)((double)rand() / RAND_MAX * (total - 1)), buf);

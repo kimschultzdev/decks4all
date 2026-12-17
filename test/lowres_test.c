@@ -3,17 +3,26 @@
 /* Low-res backup audio (src/lowres.c): size, random access equal to a
  * sequential read, quality of the low band, and time alignment. */
 #include "../src/lowres.h"
+#include "../src/tmpname.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define RATE 44100
 #define SECS 60
 
 int main(int argc, char **argv) {
     const char *file = argc > 1 ? argv[1] : "build/lowres_test.od2l";
+    {   /* two writers of the same file never share a temporary file */
+        char a[300], b[300];
+        tmp_name(file, a, sizeof a); tmp_name(file, b, sizeof b);
+        assert(strcmp(a, b) != 0);
+        assert(strlen(a) > 4 && !strcmp(a + strlen(a) - 4, ".tmp"));
+    }
     int n = RATE * SECS;
     int16_t *pcm = malloc((size_t)n * 2 * sizeof *pcm);
     float *low = malloc((size_t)n * sizeof *low);
@@ -24,9 +33,16 @@ int main(int argc, char **argv) {
         pcm[2 * i + 1] = (int16_t)lrint((a - b) * 32767);
         low[i] = (float)a;                              /* what survives: the mono 440 Hz part */
     }
+    /* another writer's temporary file (here: a folder in its way under the
+     * old shared name) does not stop this one */
+    char shared[300]; snprintf(shared, sizeof shared, "%s.tmp", file);
+    remove(file); rmdir(shared);
+    assert(mkdir(shared, 0755) == 0);
     LowresEnc *e = lowres_enc_new(RATE);
     for (int i = 0; i < n; i += 4096) lowres_enc_feed(e, pcm + 2 * i, n - i < 4096 ? n - i : 4096);
-    assert(lowres_enc_finish(e, file) == 0);
+    int fin = lowres_enc_finish(e, file);
+    rmdir(shared);
+    if (fin) { fprintf(stderr, "lowres_test: writing blocked by another writer's %s\n", shared); return 1; }
 
     FILE *f = fopen(file, "rb"); assert(f);
     fseek(f, 0, SEEK_END); long size = ftell(f); fclose(f);

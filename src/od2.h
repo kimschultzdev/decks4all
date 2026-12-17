@@ -1131,7 +1131,10 @@ SdResult    sdtest_result(void);
 extern _Atomic int g_loaders;           /* decks loading (library.c) */
 /* a long track whose file is larger than a deck may hold in RAM plays from the
  * SD card ("disc play"; budget from the last acache_tick) */
-int         acache_is_discplay(long long file_bytes, double length_s);         /* main loop: fit the windows into memory (every 2 s, and when tracks change) */   /* the settings in force (the window may be trimmed, see acache_trim) */
+int         acache_is_discplay(long long file_bytes, double length_s);
+/* the same for a track already known to be windowed (also with caching off,
+ * when there is not the memory to decode it in full) */
+int         acache_file_too_big(long long file_bytes);
 /* what Settings > Audio cache shows below its rows */
 typedef struct {
     AcacheBytes need;          /* one deck, worst case */

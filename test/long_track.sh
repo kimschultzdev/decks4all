@@ -143,5 +143,12 @@ printf 'acache_off = 1\n' >>"$base/data/settings.conf"
 run full 3 "0:A.play"
 grep -q 'load: long mix decoded 4200\.0 s' "$base/full.log" || { grep 'load:' "$base/full.log"; fail "caching off: not decoded in full"; }
 if grep -q 'windowed' "$base/full.log"; then fail "caching off: still windowed"; fi
+# caching off without the memory for it: windowed after all, and a file too
+# big to hold in RAM plays from the disk (as with caching on)
+SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data" OD2_MUSIC="$base/music" OD2_LOAD_A="$song" \
+  OD2_MEMAVAIL_MB=200 OD2_WAIT_ANALYSIS=1 OD2_PACE=5 OD2_SECONDS=3 OD2_SCRIPT="0:A.play" \
+  build/decks4all.host >"$base/offdisc.log" 2>&1
+grep -q 'windowed despite caching off' "$base/offdisc.log" || { grep 'load:' "$base/offdisc.log"; fail "caching off, 200 MB: not windowed"; }
+grep -q 'load: long mix windowed: 4200\.0 s, window [0-9:]*, disc play' "$base/offdisc.log" || { grep 'load:' "$base/offdisc.log"; fail "caching off, 200 MB: file held in RAM instead of disc play"; }
 echo "long_track: ok (peak $peak MB)"
 rm -rf "$base"

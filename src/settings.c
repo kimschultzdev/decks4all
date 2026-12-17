@@ -476,6 +476,10 @@ static _Atomic long long g_acache_file_budget = -1;     /* -1: not known yet (no
 
 int acache_is_discplay(long long file_bytes, double length_s) {
     if (g_set.acache_off || length_s <= 0 || length_s <= g_set.acache_window_s) return 0;   /* decoded in full */
+    return acache_file_too_big(file_bytes);
+}
+
+int acache_file_too_big(long long file_bytes) {
     long long b = atomic_load(&g_acache_file_budget);
     if (b < 0) {                                        /* before the first tick: from the memory free now */
         long av = mem_available_mb();

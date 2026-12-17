@@ -3,6 +3,7 @@
 /* The decoder: any supported file (MP3, FLAC, WAV/AIFF, M4A) -> stereo int16
  * at the engine's output rate, behind decoder_open() / decoder_read(). */
 #define _GNU_SOURCE
+#include "tmpname.h"
 #include "od2.h"
 #include "../third_party/dr_mp3.h"
 #include "../third_party/dr_flac.h"
@@ -266,7 +267,7 @@ DecoderCaps decoder_caps(const Decoder *d) {
 int decoder_seek_table_save(Decoder *d, const char *file) {
     if (d->type != DEC_MP3) return 0;
     if (mp3_seek_table(d)) return -1;
-    char tmp[1200]; snprintf(tmp, sizeof tmp, "%s.tmp", file);
+    char tmp[1200]; tmp_name(file, tmp, sizeof tmp);
     FILE *f = fopen(tmp, "wb");
     if (!f) return -1;
     uint32_t n = d->nseek;

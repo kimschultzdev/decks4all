@@ -4,6 +4,7 @@
  * at the engine's output rate, behind decoder_open() / decoder_read(). */
 #define _GNU_SOURCE
 #include "tmpname.h"
+#include "cachesrc.h"
 #include "od2.h"
 #include "../third_party/dr_mp3.h"
 #include "../third_party/dr_flac.h"
@@ -42,6 +43,7 @@ struct Decoder {
     drmp3_seek_proc mp3_seekp;
     void   *mp3_user;
     int64_t  length;               /* output frames, 0 = not asked yet, -1 unknown */
+    char     path[1024];           /* the file (named at the end of a saved seek table) */
 };
 
 /* MP3 seek points: one per 1/4 s, so a seek decodes at most ~10 frames */
@@ -62,6 +64,8 @@ int is_audio_file(const char *name) {
 /* data != NULL: open from memory, else from the file at path */
 static Decoder *open_any(const char *path, const void *data, size_t size, int out_rate) {
     Decoder *d = calloc(1, sizeof *d);
+    if (!d) return NULL;
+    snprintf(d->path, sizeof d->path, "%s", path);
     const char *e = ext_of(path);
     if (!strcasecmp(e, "mp3")) {
         if (!(data ? drmp3_init_memory(&d->mp3, data, size, NULL) : drmp3_init_file(&d->mp3, path, NULL))) goto fail;
@@ -272,7 +276,7 @@ int decoder_seek_table_save(Decoder *d, const char *file) {
     if (!f) return -1;
     uint32_t n = d->nseek;
     int ok = fwrite(SEEK_MAGIC, 4, 1, f) == 1 && fwrite(&n, sizeof n, 1, f) == 1 &&
-             fwrite(d->seek, sizeof *d->seek, n, f) == n;
+             fwrite(d->seek, sizeof *d->seek, n, f) == n && cache_src_write(f, d->path);
     ok &= fclose(f) == 0;
     if (!ok || rename(tmp, file)) { remove(tmp); return -1; }
     return 0;

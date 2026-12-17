@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE */
 /* Low-res backup audio: see lowres.h. */
 #include "tmpname.h"
+#include "cachesrc.h"
 #include "lowres.h"
 #include <math.h>
 #include <stdio.h>
@@ -64,6 +65,7 @@ struct LowresEnc {
     FILE   *out;                 /* streaming: blocks go straight to the temporary file */
     char    tmp[1200];
     int     err;                 /* a block could not be stored: the file is not written */
+    char    src[1024];           /* the track it is made from (written at the end of the file) */
     int     pred, idx, k;        /* ADPCM state, position in the block */
     int     block_pred, block_idx;
     unsigned char block[BLOCK_BYTES];
@@ -152,6 +154,8 @@ static int write_header(FILE *f, int in_rate, uint64_t n) {
     return fwrite(MAGIC, 4, 1, f) == 1 && fwrite(&ver, 4, 1, f) == 1 && fwrite(&rate, 4, 1, f) == 1 && fwrite(&n, 8, 1, f) == 1;
 }
 
+void lowres_enc_source(LowresEnc *e, const char *track_path) { if (e) snprintf(e->src, sizeof e->src, "%s", track_path); }
+
 int lowres_enc_stream(LowresEnc *e, const char *file) {
     if (e->out) return 0;
     tmp_name(file, e->tmp, sizeof e->tmp);
@@ -170,7 +174,8 @@ int lowres_enc_finish(LowresEnc *e, const char *file) {
     while (e->k) put_sample(e, 0.f), e->out_n--;          /* pad the last block (not counted) */
     if (ok) {
         FILE *f = e->out; e->out = NULL;
-        ok = !e->err && fseek(f, 0, SEEK_SET) == 0 && write_header(f, e->in_rate, (uint64_t)total);
+        ok = !e->err && (!e->src[0] || cache_src_write(f, e->src)) &&
+             fseek(f, 0, SEEK_SET) == 0 && write_header(f, e->in_rate, (uint64_t)total);
         ok &= fclose(f) == 0;
         if (ok) ok = rename(e->tmp, file) == 0;
         if (!ok) remove(e->tmp);

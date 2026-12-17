@@ -68,5 +68,41 @@ run disconly 30 "0:waitlib"
 run discbig 30 "0:waitlib" OD2_MEMAVAIL_MB=165
 [ "$(lowres_files)" -eq 1 ] || { grep 'library:' "$base/discbig.log"; fail "no copy for a disc play file"; }
 
+# C: cleanup when the library starts. Each copy and seek table names its
+# track. Removed: the copy of a track that changed (at once), of a track
+# that is gone and was not used for 30 days, temporary files older than an
+# hour. Kept: copies in use, a gone track's copy used recently (the track
+# may be on a drive that is not plugged in, or moved: same name, same copy).
+conf 2 1
+run seekmk 4 "0:A.play,1:A.seek=200,2:A.seek=20" OD2_LOAD_A="$song" OD2_WAIT_ANALYSIS=1 OD2_PACE=5
+cdir=$(dirname "$(find "$base/data" -name '*.lowres' | head -1)")
+seekf=$(find "$cdir" -name '*.seek' | head -1)
+[ -n "$seekf" ] || fail "no seek table made (test setup)"
+keep_lr=$(find "$cdir" -name '*.lowres' | head -1)
+ln "$song" "$base/music/gone mix.mp3"
+run gone 30 "0:waitlib"
+gone_lr=$(ls -t "$cdir"/*.lowres | grep -v -e "$keep_lr" -e 0000000000000001 | head -1)
+[ -n "$gone_lr" ] || fail "no copy for the second track (test setup)"
+rm "$base/music/gone mix.mp3"
+cp "$keep_lr" "$cdir/0000000000000001.lowres"           # names an existing track, but not this one: changed
+cp "$seekf" "$cdir/0000000000000002.seek"
+touch -d '2 hours ago' "$cdir/x.lowres.1-1.tmp"; touch "$cdir/y.lowres.1-2.tmp"
+run clean1 2 "0:waitlib"
+[ ! -e "$cdir/0000000000000001.lowres" ] || fail "copy of a changed track not removed"
+[ ! -e "$cdir/0000000000000002.seek" ] || fail "seek table of a changed track not removed"
+[ ! -e "$cdir/x.lowres.1-1.tmp" ] || fail "old temporary file not removed"
+[ -e "$cdir/y.lowres.1-2.tmp" ] || fail "fresh temporary file removed (another writer's)"
+[ -e "$gone_lr" ] || fail "copy of a gone track removed although used recently"
+[ -e "$keep_lr" ] && [ -e "$seekf" ] || fail "copy or seek table in use removed"
+grep -q 'library: removed 3 old cache files' "$base/clean1.log" || { grep 'library:' "$base/clean1.log"; fail "cleanup not logged"; }
+touch -d '40 days ago' "$gone_lr"
+run clean2 2 "0:waitlib"
+[ ! -e "$gone_lr" ] || fail "copy of a gone track unused for 40 days not removed"
+[ -e "$keep_lr" ] || fail "copy in use removed"
+# a load marks a copy as used
+touch -d '40 days ago' "$keep_lr"
+run touch 1 "" OD2_LOAD_A="$song" OD2_WAIT_ANALYSIS=1
+find "$keep_lr" -mtime -1 | grep -q . || fail "loading did not mark the copy as used"
+
 echo "lowres_bg: ok"
 rm -rf "$base"

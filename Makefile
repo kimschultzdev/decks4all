@@ -26,7 +26,7 @@ SRC = src/main.c src/engine.c src/track.c src/decoder.c src/analysis.c src/libra
       third_party/alac/alac_dec.c third_party/alac/ag_dec.c third_party/alac/dp_dec.c \
       third_party/alac/matrix_dec.c third_party/alac/ALACBitUtilities.c \
       src/cuering.c
-HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/tmpname.h src/plat.h src/m4a.h src/cuering.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
+HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/tmpname.h src/cachesrc.h src/plat.h src/m4a.h src/cuering.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
 
 CFLAGS  ?= -O3
 CFLAGS  += -fno-math-errno -std=gnu11 -Wall -Wno-misleading-indentation -Wno-unused-function
@@ -239,7 +239,7 @@ build/acache_test: test/acache_test.c src/acache.c src/acache.h
 .PHONY: lowres-test
 lowres-test: build/lowres_test
 	./build/lowres_test
-build/lowres_test: test/lowres_test.c src/lowres.c src/lowres.h src/tmpname.h
+build/lowres_test: test/lowres_test.c src/lowres.c src/lowres.h src/tmpname.h src/cachesrc.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -o $@ test/lowres_test.c src/lowres.c -lm
 

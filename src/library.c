@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "plat.h"
+#include "cachesrc.h"
 
 Library g_lib;
 _Atomic int g_loaders;
@@ -213,6 +214,46 @@ static void lowres_done(LowresEnc *le, const char *lf, const char *rel, double t
     od2_log("library: %s low-res backup audio %.1f MB (%.1f s)", rel, mb, now_seconds() - t0);
 }
 
+/* Cache cleanup, once per start: low-res copies and MP3 seek tables name
+ * their track (cachesrc.h). Removed: those of a track that changed (it is
+ * there, but its cache name is another), those of a track that is gone (or
+ * unknown) and not used for 30 days -- a track that was moved keeps its
+ * cache name, and one on a drive that is not plugged in keeps its copy for a
+ * while -- and temporary files older than an hour (a writer that crashed). */
+static void cache_cleanup(void) {
+    static int done;
+    if (done || !g_lib.cache[0]) return;
+    done = 1;
+    DIR *dir = opendir(g_lib.cache);
+    if (!dir) return;
+    time_t now = time(NULL);
+    int removed = 0; long long bytes = 0;
+    struct dirent *de;
+    while ((de = readdir(dir)) && !atomic_load(&g_lib.stop)) {
+        const char *nm = de->d_name; size_t l = strlen(nm);
+        int tmp = l > 4 && !strcmp(nm + l - 4, ".tmp");
+        int lr = l > 7 && !strcmp(nm + l - 7, ".lowres"), sk = l > 5 && !strcmp(nm + l - 5, ".seek");
+        if (!tmp && !lr && !sk) continue;
+        char p[1400]; snprintf(p, sizeof p, "%s/%s", g_lib.cache, nm);
+        struct stat st;
+        if (stat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        int drop = 0;
+        if (tmp) drop = now - st.st_mtime > 3600;
+        else {
+            char src[1024], want[1200];
+            if (cache_src_read(p, src, sizeof src) == 0 && stat(src, &(struct stat){0}) == 0) {
+                if (lr) cache_lowres_file(g_lib.cache, src, want, sizeof want);
+                else cache_seek_file(g_lib.cache, src, want, sizeof want);
+                const char *b = strrchr(want, '/');
+                drop = strcmp(b ? b + 1 : want, nm) != 0;          /* the track changed since */
+            } else drop = now - st.st_mtime > 30L * 24 * 3600;     /* gone (or unknown) and not used for 30 days */
+        }
+        if (drop && remove(p) == 0) { removed++; bytes += st.st_size; }
+    }
+    closedir(dir);
+    if (removed) od2_log("library: removed %d old cache files (%.1f MB)", removed, bytes / 1e6);
+}
+
 /* a track analysed before: decode it once more, for the low-res copy only */
 static void lowres_only(const char *path, const char *rel, long long fsize, double dur) {
     char lf[1200]; cache_lowres_file(g_lib.cache, path, lf, sizeof lf);
@@ -223,7 +264,8 @@ static void lowres_only(const char *path, const char *rel, long long fsize, doub
     if (!dec) return;
     int needs = decoder_caps(dec).needs_lowres;
     LowresEnc *le = NULL;
-    if (bg_lowres_on(needs) && acache_wants_lowres(fsize, dur, needs) && (le = lowres_enc_new(g_lib.rate)) && lowres_enc_stream(le, lf) == 0) {
+    if (bg_lowres_on(needs) && acache_wants_lowres(fsize, dur, needs) && (le = lowres_enc_new(g_lib.rate)) &&
+        (lowres_enc_source(le, path), lowres_enc_stream(le, lf) == 0)) {
         double t0 = now_seconds();
         int16_t buf[4096 * 2]; int n, aborted = 0;
         while ((n = decoder_read(dec, buf, 4096)) > 0) {
@@ -242,6 +284,7 @@ static void lowres_only(const char *path, const char *rel, long long fsize, doub
 static int worker(void *p) {
     (void)p;
     plat_lower_thread(15);
+    cache_cleanup();
     while (!atomic_load(&g_lib.stop)) {
         char path[1024], rel[512]; int found = 0; long long fsize = 0; double dur = 0;
         SDL_LockMutex(g_lib.mu);
@@ -281,6 +324,7 @@ static int worker(void *p) {
         int needs = decoder_caps(dec).needs_lowres;
         char lf[1200]; cache_lowres_file(g_lib.cache, path, lf, sizeof lf);
         LowresEnc *le = bg_lowres_on(needs) && stat(lf, &(struct stat){0}) != 0 ? lowres_enc_new(g_lib.rate) : NULL;
+        lowres_enc_source(le, path);
         int streaming = 0; int64_t frames = 0;
         int16_t buf[4096 * 2];
         int n, aborted = 0;

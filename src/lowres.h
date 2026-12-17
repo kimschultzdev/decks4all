@@ -24,6 +24,8 @@ void       lowres_enc_feed(LowresEnc *e, const int16_t *stereo, int frames);
 /* from now on write the blocks straight to a temporary file for file (the
  * ones so far included) instead of keeping them in RAM; 0 on success */
 int        lowres_enc_stream(LowresEnc *e, const char *file);
+/* the track it is made from: named at the end of the file (cache cleanup) */
+void       lowres_enc_source(LowresEnc *e, const char *track_path);
 /* writes the file (atomically) and frees e; 0 on success */
 int        lowres_enc_finish(LowresEnc *e, const char *file);
 void       lowres_enc_free(LowresEnc *e);            /* drop without writing */

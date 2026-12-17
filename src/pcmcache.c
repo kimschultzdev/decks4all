@@ -189,7 +189,7 @@ PcmCache *pcmcache_start(Track *t, const char *seek_file) {
     decoder_set_cancel(c->dec, &c->stop);               /* unloading stops a seek table scan at once */
     if (seek_file) {
         snprintf(c->seek_file, sizeof c->seek_file, "%s", seek_file);
-        if (decoder_seek_table_load(c->dec, seek_file) == 0) c->seek_saved = 1;
+        if (decoder_seek_table_load(c->dec, seek_file) == 0) { c->seek_saved = 1; cache_mark_used(seek_file); }
     }
     c->th = SDL_CreateThread(cache_main, "od2-pcmcache", c);
     if (!c->th) { decoder_close(c->dec); free(c); return NULL; }

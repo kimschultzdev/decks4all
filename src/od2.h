@@ -336,6 +336,8 @@ int  cache_load_raw(const char *cache_dir, const char *path, AnalysisResult *r);
 void cache_save(const char *cache_dir, const char *path, const AnalysisResult *r);
 /* where a track's low-res backup audio is kept (next to its analysis) */
 void cache_lowres_file(const char *cache_dir, const char *path, char *out, size_t n);
+void cache_seek_file(const char *cache_dir, const char *path, char *out, size_t n);
+void cache_mark_used(const char *file);     /* set its date to now (the cleanup keeps files used lately) */
 /* grid editor overrides: <cache>/<hash>.grid, kept apart from the analysis
  * cache so re-analysis never overwrites a hand-made grid */
 int  grid_override_load(const char *cache_dir, const char *path, double *bpm, double *first_beat);

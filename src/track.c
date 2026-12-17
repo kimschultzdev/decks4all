@@ -19,6 +19,7 @@
 #include "tmpname.h"
 #include "od2.h"
 #include "m4a.h"
+#include <utime.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -204,6 +205,8 @@ static void lowres_file(const char *dir, const char *path, char *out, size_t n) 
 }
 
 void cache_lowres_file(const char *dir, const char *path, char *out, size_t n) { lowres_file(dir, path, out, n); }
+void cache_seek_file(const char *dir, const char *path, char *out, size_t n) { seek_file(dir, path, out, n); }
+void cache_mark_used(const char *file) { utime(file, NULL); }   /* the cleanup keeps what was used lately */
 
 static void grid_file(const char *dir, const char *path, char *out, size_t n) {
     cache_file(dir, path, out, n);
@@ -686,7 +689,7 @@ static int load_windowed(Track *t, int cached, double t0) {
     int want_lr = g_set.acache_lowres == ACACHE_LOWRES_ALL || (g_set.acache_lowres == ACACHE_LOWRES_DISC && t->disc);
     { Decoder *cd = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate); if (cd) { want_lr |= decoder_caps(cd).needs_lowres; decoder_close(cd); } }
     Lowres *lr = want_lr ? lowres_load(lf, t->rate) : NULL;
-    if (lr) { engine_lock(); t->lowres = lr; engine_unlock(); want_lr = 0; atomic_fetch_add(&g_acache_spent, (long long)lowres_bytes(lr)); }
+    if (lr) { engine_lock(); t->lowres = lr; engine_unlock(); want_lr = 0; atomic_fetch_add(&g_acache_spent, (long long)lowres_bytes(lr)); cache_mark_used(lf); }
     if (cached && !want_lr) return 0;
     atomic_store(&t->lowres_busy, want_lr);
     /* one pass over the whole track, nothing kept: the analysis (when not
@@ -695,7 +698,7 @@ static int load_windowed(Track *t, int cached, double t0) {
     if (!ad) { atomic_store(&t->lowres_busy, 0); return 0; }
     Analyzer *an = cached ? NULL : analyzer_new(t->rate, t);
     LowresEnc *le = want_lr ? lowres_enc_new(t->rate) : NULL;
-    if (le) lowres_enc_stream(le, lf);                  /* to the file as it goes, not ~40 MB in RAM (stays in RAM if that fails) */
+    if (le) { lowres_enc_source(le, t->path); lowres_enc_stream(le, lf); }                  /* to the file as it goes, not ~40 MB in RAM (stays in RAM if that fails) */
     int16_t buf[4096 * 2];
     int64_t f = 0; int at_end = 0;
     while (!atomic_load(&t->cancel)) {

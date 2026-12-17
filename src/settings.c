@@ -544,9 +544,18 @@ void acache_status(AcacheStatus *st) {
                            g_set.acache_lowres != ACACHE_LOWRES_OFF);
     st->free_mb = mem_available_mb();
     st->max_window_s = acache_max_window();
-    snprintf(st->sd_line, sizeof st->sd_line, "SD card     measuring...");
-    snprintf(st->jump_line[0], sizeof st->jump_line[0], "long tracks in RAM     measuring...");
-    snprintf(st->jump_line[1], sizeof st->jump_line[1], "disc play     measuring...");
+    SdResult sd = sdtest_result();
+    double ram = acache_jump_delay_ms(0, 0, &sd, 512, rate, 1.0);
+    snprintf(st->jump_line[0], sizeof st->jump_line[0], "long tracks in RAM     ~%.0f ms late (late join)", ram);
+    if (!sd.done) {
+        snprintf(st->sd_line, sizeof st->sd_line, "SD card     measuring...");
+        snprintf(st->jump_line[1], sizeof st->jump_line[1], "disc play     measuring...");
+    } else {
+        double typ = acache_jump_delay_ms(1, 0, &sd, 512, rate, 1.0), worst = acache_jump_delay_ms(1, 1, &sd, 512, rate, 1.0);
+        snprintf(st->sd_line, sizeof st->sd_line, "SD card     read %.0f MB/s \xC2\xB7 seek %.1f ms typ, %.0f ms worst", sd.read_mbs, sd.seek_typ_ms, sd.seek_worst_ms);
+        snprintf(st->jump_line[1], sizeof st->jump_line[1], "disc play     ~%.0f ms typ, ~%.0f ms worst (late join)", typ, worst);
+        st->jump_warn[1] = acache_jump_warn(worst) && g_set.acache_lowres == ACACHE_LOWRES_OFF;
+    }
     snprintf(st->jump_line[2], sizeof st->jump_line[2], "with low-res audio     on time (low-res, then full quality)");
 }
 

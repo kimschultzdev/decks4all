@@ -72,6 +72,12 @@ static float envf(const char *k, float d) { const char *v = getenv(k); return v 
 static const char *envs(const char *k, const char *d) { const char *v = getenv(k); return v && *v ? v : d; }
 
 static char g_music[1024], g_data[1024], g_cache[1024];
+/* the SD card test starts 2 s after the first frame (the browser is up) */
+static void sd_maybe_start(void) {
+    static Uint32 first;
+    if (!first) first = SDL_GetTicks() | 1;
+    else if (SDL_GetTicks() - first > 2000) sdtest_start(g_music);
+}
 static int  g_pending_cue[2];
 static int  g_quit;
 static int  g_editor_hot_pending[B_COUNT], g_editor_hot_deleted[B_COUNT], g_editor_hot_slot[B_COUNT];
@@ -2089,6 +2095,7 @@ static int run_test(void) {
         if (!remote_library_client()) editor_poll();
         mapping_midi_poll();
         acache_tick();
+        sd_maybe_start();
         static int was_playing[2];
         engine_render(buf, 512);
         for (int k = 0; k < 2; k++) {              /* phase at the moment a deck starts */
@@ -2353,6 +2360,7 @@ int main(int argc, char **argv) {
     double next_mem = last + 15;
     while (!g_quit) {
         acache_tick();
+        sd_maybe_start();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             switch (e.type) {

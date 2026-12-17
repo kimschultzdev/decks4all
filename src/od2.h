@@ -1121,6 +1121,9 @@ void        acache_apply(void);        /* settings changed: tell the loaded trac
 int         acache_max_window(void);   /* largest window (s) the memory allows now */
 AcacheSettings acache_current(void);
 void        acache_tick(void);
+void        sdtest_start(const char *music_dir);   /* SD card test in the background (sdtest.c), once */
+SdResult    sdtest_result(void);
+extern _Atomic int g_loaders;           /* decks loading (library.c) */
 /* a long track whose file is larger than a deck may hold in RAM plays from the
  * SD card ("disc play"; budget from the last acache_tick) */
 int         acache_is_discplay(long long file_bytes, double length_s);         /* main loop: fit the windows into memory (every 2 s, and when tracks change) */   /* the settings in force (the window may be trimmed, see acache_trim) */

@@ -92,6 +92,17 @@ int acache_regions(int64_t ph, int64_t slip, const int64_t *pts, int np, int64_t
     return n;
 }
 
+double acache_jump_delay_ms(int disc, int worst, const SdResult *r, int block_frames, int rate, double decode_ms) {
+    double ms = 1000.0 * block_frames / rate + decode_ms;
+    if (disc && r && r->done) {
+        ms += worst ? r->seek_worst_ms : r->seek_typ_ms;
+        if (r->read_mbs > 0) ms += 65536.0 / (r->read_mbs * 1e6) * 1000.0;
+    }
+    return ms;
+}
+
+int acache_jump_warn(double ms) { return ms > 100.0; }
+
 typedef struct { long long dist; int idx; } Cand;
 static int by_dist_desc(const void *a, const void *b) {
     long long x = ((const Cand *)a)->dist, y = ((const Cand *)b)->dist;

@@ -114,6 +114,15 @@ int main(void) {
         assert(ev[i] != (int)(ph >> 16));
         if (i) assert(llabs(((int64_t)ev[i - 1] << 16) - ph) >= llabs(((int64_t)ev[i] << 16) - ph));
     }
+    /* jump delay to an uncached point (Settings > Audio cache info rows) */
+    SdResult sd = { 1, 38.0, 2.1, 46.0 };
+    double ram = acache_jump_delay_ms(0, 0, &sd, 512, R, 1.0);
+    double dt = acache_jump_delay_ms(1, 0, &sd, 512, R, 1.0), dw = acache_jump_delay_ms(1, 1, &sd, 512, R, 1.0);
+    printf("acache_test: jump delay RAM %.1f ms, disc %.1f ms typical, %.1f ms worst\n", ram, dt, dw);
+    assert(ram > 12.1 && ram < 13.1);                                        /* one block + decode */
+    assert(dt > ram + 2.1 + 1.2 && dt < ram + 2.1 + 2.2);                    /* + seek + 64 KB at 38 MB/s */
+    assert(dw > ram + 46 + 1.2 && dw < ram + 46 + 2.2);
+    assert(!acache_jump_warn(dt) && acache_jump_warn(120.0));                 /* > 100 ms: suggest low-res audio */
     printf("acache_test: ok\n");
     return 0;
 }

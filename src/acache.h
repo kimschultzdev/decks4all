@@ -52,4 +52,12 @@ int  acache_regions(int64_t playhead, int64_t slip_pos, const int64_t *points, i
  * furthest from the playhead first; returns how many written to out */
 int  acache_evict_order(const int16_t *const *chunks, int nchunks, const AcacheRegion *r, int nr,
                         int64_t playhead, int *out);
+
+/* the SD card test (sdtest.c): sequential read speed, typical and worst seek
+ * (64 KB random reads) */
+typedef struct { int done; double read_mbs, seek_typ_ms, seek_worst_ms; } SdResult;
+/* delay of a jump to an uncached point: one audio block + decode, plus for
+ * disc play a seek (typical or worst) and a 64 KB read */
+double acache_jump_delay_ms(int disc, int worst, const SdResult *r, int block_frames, int rate, double decode_ms);
+int    acache_jump_warn(double ms);    /* worth a hint to switch low-res backup audio on (> 100 ms) */
 #endif

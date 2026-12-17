@@ -705,8 +705,7 @@ static int load_windowed(Track *t, int cached, double t0) {
     if (at_end && an) library_set_damaged(t->path, decoder_damaged(ad));
     decoder_close(ad);
     od2_log("load: %s %s %.1f s in %.2f s", t->title, an ? "analysed" : "made low-res audio for", (double)f / t->rate, now_seconds() - t0);
-    finish_analysis(t, an, atomic_load(&t->cancel));
-    if (le) {
+    if (le) {                                           /* before the beat grid: it takes a while longer */
         if (at_end && lowres_enc_finish(le, lf) == 0 && (lr = lowres_load(lf, t->rate))) {
             engine_lock(); t->lowres = lr; engine_unlock();
             atomic_fetch_add(&g_acache_spent, (long long)lowres_bytes(lr));
@@ -714,6 +713,7 @@ static int load_windowed(Track *t, int cached, double t0) {
         } else if (!at_end) lowres_enc_free(le);
     }
     atomic_store(&t->lowres_busy, 0);
+    finish_analysis(t, an, atomic_load(&t->cancel));
     return 0;
 }
 

@@ -16,11 +16,10 @@
  * is_audio_file() (here; the browser uses it). Bump CACHE_VER only when the analysis itself
  * changes: every library is analysed again after that. */
 #define _GNU_SOURCE
+#include "tmpname.h"
 #include "od2.h"
-#include "../third_party/dr_mp3.h"
-#include "../third_party/dr_flac.h"
-#include "../third_party/dr_wav.h"
 #include "m4a.h"
+#include <utime.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -30,158 +29,11 @@
 #include <sys/stat.h>
 #include "plat.h"
 
-/* ---- decoder: any supported file -> stereo int16 at out_rate ----------- */
-
-enum { DEC_MP3 = 1, DEC_FLAC, DEC_WAV, DEC_M4A };
-
-struct Decoder {
-    int      type;
-    drmp3    mp3;
-    drflac  *flac;
-    drwav    wav;
-    M4aDec  *m4a;
-    int      ch, in_rate, out_rate;
-    int16_t  raw[4096 * 8];        /* native channels */
-    /* streaming cubic resampler (only when in_rate != out_rate) */
-    float    ib[8192 * 2];         /* stereo input window */
-    int64_t  ib_start;             /* absolute input frame of ib[0] */
-    int      ib_n;
-    double   pos;                  /* absolute input position */
-    int      eof;
-    uint64_t native;               /* frames read from the file */
-};
-
 static const char *ext_of(const char *p) {
     const char *d = strrchr(p, '.');
     return d ? d + 1 : "";
 }
 
-int is_audio_file(const char *name) {
-    if (name[0] == '.') return 0;                 /* hidden + macOS ._ sidecars */
-    const char *e = ext_of(name);
-    return !strcasecmp(e, "mp3") || !strcasecmp(e, "flac") || !strcasecmp(e, "wav") ||
-           !strcasecmp(e, "aif") || !strcasecmp(e, "aiff") || !strcasecmp(e, "m4a");
-}
-
-Decoder *decoder_open(const char *path, int out_rate) {
-    Decoder *d = calloc(1, sizeof *d);
-    const char *e = ext_of(path);
-    if (!strcasecmp(e, "mp3")) {
-        if (!drmp3_init_file(&d->mp3, path, NULL)) goto fail;
-        d->type = DEC_MP3; d->ch = d->mp3.channels; d->in_rate = d->mp3.sampleRate;
-    } else if (!strcasecmp(e, "flac")) {
-        d->flac = drflac_open_file(path, NULL);
-        if (!d->flac) goto fail;
-        d->type = DEC_FLAC; d->ch = d->flac->channels; d->in_rate = d->flac->sampleRate;
-    } else if (!strcasecmp(e, "m4a")) {
-        d->m4a = m4a_open(path);
-        if (!d->m4a) goto fail;
-        d->type = DEC_M4A; d->ch = m4a_channels(d->m4a); d->in_rate = m4a_rate(d->m4a);
-    } else {
-        if (!drwav_init_file(&d->wav, path, NULL)) goto fail;
-        d->type = DEC_WAV; d->ch = d->wav.channels; d->in_rate = d->wav.sampleRate;
-    }
-    if (d->ch < 1 || d->ch > 8 || d->in_rate < 8000) { decoder_close(d); return NULL; }
-    d->out_rate = out_rate;
-    return d;
-fail:
-    free(d);
-    return NULL;
-}
-
-/* native read -> stereo int16; returns frames */
-static int read_stereo(Decoder *d, int16_t *out, int max) {
-    if (max > 4096) max = 4096;
-    uint64_t n = 0;
-    switch (d->type) {
-    case DEC_MP3:  n = drmp3_read_pcm_frames_s16(&d->mp3, max, d->raw); break;
-    case DEC_FLAC: n = drflac_read_pcm_frames_s16(d->flac, max, d->raw); break;
-    case DEC_WAV:  n = drwav_read_pcm_frames_s16(&d->wav, max, d->raw); break;
-    case DEC_M4A:  n = (uint64_t)m4a_read(d->m4a, d->raw, max); break;
-    }
-    d->native += n;
-    for (uint64_t i = 0; i < n; i++) {
-        if (d->ch == 1) { out[2 * i] = out[2 * i + 1] = d->raw[i]; }
-        else { out[2 * i] = d->raw[i * d->ch]; out[2 * i + 1] = d->raw[i * d->ch + 1]; }
-    }
-    return (int)n;
-}
-
-int decoder_damaged(const Decoder *d) {
-    if (!d->native) return 1;                                   /* no audio at all */
-    uint64_t total = 0;
-    switch (d->type) {
-    case DEC_M4A:  return m4a_bad_frames(d->m4a) > 0;
-    case DEC_FLAC: total = d->flac->totalPCMFrameCount; break;
-    case DEC_WAV:  total = d->wav.totalPCMFrameCount; break;
-    default:       return 0;                                    /* MP3: no length to check against */
-    }
-    return total && d->native < total - total / 1000;          /* cut short */
-}
-
-static inline float cubic(float y0, float y1, float y2, float y3, float t) {
-    float a = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
-    float b = y0 - 2.5f * y1 + 2.f * y2 - 0.5f * y3;
-    float c = -0.5f * y0 + 0.5f * y2;
-    return ((a * t + b) * t + c) * t + y1;
-}
-
-int decoder_read(Decoder *d, int16_t *out, int max) {
-    if (d->in_rate == d->out_rate) return read_stereo(d, out, max);
-
-    double step = (double)d->in_rate / d->out_rate;
-    int produced = 0;
-    while (produced < max) {
-        int64_t ip = (int64_t)floor(d->pos);
-        /* need ip-1 .. ip+2 inside the window */
-        if (ip + 2 >= d->ib_start + d->ib_n) {
-            if (d->eof) {
-                if (ip >= d->ib_start + d->ib_n) break;   /* drained */
-            } else {
-                /* slide: keep from ip-1 onwards */
-                int64_t keep_from = ip - 1;
-                if (keep_from < d->ib_start) keep_from = d->ib_start;
-                int drop = (int)(keep_from - d->ib_start);
-                if (drop > 0) {
-                    memmove(d->ib, d->ib + drop * 2, (size_t)(d->ib_n - drop) * 2 * sizeof(float));
-                    d->ib_n -= drop; d->ib_start += drop;
-                }
-                int16_t tmp[4096 * 2];
-                int room = 8192 - d->ib_n; if (room > 4096) room = 4096;
-                int n = read_stereo(d, tmp, room);
-                if (n <= 0) { d->eof = 1; continue; }
-                for (int i = 0; i < n * 2; i++) d->ib[d->ib_n * 2 + i] = tmp[i];
-                d->ib_n += n;
-                continue;
-            }
-        }
-        float t = (float)(d->pos - ip);
-        int b = (int)(ip - d->ib_start);
-        for (int ch = 0; ch < 2; ch++) {
-            float y0 = b - 1 >= 0 ? d->ib[(b - 1) * 2 + ch] : d->ib[b * 2 + ch];
-            float y1 = d->ib[b * 2 + ch];
-            float y2 = b + 1 < d->ib_n ? d->ib[(b + 1) * 2 + ch] : y1;
-            float y3 = b + 2 < d->ib_n ? d->ib[(b + 2) * 2 + ch] : y2;
-            float v = cubic(y0, y1, y2, y3, t);
-            if (v > 32767.f) v = 32767.f; if (v < -32768.f) v = -32768.f;
-            out[produced * 2 + ch] = (int16_t)lrintf(v);
-        }
-        produced++;
-        d->pos += step;
-    }
-    return produced;
-}
-
-void decoder_close(Decoder *d) {
-    if (!d) return;
-    switch (d->type) {
-    case DEC_MP3:  drmp3_uninit(&d->mp3); break;
-    case DEC_FLAC: drflac_close(d->flac); break;
-    case DEC_WAV:  drwav_uninit(&d->wav); break;
-    case DEC_M4A:  m4a_close(d->m4a); break;
-    }
-    free(d);
-}
 
 /* ---- tags: ID3v2 TIT2 / TPE1 / TKEY (M4A: ©nam / ©ART / initialkey),
  *      else "Artist - Title.ext" ------------------------------------------ */
@@ -339,6 +191,22 @@ typedef struct {
     int32_t key; float key_conf;
     int32_t bar_phase;
 } CacheHdr;
+
+static void seek_file(const char *dir, const char *path, char *out, size_t n) {
+    cache_file(dir, path, out, n);
+    size_t l = strlen(out);
+    if (l > 4 && !strcmp(out + l - 4, ".od2")) snprintf(out + l - 4, n - (l - 4), ".seek");
+}
+
+static void lowres_file(const char *dir, const char *path, char *out, size_t n) {
+    cache_file(dir, path, out, n);
+    size_t l = strlen(out);
+    if (l > 4 && !strcmp(out + l - 4, ".od2")) snprintf(out + l - 4, n - (l - 4), ".lowres");
+}
+
+void cache_lowres_file(const char *dir, const char *path, char *out, size_t n) { lowres_file(dir, path, out, n); }
+void cache_seek_file(const char *dir, const char *path, char *out, size_t n) { seek_file(dir, path, out, n); }
+void cache_mark_used(const char *file) { utime(file, NULL); }   /* the cleanup keeps what was used lately */
 
 static void grid_file(const char *dir, const char *path, char *out, size_t n) {
     cache_file(dir, path, out, n);
@@ -519,8 +387,10 @@ int cache_load_raw(const char *dir, const char *path, AnalysisResult *r) {
     FILE *f = fopen(fn, "rb");
     if (!f) return -1;
     CacheHdr h;
-    int ok = fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, CACHE_MAGIC, 4) && h.ver == cache_ver() &&
-             h.wave_cols <= (uint32_t)MAX_WAVE_COLS;
+    int ok = fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, CACHE_MAGIC, 4) && h.ver == cache_ver();
+    /* older versions saved every column of a long track: keep the first
+     * MAX_WAVE_COLS (all a deck can show) instead of rejecting the file */
+    if (ok && h.wave_cols > (uint32_t)MAX_WAVE_COLS) h.wave_cols = MAX_WAVE_COLS;
     if (ok) {
         memset(r, 0, sizeof *r);
         r->bpm = h.bpm; r->first_beat = h.first_beat; r->audio_start = h.audio_start;
@@ -541,20 +411,24 @@ int cache_load_raw(const char *dir, const char *path, AnalysisResult *r) {
 void cache_save(const char *dir, const char *path, const AnalysisResult *r) {
     char fn[1200], tmp[1300];
     cache_file(dir, path, fn, sizeof fn);
-    snprintf(tmp, sizeof tmp, "%s.tmp", fn);
+    tmp_name(fn, tmp, sizeof tmp);                     /* a deck and the library may save it at once */
     FILE *f = fopen(tmp, "wb");
     if (!f) return;
     CacheHdr h; memset(&h, 0, sizeof h);
     memcpy(h.magic, CACHE_MAGIC, 4); h.ver = cache_ver();
     h.bpm = r->bpm; h.first_beat = r->first_beat; h.audio_start = r->audio_start;
     h.default_cue = r->default_cue; h.duration = r->duration; h.confidence = r->confidence;
-    h.wave_gain = r->wave_gain; h.wave_cols = r->wave_cols;
+    /* a long track's analysis has more columns than a deck shows; store only
+     * those, so cache_load_raw() accepts the file and the track is not
+     * analysed again on every start */
+    uint32_t cols = r->wave_cols > MAX_WAVE_COLS ? (uint32_t)MAX_WAVE_COLS : (uint32_t)r->wave_cols;
+    h.wave_gain = r->wave_gain; h.wave_cols = cols;
     h.lufs = r->lufs; h.lufs_loud = r->lufs_loud; h.peak_db = r->peak_db;
     memcpy(h.lufs_top, r->lufs_top, sizeof h.lufs_top);
     h.key = r->key; h.key_conf = r->key_conf;
     h.bar_phase = r->bar_phase;
     int ok = fwrite(&h, sizeof h, 1, f) == 1 &&
-             (r->wave_cols == 0 || fwrite(r->wave, NBANDS, r->wave_cols, f) == (size_t)r->wave_cols);
+             (cols == 0 || fwrite(r->wave, NBANDS, cols, f) == (size_t)cols);
     ok &= fclose(f) == 0;
     if (ok) plat_replace_file(tmp, fn); else remove(tmp);
 }
@@ -569,15 +443,52 @@ void track_retain(Track *t) { if (t) atomic_fetch_add(&t->refs, 1); }
 
 /* decoded-audio chunks, counted so stems can stay inside the memory budget */
 #define CHUNK_BYTES ((long long)CHUNK_FRAMES * 2 * sizeof(int16_t))
+#define SYNC_FRAMES 44100                               /* track_read_sync(): decoded 1 s at a time */
 static int16_t *pcm_alloc(void) {
     int16_t *c = calloc((size_t)CHUNK_FRAMES * 2, sizeof(int16_t));
-    if (c) atomic_fetch_add(&g_pcm_bytes, CHUNK_BYTES);
+    if (c) {
+        long long now = atomic_fetch_add(&g_pcm_bytes, CHUNK_BYTES) + CHUNK_BYTES, pk = atomic_load(&g_pcm_peak);
+        while (now > pk && !atomic_compare_exchange_weak(&g_pcm_peak, &pk, now)) { }
+    }
     return c;
 }
 static void pcm_free(int16_t *c) {
     if (!c) return;
     free(c); atomic_fetch_sub(&g_pcm_bytes, CHUNK_BYTES);
 }
+typedef struct { Decoder *d; int64_t at; int n; int16_t buf[SYNC_FRAMES * 2]; } SyncRd;
+
+int track_read_sync(Track *t, int64_t f, int16_t *out, int n) {
+    if (f < 0 || n <= 0) return 0;
+    if (track_run(t, f, n) == n) {                     /* decoded: copy from the chunks */
+        const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * (f & CHUNK_MASK);
+        memcpy(out, c, (size_t)n * 2 * sizeof *out);
+        return n;
+    }
+    if (!t->windowed || (!t->file_data && !t->disc) || n > SYNC_FRAMES) return 0;
+    SyncRd *r = t->sync_rd;
+    if (!r) {
+        if (!(r = calloc(1, sizeof *r))) return 0;
+        r->d = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(t->file_data, t->file_size, t->path, t->rate);
+        if (!r->d) { free(r); return 0; }
+        char sf[1200]; seek_file(g_cache_dir, t->path, sf, sizeof sf);
+        decoder_seek_table_load(r->d, sf);              /* MP3: the cache thread's table, not a second scan here */
+        t->sync_rd = r;
+    }
+    if (f < r->at || f + n > r->at + r->n) {           /* refill 1 s from f */
+        if (decoder_seek(r->d, f)) return 0;
+        int got = 0;
+        while (got < SYNC_FRAMES) { int k = decoder_read(r->d, r->buf + 2 * got, SYNC_FRAMES - got > 4096 ? 4096 : SYNC_FRAMES - got); if (k <= 0) break; got += k; }
+        r->at = f; r->n = got;
+        if (f + n > r->at + r->n) return 0;
+    }
+    memcpy(out, r->buf + 2 * (f - r->at), (size_t)n * 2 * sizeof *out);
+    return n;
+}
+
+int16_t *track_pcm_alloc(void) { return pcm_alloc(); }
+void     track_pcm_free(int16_t *c) { pcm_free(c); }
+
 static void stems_free(Track *t) {
     if (!t->stem) return;
     for (int k = 0; k < NSTEMS; k++) for (int i = 0; i < MAX_CHUNKS; i++) pcm_free(t->stem[k][i]);
@@ -594,7 +505,12 @@ static int pcm_budget(long long bytes) {
 void track_release(Track *t) {
     if (!t) return;
     if (atomic_fetch_sub(&t->refs, 1) != 1) { atomic_store(&t->cancel, 1); return; }
-    for (int i = 0; i < MAX_CHUNKS && t->chunk[i]; i++) pcm_free(t->chunk[i]);
+    pcmcache_stop(t->cache);                            /* windowed: its thread writes the chunk table */
+    atomic_fetch_sub(&g_acache_spent, (long long)t->file_size + (long long)lowres_bytes(t->lowres));
+    lowres_free(t->lowres);
+    if (t->sync_rd) { decoder_close(((SyncRd *)t->sync_rd)->d); free(t->sync_rd); }
+    free(t->file_data);
+    for (int i = 0; i < MAX_CHUNKS; i++) if (t->chunk[i]) pcm_free(t->chunk[i]);   /* sparse for windowed tracks */
     stems_free(t);
     free(t->swave);
     free(t->wave);
@@ -695,6 +611,118 @@ done:
     return res;
 }
 
+static void finish_analysis(Track *t, Analyzer *an, int cancelled) {
+    if (!an) return;
+    if (!cancelled) {
+        AnalysisResult r;
+        if (analyzer_finish(an, &r) == 0) {
+            cache_save(g_cache_dir, t->path, &r);
+            grid_apply_override(g_cache_dir, t->path, &r);
+            apply_result(t, &r);
+            library_note(t->path, &r);
+            od2_log("analysis: %s  %.2f BPM  first beat %.3f s  cue %.3f s  (conf %.2f)",
+                    t->title, r.bpm, r.first_beat, r.default_cue, r.confidence);
+        } else {
+            t->audio_start = r.audio_start; t->default_cue = r.audio_start; t->wave_gain = r.wave_gain;
+            apply_loudness(t, &r);
+            atomic_store(&t->analysed, -1);
+        }
+        free(r.wave);
+    }
+    analyzer_free(an);
+}
+
+static unsigned char *read_file(const char *path, size_t *size) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    unsigned char *b = NULL;
+    if (fseeko(f, 0, SEEK_END) == 0) {
+        off_t n = ftello(f);
+        if (n > 0 && fseeko(f, 0, SEEK_SET) == 0 && (b = malloc((size_t)n)) && fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; }
+        if (b) *size = (size_t)n;
+    }
+    fclose(f);
+    return b;
+}
+
+/* A long track: keep only the playhead window and the jump points decoded
+ * (pcmcache.c), from the file held in RAM. The loader makes one pass over
+ * the whole track for the analysis when it is not cached, without keeping
+ * the audio. Returns 0 when it took the track, -1 to decode it the usual way. */
+static int load_windowed(Track *t, int cached, double t0) {
+    size_t size = 0;
+    unsigned char *data = NULL;
+    struct stat st;
+    long long fbytes = stat(t->path, &st) == 0 ? (long long)st.st_size : 0;
+    if (acache_file_too_big(fbytes)) t->disc = 1;         /* windowed already (caching off may have fallen back here) */
+    else if (!(data = read_file(t->path, &size))) t->disc = 1;   /* cannot hold it in RAM: from the SD card */
+    Decoder *d = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate);
+    if (d) decoder_set_cancel(d, &t->cancel);          /* MP3 without a length header: a scan, stopped by an unload */
+    int64_t len = d ? decoder_length(d) : -1;
+    if (d) decoder_close(d);
+    if (len <= 0) { free(data); t->disc = 0; return -1; }
+    int64_t cap = (int64_t)MAX_CHUNKS << CHUNK_SHIFT;
+    if (len > cap) { od2_log("load: %s is longer than %.0f min: cut there", t->title, cap / (60.0 * t->rate)); len = cap; }
+    t->file_data = data; t->file_size = size; t->windowed = 1;
+    atomic_fetch_add(&g_acache_spent, (long long)size);
+    t->total_frames = len;
+    atomic_store_explicit(&t->frames_ready, len, memory_order_release);
+    char sf[1200]; seek_file(g_cache_dir, t->path, sf, sizeof sf);
+    engine_lock(); t->cache = pcmcache_start(t, sf); engine_unlock();
+    if (!t->cache) { od2_log("load: %s -- cannot start its cache", t->title); atomic_store(&t->decode_state, -1); return 0; }
+    AcacheSettings s = acache_current();
+    if (t->disc) od2_log("load: %s windowed: %.1f s, window %d:%02d, disc play (%.1f MB file)", t->title, (double)len / t->rate,
+                         s.window_s / 60, s.window_s % 60, fbytes / 1e6);
+    else od2_log("load: %s windowed: %.1f s, window %d:%02d, file %.1f MB in RAM", t->title, (double)len / t->rate,
+                 s.window_s / 60, s.window_s % 60, size / 1e6);
+    /* ready once the cue region is there (a few hundred ms) */
+    for (int i = 0; i < 500 && !atomic_load(&t->cancel); i++) {
+        int64_t cue = (int64_t)(t->default_cue * t->rate);
+        if (track_run(t, cue, 4096) == 4096 || track_run(t, cue, 4096) == (int)(len - cue)) break;
+        SDL_Delay(10);
+    }
+    atomic_store_explicit(&t->decode_state, 1, memory_order_release);
+
+    /* low-res backup audio: wanted for every long track, for disc play, or
+     * because this format needs long pre-roll after a seek */
+    char lf[1200]; lowres_file(g_cache_dir, t->path, lf, sizeof lf);
+    int want_lr = g_set.acache_lowres == ACACHE_LOWRES_ALL || (g_set.acache_lowres == ACACHE_LOWRES_DISC && t->disc);
+    { Decoder *cd = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate); if (cd) { want_lr |= decoder_caps(cd).needs_lowres; decoder_close(cd); } }
+    Lowres *lr = want_lr ? lowres_load(lf, t->rate) : NULL;
+    if (lr) { engine_lock(); t->lowres = lr; engine_unlock(); want_lr = 0; atomic_fetch_add(&g_acache_spent, (long long)lowres_bytes(lr)); cache_mark_used(lf); }
+    if (cached && !want_lr) return 0;
+    atomic_store(&t->lowres_busy, want_lr);
+    /* one pass over the whole track, nothing kept: the analysis (when not
+     * cached) and the low-res backup audio (when wanted and not made yet) */
+    Decoder *ad = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate);
+    if (!ad) { atomic_store(&t->lowres_busy, 0); return 0; }
+    Analyzer *an = cached ? NULL : analyzer_new(t->rate, t);
+    LowresEnc *le = want_lr ? lowres_enc_new(t->rate) : NULL;
+    if (le) { lowres_enc_source(le, t->path); lowres_enc_stream(le, lf); }                  /* to the file as it goes, not ~40 MB in RAM (stays in RAM if that fails) */
+    int16_t buf[4096 * 2];
+    int64_t f = 0; int at_end = 0;
+    while (!atomic_load(&t->cancel)) {
+        int n = decoder_read(ad, buf, 4096);
+        if (n <= 0) { at_end = 1; break; }
+        if (an) analyzer_feed(an, buf, n);
+        if (le) lowres_enc_feed(le, buf, n);
+        f += n;
+    }
+    if (at_end && an) library_set_damaged(t->path, decoder_damaged(ad));
+    decoder_close(ad);
+    od2_log("load: %s %s %.1f s in %.2f s", t->title, an ? "analysed" : "made low-res audio for", (double)f / t->rate, now_seconds() - t0);
+    if (le) {                                           /* before the beat grid: it takes a while longer */
+        if (at_end && lowres_enc_finish(le, lf) == 0 && (lr = lowres_load(lf, t->rate))) {
+            engine_lock(); t->lowres = lr; engine_unlock();
+            atomic_fetch_add(&g_acache_spent, (long long)lowres_bytes(lr));
+            od2_log("load: %s low-res backup audio %.1f MB", t->title, lowres_bytes(lr) / 1e6);
+        } else if (!at_end) lowres_enc_free(le);
+    }
+    atomic_store(&t->lowres_busy, 0);
+    finish_analysis(t, an, atomic_load(&t->cancel));
+    return 0;
+}
+
 static int loader_main(void *p) {
     Track *t = p;
     lower_priority(8);
@@ -771,6 +799,27 @@ static int loader_main(void *p) {
         track_release(t);
         return 0;
     }
+    /* a long track (longer than the decoding window): windowed */
+    {
+        double len_s = t->cached_dur > 0 ? t->cached_dur : (double)decoder_length(dec) / t->rate;
+        AcacheSettings s = acache_current();
+        int windowed = len_s > 0 && !acache_is_full_track(len_s, s.window_s, 0, decoder_caps(dec).seekable);
+        if (windowed && g_set.acache_off) {                /* caching off: in full, if it fits at all */
+            long av = mem_available_mb();
+            long long need = acache_pcm_bytes(len_s, t->rate);
+            if (av < 0 || need / 1048576 + ACACHE_RESERVE_MB < av) windowed = 0;
+            else od2_log("load: %s needs %lld MB in full, %ld MB free: windowed despite caching off", t->title, need >> 20, av);
+        }
+        if (windowed) {
+            decoder_close(dec);
+            dec = NULL;
+            atomic_fetch_sub(&g_loaders, 1);            /* the library may analyse while this one plays */
+            if (load_windowed(t, cached, t0) == 0) { track_release(t); return 0; }
+            atomic_fetch_add(&g_loaders, 1);
+            dec = decoder_open(t->path, t->rate);
+            if (!dec) { atomic_store(&t->decode_state, -1); atomic_fetch_sub(&g_loaders, 1); track_release(t); return 0; }
+        }
+    }
     Analyzer *an = cached ? NULL : analyzer_new(t->rate, t);
     int16_t buf[4096 * 2];
     int64_t f = 0;
@@ -783,11 +832,18 @@ static int loader_main(void *p) {
             int64_t fr = f + done;
             int ci = (int)(fr >> CHUNK_SHIFT);
             if (ci >= MAX_CHUNKS) break;
+            long avm = !t->chunk[ci] && (ci & 15) == 0 ? mem_available_mb() : -1;   /* every 16 chunks (24 s) */
+            if (avm >= 0 && avm < ACACHE_RESERVE_MB) {            /* full decode: never into the last free memory */
+                od2_log("load: %s cut at %.1f s: not enough memory", t->title, (double)fr / t->rate);
+                ui_toast_for(5000, "%s: cut at %d:%02d (not enough memory)", t->title, (int)(fr / t->rate) / 60, (int)(fr / t->rate) % 60);
+                break;
+            }
             if (!t->chunk[ci]) t->chunk[ci] = pcm_alloc();
             if (!t->chunk[ci]) break;
             int off = (int)(fr & CHUNK_MASK);
             int take = CHUNK_FRAMES - off; if (take > n - done) take = (int)(n - done);
             memcpy(t->chunk[ci] + off * 2, buf + done * 2, (size_t)take * 2 * sizeof(int16_t));
+            track_publish(t, ci, 0, off + take);
             done += take;
         }
         if (an) analyzer_feed(an, buf, (int)done);

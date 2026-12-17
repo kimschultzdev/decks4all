@@ -20,6 +20,8 @@
 #ifndef OD2_H
 #define OD2_H
 
+#include "acache.h"
+#include "lowres.h"
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -92,13 +94,16 @@ int  screen_text_pct(int level);    /* how much bigger a Text size level draws h
 #define CHUNK_SHIFT   16
 #define CHUNK_FRAMES  (1 << CHUNK_SHIFT)          /* 65536 frames */
 #define CHUNK_MASK    (CHUNK_FRAMES - 1)
-#define MAX_CHUNKS    2048                         /* ~50 min @ 44.1 kHz */
+#define MAX_CHUNKS    10000                        /* 4:07:40 @ 44.1 kHz; long tracks keep only some chunks
+                                                      decoded ("windowed", see track.c), the rest stay NULL */
 
 /* ---- analysis ---------------------------------------------------------- */
 #define WAVE_CPS      150.0   /* waveform columns per second */
 #define ENV_RATE      100.0   /* onset envelope rate, Hz */
 #define FINE_RATE     1000.0  /* fine low-band envelope, Hz (beat refine) */
-#define MAX_WAVE_COLS ((int)(WAVE_CPS * 60 * 50))
+/* as long as MAX_CHUNKS at 44.1 kHz; the column buffers are calloc'd, so
+ * only the columns a track really has take memory */
+#define MAX_WAVE_COLS ((int)(WAVE_CPS * ((double)MAX_CHUNKS * CHUNK_FRAMES / 44100.0)))
 
 enum { BAND_LOW, BAND_MID, BAND_HIGH, NBANDS };
 
@@ -109,6 +114,7 @@ typedef struct {
 } CoverArt;
 void cover_load(CoverArt *out,const char *path);
 
+typedef struct PcmCache PcmCache;
 typedef struct Track {
     CoverArt cover;
     atomic_int cover_ready;
@@ -120,7 +126,12 @@ typedef struct Track {
 
     int      rate;                      /* == engine output rate */
     int16_t *chunk[MAX_CHUNKS];
-    _Atomic int64_t frames_ready;       /* decoded, readable */
+    /* which frames of each chunk hold decoded audio: lo | hi << 32 (frames
+     * within the chunk, [lo, hi)). Written after the chunk pointer (release),
+     * read with track_run() / track_has() (acquire). A full track's chunks
+     * fill from 0 upwards; a windowed track's come and go. */
+    _Atomic uint64_t valid[MAX_CHUNKS];
+    _Atomic int64_t frames_ready;       /* addressable: decoded so far for a full track, the length for a windowed one */
     _Atomic int     decode_state;       /* 0 running, 1 done, -1 failed */
     int64_t  total_frames;              /* valid once decode_state == 1 */
 
@@ -152,10 +163,44 @@ typedef struct Track {
     uint8_t *swave;                     /* NSTEMS bytes per waveform column: each stem's level */
     _Atomic int swave_cols;
 
+    /* Long tracks (acache.h): only a window around the playhead and the jump
+     * points are decoded, by a cache manager (pcmcache.c), from the
+     * compressed file held in RAM. Decided once at load. */
+    int      windowed;
+    int      disc;                      /* windowed, and read from the SD card (file too big for RAM) */
+    PcmCache *cache;
+    unsigned char *file_data;           /* the compressed file (windowed tracks) */
+    size_t   file_size;
+    void    *sync_rd;                   /* track_read_sync()'s decoder and buffer (UI thread) */
+    Lowres  *lowres;                    /* low-res backup audio (set under engine_lock), NULL none */
+    _Atomic int lowres_busy;            /* being made or loaded */
+
     _Atomic int cancel;
     SDL_Thread *thread;
     _Atomic int refs;                   /* freed when it drops to 0 */
 } Track;
+
+/* what the cache manager keeps decoded for a track: where its deck plays and jumps to */
+typedef struct {
+    int64_t playhead;                   /* frames */
+    int     playing;
+    int64_t slip;                       /* slip position, -1 none */
+    int64_t points[48];                 /* cue, hot cues and their loop ends, memory cues and their outs */
+    int     npoints;
+    int64_t loop_in, loop_out;          /* active loop, 0 0 none */
+} PcmHint;
+int       engine_track_hint(const Track *t, PcmHint *h);   /* 1: t is on a deck (engine.c) */
+PcmCache *pcmcache_start(Track *t, const char *seek_file);
+void      pcmcache_stop(PcmCache *c);
+void      pcmcache_urgent(PcmCache *c, int64_t frame);      /* decode from frame first (a jump) */
+int       pcmcache_ready_at(const PcmCache *c, int64_t frame);
+extern _Atomic int g_urgent;            /* jumps waiting for audio: the library analysis pauses */
+/* stereo frames [f, f+n) for code outside the audio thread that needs them
+ * now (the grid editor): from the chunks when decoded, else decoded on the
+ * spot (windowed tracks). UI thread only. Returns frames read. */
+int       track_read_sync(Track *t, int64_t f, int16_t *out, int n);
+int16_t  *track_pcm_alloc(void);        /* one chunk, counted in g_pcm_bytes */
+void      track_pcm_free(int16_t *c);
 
 /* ---- stems (stems.c) ------------------------------------------------------ */
 enum { STEM_VOC, STEM_DRM, STEM_BAS, STEM_INS, NSTEMS };
@@ -170,6 +215,8 @@ int     stems_suffix(const char *name, size_t *base_len);
 int     stems_is_folder(const char *name);
 long    mem_available_mb(void);                 /* -1 where the system does not say */
 extern _Atomic long long g_pcm_bytes;           /* decoded audio held by all tracks */
+extern _Atomic long long g_pcm_peak;            /* the most g_pcm_bytes has been */
+extern _Atomic long long g_acache_spent;        /* long tracks' files and low-res audio held in RAM */
 #define STEM_MEM_MAX_MB 700                     /* every device is treated as a 1 GB one */
 #define STEM_MEM_RESERVE_MB 150                 /* never leave the system less than this */
 int     stems_offset(const char *track_path, char stem_paths[NSTEMS][1024], int mask, int rate, int *offset);
@@ -211,9 +258,37 @@ int     key_resolve(const char *tag, int detected);           /* tag or detected
 void    key_label(const char *tag, int detected, char *b, size_t n);   /* "8A \xC2\xB7 A min" */
 void      analyzer_free(Analyzer *a);
 
-/* ---- decoding (track.c) ------------------------------------------------ */
+/* ---- decoding (decoder.c) ---------------------------------------------- */
 typedef struct Decoder Decoder;
 Decoder *decoder_open(const char *path, int out_rate);
+/* the same from a file already in memory (not copied: keep data alive until
+ * decoder_close); name only picks the format by its extension */
+Decoder *decoder_open_mem(const void *data, size_t size, const char *name, int out_rate);
+/* Continue reading at output frame out_frame (at out_rate). The audio that
+ * follows sits at exactly the same sample positions as a decode from the
+ * start, and differs from it by less than -90 dBFS (the format's pre-roll is
+ * decoded and discarded here). 0 on success. */
+int      decoder_seek(Decoder *d, int64_t out_frame);
+/* output frames in the file, -1 when not known without decoding it */
+int64_t  decoder_length(Decoder *d);
+typedef struct {
+    int seekable;          /* decoder_seek() works */
+    int preroll_frames;    /* audio decoded and discarded per seek (output frames) */
+    int needs_lowres;      /* pre-roll too long for a quick jump: use low-res backup audio */
+} DecoderCaps;
+DecoderCaps decoder_caps(const Decoder *d);
+/* MP3: the seek table (built on the first seek, or loaded); other formats
+ * need none and return 0. 0 on success. */
+int      decoder_seek_table_save(Decoder *d, const char *file);
+int      decoder_seek_table_load(Decoder *d, const char *file);
+/* while *flag is set, a scan of the whole file (MP3 frame count and seek
+ * table) stops at once and the seek fails; nothing half-built is kept */
+void     decoder_set_cancel(Decoder *d, _Atomic int *flag);
+/* a track's length in seconds without decoding it, from its header (MP3:
+ * Xing/Info/VBRI frame count or the first frame's bitrate; FLAC: STREAMINFO;
+ * M4A: its sample table) or, for WAV/AIFF, its size as 16-bit stereo at
+ * 44.1 kHz; -1 when unknown. For the browser before the analysis. */
+double   decoder_estimate_seconds(const char *path, long long file_bytes);
 /* Reads up to max frames of stereo int16 at out_rate. Returns frames read,
  * 0 at end, -1 on error. */
 int      decoder_read(Decoder *d, int16_t *out, int max);
@@ -230,11 +305,27 @@ unsigned track_next_serial(void);
 void     track_retain(Track *t);
 void     track_release(Track *t);
 
+/* decoded frames readable from frame f on, within its chunk (at most max); 0 none */
+static inline int track_run(const Track *t, int64_t f, int max) {
+    if (f < 0 || (f >> CHUNK_SHIFT) >= MAX_CHUNKS) return 0;
+    uint64_t v = atomic_load_explicit(&((Track *)t)->valid[f >> CHUNK_SHIFT], memory_order_acquire);
+    int lo = (int)(v & 0xffffffffu), hi = (int)(v >> 32), o = (int)(f & CHUNK_MASK);
+    if (o < lo || o >= hi) return 0;
+    return hi - o < max ? hi - o : max;
+}
+static inline int track_has(const Track *t, int64_t f) { return track_run(t, f, 1); }
+/* decode thread only: chunk ci holds frames [lo, hi) (set the pointer first) */
+static inline void track_publish(Track *t, int ci, int lo, int hi) {
+    atomic_store_explicit(&t->valid[ci], (uint64_t)(uint32_t)lo | (uint64_t)(uint32_t)hi << 32, memory_order_release);
+}
+
 static inline float track_sample(const Track *t, int64_t frame, int ch) {
     if (frame < 0) return 0.f;
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
-    if (frame >= ready) return 0.f;
-    if (t->stem) return stems_mix_sample(t, frame, ch);
+    if (t->stem) {
+        int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
+        return frame < ready ? stems_mix_sample(t, frame, ch) : 0.f;
+    }
+    if (!track_has(t, frame)) return 0.f;
     const int16_t *c = t->chunk[frame >> CHUNK_SHIFT];
     return c[((frame & CHUNK_MASK) << 1) + ch] * (1.0f / 32768.0f);
 }
@@ -248,6 +339,10 @@ void grid_apply_override(const char *dir, const char *path, AnalysisResult *r);
 int  cache_load(const char *cache_dir, const char *path, AnalysisResult *r);   /* applies a grid override */
 int  cache_load_raw(const char *cache_dir, const char *path, AnalysisResult *r);
 void cache_save(const char *cache_dir, const char *path, const AnalysisResult *r);
+/* where a track's low-res backup audio is kept (next to its analysis) */
+void cache_lowres_file(const char *cache_dir, const char *path, char *out, size_t n);
+void cache_seek_file(const char *cache_dir, const char *path, char *out, size_t n);
+void cache_mark_used(const char *file);     /* set its date to now (the cleanup keeps files used lately) */
 /* grid editor overrides: <cache>/<hash>.grid, kept apart from the analysis
  * cache so re-analysis never overwrites a hand-made grid */
 int  grid_override_load(const char *cache_dir, const char *path, double *bpm, double *first_beat);
@@ -351,6 +446,23 @@ typedef struct Deck {
     int     ws_active;
     float   vu;                   /* peak since the UI last read it */
     float   declick;              /* short fade after a jump */
+    /* late join (long tracks): a jump to audio that is not decoded yet keeps
+     * the old position playing and lands at join_target + the time since
+     * join_t0 once it is decoded -- no gap, beat phase kept */
+    int     join_pending;
+    double  join_target;          /* frames */
+    int64_t join_t0;              /* g_eng.clock at the jump */
+    int64_t join_ask;             /* g_eng.clock of the last decode request for the landing point */
+    double  join_speed;           /* speed the landing point moves at (frames per frame) */
+    int     play_latch;           /* PLAY pressed before the position was decoded */
+    _Atomic int join_n;           /* landings so far (the log reads the last one) */
+    /* low-res backup audio playing while full quality is not decoded */
+    int     lr_active;
+    LowresCursor lr_cur;
+    int64_t lr_t0;                /* g_eng.clock when it started */
+    _Atomic int lr_n; double lr_log_ms;
+    _Atomic int lr_starts;        /* low-res episodes started (the test log reads lr_t0) */
+    double  join_log_target, join_log_pos, join_log_late_ms;
     double  cur_speed;            /* source frames per output frame, 0 when still */
 
     FxSlot  fx[2];                /* 0 stick up, 1 stick down */
@@ -451,6 +563,7 @@ typedef struct Engine {
     /* UI clock: deck ui_pos/ui_speed valid at ui_time (seconds) */
     _Atomic unsigned ui_seq;
     double  ui_time;
+    int64_t clock;                /* output frames rendered (audio thread) */
 } Engine;
 
 extern Engine g_eng;
@@ -520,6 +633,9 @@ typedef struct {
     int    user_grid;             /* grid edited by hand */
     int    kind;                  /* LIB_TRACK, LIB_DIR (a sub-folder), LIB_UP (the parent folder) */
     int    stems;                 /* stems found next to it */
+    long long fsize;              /* file size, bytes (disc play: too big to hold in RAM) */
+    int    lr_checked;            /* the library looked whether it wants low-res backup audio made */
+    double est_dur;               /* length from the file's header or size (seconds, -1 unknown) until the analysis has it */
     int    damaged;               /* 1 would not open or decoded with errors, 0 clean, -1 not checked, -2 being checked */
     char   album[128], genre[64]; /* ID3 TALB / TCON (browser columns) */
     float  lufs;                  /* integrated loudness from the analysis cache, 0 = unknown */
@@ -544,7 +660,7 @@ extern Library g_lib;
  * key index (-1 none, sent as 0xffffffff), dur = seconds, flags = RL_* | played index << 8.
  * All four are sent in network byte order. */
 typedef struct { char title[96], artist[96], rel[256]; int kind; uint32_t bpm100, key, dur, flags; } RemoteLibEntry;
-enum { RL_FAV = 1, RL_STEMS = 2, RL_GRID = 4, RL_DAMAGED = 8, RL_NEW = 16 };
+enum { RL_FAV = 1, RL_STEMS = 2, RL_GRID = 4, RL_DAMAGED = 8, RL_NEW = 16, RL_DISCPLAY = 32 };
 extern Deck remote_decks[3];
 extern unsigned library_revision;
 double remote_seconds(int side);
@@ -572,6 +688,9 @@ void imported_grid_save(const char *,const char *,double,double);
 int rekordbox_open(const char *,LibEntry *(*)(const char *,const char *,int));
 void library_open(const char *root, const char *cache, int rate);
 void library_close(void);
+/* the low-res settings changed: look again which tracks want a copy made
+ * (restarts the background worker when it had finished) */
+void library_wake(void);
 void library_reopen(const char *root);   /* browse another folder */
 /* ---- lists (playlist.c): playlists, PREPARE, favorites ----------------------------
  * Every list is an M3U8 file in data/playlists/. PREPARE is Quick.m3u8 (the 1.5
@@ -865,6 +984,12 @@ typedef struct {
     int bcols;                    /* browser columns, BC_* bits */
     int list_sort;                /* sort inside playlists / PREPARE / HISTORY: 0 list order, else SORT_* + 1 */
     int prep_autoremove;          /* a played track leaves PREPARE */
+    /* Settings > Audio cache (long tracks; acache.h) */
+    int acache_pre_s;             /* jump points pre-decoded +- this many seconds (1..30) */
+    int acache_window_s;          /* decoding window, seconds (2:00 .. what memory allows, 15 s steps) */
+    int acache_lowres;            /* low-res backup audio: ACACHE_LOWRES_OFF / _DISC / _ALL */
+    int acache_lowres_bg;         /* the library makes low-res backup audio in the background (default on) */
+    int acache_off;               /* caching off: every track decoded into RAM in full (needs ACACHE_OFF_MIN_MB free) */
 } Settings;
 enum { BC_ARTIST = 1, BC_BPM = 2, BC_KEY = 4, BC_TIME = 8, BC_ALBUM = 16, BC_GENRE = 32, BC_LUFS = 64, BC_TAGS = 128, BC_FILE = 256 };
 #define BC_DEFAULT (BC_ARTIST | BC_BPM | BC_KEY | BC_TIME | BC_ALBUM | BC_GENRE | BC_TAGS)
@@ -981,6 +1106,7 @@ enum {
     SET_PLAY_QUANT, SET_SYNC_LOCK,
     SET_PLAYED, SET_KEYSRC,
     SET_BPM_RANGE,                     /* the folder on screen (folder_range) */
+    SET_ACACHE,                        /* page: Audio cache (long tracks, memory) */
     NSETTINGS
 };
 /* stems and layout submenu rows (settings.c) */
@@ -1007,6 +1133,40 @@ void        settings_save(void);
 void        settings_load(const char *data_dir);
 int         ui_settings_row_at(int y);
 void        ui_settings_hover(int y);
+/* audio cache submenu rows (settings.c), g_ui.sub == 9 */
+#define NACACHEROWS 5
+#define ACACHE_OFF_MIN_MB 3072         /* free memory needed to switch caching off */
+const char *acache_row_name(int i);
+void        acache_row_value(int i, char *buf, size_t n);
+void        acache_row_change(int i, int dir);
+void        acache_apply(void);        /* settings changed: tell the loaded tracks' caches */
+int         acache_max_window(void);   /* largest window (s) the memory allows now */
+AcacheSettings acache_current(void);
+void        acache_tick(void);
+void        sdtest_start(const char *music_dir);   /* SD card test in the background (sdtest.c), once */
+SdResult    sdtest_result(void);
+extern _Atomic int g_loaders;           /* decks loading (library.c) */
+/* a long track whose file is larger than a deck may hold in RAM plays from the
+ * SD card ("disc play"; budget from the last acache_tick) */
+int         acache_is_discplay(long long file_bytes, double length_s);
+/* the same for a track already known to be windowed (also with caching off,
+ * when there is not the memory to decode it in full) */
+int         acache_file_too_big(long long file_bytes);
+/* a track of this size and length will want low-res backup audio when it is
+ * loaded (Settings > Audio cache); needs_lowres from decoder_caps() */
+int         acache_wants_lowres(long long file_bytes, double length_s, int needs_lowres);
+/* what Settings > Audio cache shows below its rows */
+typedef struct {
+    AcacheBytes need[2];       /* per deck: its loaded long track, or the reference */
+    long free_mb;              /* -1 unknown */
+    int  reference[2];         /* need[k] uses the 2 h reference track (no long track loaded on deck k) */
+    int  max_window_s;
+    long long disc_over;       /* files larger than this play from the SD card (-1: no limit known) */
+    char sd_line[128];         /* "SD card  read .. MB/s · seek .." or measuring... */
+    char jump_line[3][128];    /* long tracks in RAM / disc play / with low-res audio */
+    int  jump_warn[3];         /* show in the warning colour */
+} AcacheStatus;
+void        acache_status(AcacheStatus *st);
 /* gain & loudness submenu rows (settings.c) */
 #define NGAINROWS 14
 const char *gain_row_name(int i);
@@ -1030,6 +1190,7 @@ extern _Atomic int g_bpm_lo;
 int  ui_init(SDL_Renderer *r);
 void ui_draw(SDL_Renderer *r);
 void ui_toast(const char *fmt, ...);
+void ui_toast_for(Uint32 ms, const char *fmt, ...);   /* the same, shown ms long */
 void ui_apply_look(void);                 /* g_set.skin / palette / wave */
 void ui_backdrop_lost(void);              /* SDL_RENDER_TARGETS_RESET: repaint the background */
 #define NSKINS 3

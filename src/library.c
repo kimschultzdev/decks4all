@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "plat.h"
+#include "cachesrc.h"
 
 Library g_lib;
 _Atomic int g_loaders;
@@ -26,6 +27,7 @@ static LibEntry *add(const char *path, const char *rel, int kind) {
     snprintf(e->path, sizeof e->path, "%s", path);
     snprintf(e->rel, sizeof e->rel, "%s", rel);
     e->kind = kind;
+    if (kind == LIB_TRACK) { struct stat st; if (stat(path, &st) == 0) e->fsize = (long long)st.st_size; }
     if (kind == LIB_TRACK) g_lib.ntracks++; else if (kind == LIB_DIR) g_lib.ndirs++;
     return e;
 }
@@ -175,8 +177,19 @@ void library_set_grid(const char *path, double bpm, int user_grid) {
 
 /* Decode a track to the end only to see whether it is damaged (tracks that
  * were analysed before the check existed). Yields to loading decks. */
+/* wait while a deck loads or a jump on a long track waits for audio */
+static void yield_to_decks(void) {
+    int told = 0;
+    while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_urgent) > 0) && !atomic_load(&g_lib.stop)) {
+        if (atomic_load(&g_urgent) > 0) {
+            if (!told) { od2_log("library: paused for a jump"); told = 1; }
+            SDL_Delay(5);
+        } else SDL_Delay(100);
+    }
+}
+
 static void check_only(const char *path) {
-    while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(200);
+    while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_urgent) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(atomic_load(&g_urgent) > 0 ? 5 : 200);
     if (atomic_load(&g_lib.stop)) return;
     Decoder *dec = decoder_open(path, g_lib.rate);
     if (!dec) { library_set_damaged(path, 1); return; }
@@ -184,9 +197,84 @@ static void check_only(const char *path) {
     int aborted = 0;
     while (decoder_read(dec, buf, 4096) > 0) {
         if (atomic_load(&g_lib.stop)) { aborted = 1; break; }
-        while (atomic_load(&g_loaders) > 0 && !atomic_load(&g_lib.stop)) SDL_Delay(100);
+        yield_to_decks();
     }
     if (!aborted) library_set_damaged(path, decoder_damaged(dec));
+    decoder_close(dec);
+}
+
+/* Low-res backup audio made in the background (Settings > Audio cache >
+ * "Low-res in background"), so a long track has it on its first load. */
+static int bg_lowres_on(int needs_lowres) {
+    return g_set.acache_lowres_bg && !g_set.acache_off && (g_set.acache_lowres != ACACHE_LOWRES_OFF || needs_lowres);
+}
+static void lowres_done(LowresEnc *le, const char *lf, const char *rel, double t0) {
+    if (lowres_enc_finish(le, lf) != 0) { od2_log("library: %s low-res backup audio could not be written", rel); return; }
+    struct stat st; double mb = stat(lf, &st) == 0 ? st.st_size / 1e6 : 0;
+    od2_log("library: %s low-res backup audio %.1f MB (%.1f s)", rel, mb, now_seconds() - t0);
+}
+
+/* Cache cleanup, once per start: low-res copies and MP3 seek tables name
+ * their track (cachesrc.h). Removed: those of a track that changed (it is
+ * there, but its cache name is another), those of a track that is gone (or
+ * unknown) and not used for 30 days -- a track that was moved keeps its
+ * cache name, and one on a drive that is not plugged in keeps its copy for a
+ * while -- and temporary files older than an hour (a writer that crashed). */
+static void cache_cleanup(void) {
+    static int done;
+    if (done || !g_lib.cache[0]) return;
+    done = 1;
+    DIR *dir = opendir(g_lib.cache);
+    if (!dir) return;
+    time_t now = time(NULL);
+    int removed = 0; long long bytes = 0;
+    struct dirent *de;
+    while ((de = readdir(dir)) && !atomic_load(&g_lib.stop)) {
+        const char *nm = de->d_name; size_t l = strlen(nm);
+        int tmp = l > 4 && !strcmp(nm + l - 4, ".tmp");
+        int lr = l > 7 && !strcmp(nm + l - 7, ".lowres"), sk = l > 5 && !strcmp(nm + l - 5, ".seek");
+        if (!tmp && !lr && !sk) continue;
+        char p[1400]; snprintf(p, sizeof p, "%s/%s", g_lib.cache, nm);
+        struct stat st;
+        if (stat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        int drop = 0;
+        if (tmp) drop = now - st.st_mtime > 3600;
+        else {
+            char src[1024], want[1200];
+            if (cache_src_read(p, src, sizeof src) == 0 && stat(src, &(struct stat){0}) == 0) {
+                if (lr) cache_lowres_file(g_lib.cache, src, want, sizeof want);
+                else cache_seek_file(g_lib.cache, src, want, sizeof want);
+                const char *b = strrchr(want, '/');
+                drop = strcmp(b ? b + 1 : want, nm) != 0;          /* the track changed since */
+            } else drop = now - st.st_mtime > 30L * 24 * 3600;     /* gone (or unknown) and not used for 30 days */
+        }
+        if (drop && remove(p) == 0) { removed++; bytes += st.st_size; }
+    }
+    closedir(dir);
+    if (removed) od2_log("library: removed %d old cache files (%.1f MB)", removed, bytes / 1e6);
+}
+
+/* a track analysed before: decode it once more, for the low-res copy only */
+static void lowres_only(const char *path, const char *rel, long long fsize, double dur) {
+    char lf[1200]; cache_lowres_file(g_lib.cache, path, lf, sizeof lf);
+    if (stat(lf, &(struct stat){0}) == 0) return;
+    while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_urgent) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(atomic_load(&g_urgent) > 0 ? 5 : 200);
+    if (atomic_load(&g_lib.stop)) return;
+    Decoder *dec = decoder_open(path, g_lib.rate);
+    if (!dec) return;
+    int needs = decoder_caps(dec).needs_lowres;
+    LowresEnc *le = NULL;
+    if (bg_lowres_on(needs) && acache_wants_lowres(fsize, dur, needs) && (le = lowres_enc_new(g_lib.rate)) &&
+        (lowres_enc_source(le, path), lowres_enc_stream(le, lf) == 0)) {
+        double t0 = now_seconds();
+        int16_t buf[4096 * 2]; int n, aborted = 0;
+        while ((n = decoder_read(dec, buf, 4096)) > 0) {
+            lowres_enc_feed(le, buf, n);
+            if (atomic_load(&g_lib.stop)) { aborted = 1; break; }
+            yield_to_decks();
+        }
+        if (aborted) lowres_enc_free(le); else lowres_done(le, lf, rel, t0);
+    } else lowres_enc_free(le);
     decoder_close(dec);
 }
 
@@ -196,12 +284,14 @@ static void check_only(const char *path) {
 static int worker(void *p) {
     (void)p;
     plat_lower_thread(15);
+    cache_cleanup();
     while (!atomic_load(&g_lib.stop)) {
-        char path[1024], rel[512]; int found = 0;
+        char path[1024], rel[512]; int found = 0; long long fsize = 0; double dur = 0;
         SDL_LockMutex(g_lib.mu);
         for (int i = 0; i < g_lib.n; i++)
             if (g_lib.e[i].kind == LIB_TRACK && g_lib.e[i].state == 0) {
                 snprintf(path, sizeof path, "%s", g_lib.e[i].path); snprintf(rel, sizeof rel, "%s", g_lib.e[i].rel);
+                fsize = g_lib.e[i].fsize; g_lib.e[i].lr_checked = 1;
                 g_lib.e[i].state = 2; found = 1; break;               /* 2: being analysed (drawn as pending) */
             }
         if (!found)                                                     /* then: decode-check tracks analysed before */
@@ -210,26 +300,52 @@ static int worker(void *p) {
                     snprintf(path, sizeof path, "%s", g_lib.e[i].path); snprintf(rel, sizeof rel, "%s", g_lib.e[i].rel);
                     g_lib.e[i].damaged = -2; found = 2; break;
                 }
+        if (!found)                                                     /* then: low-res copies for long tracks analysed before */
+            for (int i = 0; i < g_lib.n; i++)
+                if (g_lib.e[i].kind == LIB_TRACK && g_lib.e[i].state == 1 && !g_lib.e[i].lr_checked) {
+                    g_lib.e[i].lr_checked = 1;
+                    if (g_lib.e[i].duration <= g_set.acache_window_s || !g_set.acache_lowres_bg) continue;
+                    snprintf(path, sizeof path, "%s", g_lib.e[i].path); snprintf(rel, sizeof rel, "%s", g_lib.e[i].rel);
+                    fsize = g_lib.e[i].fsize; dur = g_lib.e[i].duration; found = 3; break;
+                }
         SDL_UnlockMutex(g_lib.mu);
         if (!found) break;
         if (found == 2) { check_only(path); continue; }
-        while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(200);
+        if (found == 3) { lowres_only(path, rel, fsize, dur); continue; }
+        while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_urgent) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(atomic_load(&g_urgent) > 0 ? 5 : 200);
         if (atomic_load(&g_lib.stop)) break;
         double t0 = now_seconds();
         AnalysisResult r; memset(&r, 0, sizeof r);
         Decoder *dec = decoder_open(path, g_lib.rate);
         if (!dec) { library_set_damaged(path, 1); library_note(path, &r); continue; }
         Analyzer *an = analyzer_new(g_lib.rate, NULL);
+        /* low-res copy in the same pass: kept in RAM until the track is longer
+         * than the decoding window, then (if it wants one) written as it goes */
+        int needs = decoder_caps(dec).needs_lowres;
+        char lf[1200]; cache_lowres_file(g_lib.cache, path, lf, sizeof lf);
+        LowresEnc *le = bg_lowres_on(needs) && stat(lf, &(struct stat){0}) != 0 ? lowres_enc_new(g_lib.rate) : NULL;
+        lowres_enc_source(le, path);
+        int streaming = 0; int64_t frames = 0;
         int16_t buf[4096 * 2];
         int n, aborted = 0;
         while ((n = decoder_read(dec, buf, 4096)) > 0) {
             analyzer_feed(an, buf, n);
+            if (le) {
+                lowres_enc_feed(le, buf, n);
+                frames += n;
+                if (!streaming && frames > (int64_t)g_set.acache_window_s * g_lib.rate) {
+                    if (acache_wants_lowres(fsize, (double)frames / g_lib.rate, needs) && lowres_enc_stream(le, lf) == 0) streaming = 1;
+                    else { lowres_enc_free(le); le = NULL; }
+                }
+            }
             if (atomic_load(&g_lib.stop)) { aborted = 1; break; }
             /* yield to a deck that started loading */
-            while (atomic_load(&g_loaders) > 0 && !atomic_load(&g_lib.stop)) SDL_Delay(100);
+            yield_to_decks();
         }
         if (!aborted) library_set_damaged(path, decoder_damaged(dec));
         decoder_close(dec);
+        if (le && streaming && !aborted) lowres_done(le, lf, rel, t0);
+        else lowres_enc_free(le);                       /* short track, or stopped */
         if (!aborted) {
             int ok = analyzer_finish(an, &r) == 0;
             if (ok) {
@@ -430,17 +546,20 @@ void library_open(const char *root, const char *cache, int rate) {
         AnalysisResult r;
         e->key_det = -1;
         e->damaged = check_mark_load(cache, e->path);
+        e->est_dur = -1;
         if (cache_load(cache, e->path, &r) == 0) {
             e->key_det = r.key;
             e->bpm = r.bpm; e->duration = r.duration; e->state = r.bpm > 0 ? 1 : -1; e->user_grid = r.user_grid;
             e->lufs = r.lufs > LOUD_UNKNOWN + 1 ? r.lufs : 0;
             free(r.wave); cached++;
-        }
+        } else if (e->fsize > 1000000)                 /* not analysed: the browser flags disc play from this */
+            e->est_dur = decoder_estimate_seconds(e->path, e->fsize);
     }
     if (view == VIEW_FOLDER || view == VIEW_FAV) { if (g_set.sort) library_sort(g_set.sort); }
     else if (view != VIEW_PLS && g_set.list_sort > 0) library_sort(g_set.list_sort - 1);
     od2_log("library: %s: %d folders, %d tracks (%d already analysed)%s", root[0] ? root : "(drives)", g_lib.ndirs, g_lib.ntracks, cached,
             k ? "  [folder BPM range set]" : "");
+    if (getenv("OD2_TEST") && getenv("OD2_LIB_PAUSE")) atomic_store(&g_lib.pause, 1);   /* tests: the library holds back */
     g_lib.worker = SDL_CreateThread(worker, "od2-library", NULL);
 }
 
@@ -453,6 +572,18 @@ void library_reopen(const char *root) {
     atomic_store(&g_lib.stop, 0); atomic_store(&g_lib.done, 0); atomic_store(&g_lib.pause, 0);
     char cache[1024]; snprintf(cache, sizeof cache, "%s", g_lib.cache);
     library_open(root, cache, g_lib.rate);
+}
+
+void library_wake(void) {
+    if (!g_lib.mu) return;
+    SDL_LockMutex(g_lib.mu);
+    for (int i = 0; i < g_lib.n; i++) g_lib.e[i].lr_checked = 0;
+    SDL_UnlockMutex(g_lib.mu);
+    if (g_lib.worker && atomic_load(&g_lib.done) && !atomic_load(&g_lib.stop)) {
+        SDL_WaitThread(g_lib.worker, NULL);
+        atomic_store(&g_lib.done, 0);
+        g_lib.worker = SDL_CreateThread(worker, "od2-library", NULL);
+    }
 }
 
 void library_close(void) {

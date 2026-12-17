@@ -9,6 +9,7 @@
  * "key = value" lines: unknown keys are skipped, missing ones keep their
  * default, so old and new versions can share one file. */
 #include "od2.h"
+#include "acache.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +28,7 @@ static char g_path[1100];
 /* Main settings view order. Theme colour controls live under Layout, so they
  * remain valid settings keys but are intentionally omitted from this list. */
 static const int SETTINGS_ORDER[] = {
-    SET_LINK, SET_LAYOUT, SET_MAPPING, SET_AUDIO, SET_GAIN, SET_STEMS, SET_DVS, SET_CREDITS,
+    SET_LINK, SET_LAYOUT, SET_MAPPING, SET_AUDIO, SET_ACACHE, SET_GAIN, SET_STEMS, SET_DVS, SET_CREDITS,
     SET_FPS, SET_HPF, SET_MASTER_GAIN, SET_KEYLOCK, SET_RANGE, SET_QUANTIZE,
     SET_QUANT_DIV, SET_STATS, SET_ZOOM, SET_XCURVE, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,
     SET_PLAY_QUANT, SET_SYNC_LOCK, SET_PLAYED, SET_KEYSRC, SET_BPM_RANGE
@@ -78,6 +79,7 @@ static const char *NAMES[NSETTINGS] = {       /* the list's labels, by row (od2.
     [SET_PLAYED] = "Played-track marks (this set)", [SET_KEYSRC] = "Key shown", [SET_BPM_RANGE] = "BPM range for this folder",
     [SET_STEMS] = "Stems", [SET_DVS] = "DVS decoder", [SET_LINK] = "Sync over WiFi", [SET_LAYOUT] = "Layout", [SET_MAPPING] = "Button & MIDI mapping",
     [SET_AUDIO] = "Audio routing & headphone cue", [SET_CREDITS] = "Credits",
+    [SET_ACACHE] = "Audio cache (long tracks, memory)",
 };
 const char *BACKDROP_NAMES[NBACKDROPS] = { "GRADIENT", "BUBBLES", "PILLS", "BEACH", "UNDERWATER", "SMILEY" };
 const char *settings_name(int i) { return i >= 0 && i < NSETTINGS ? NAMES[i] : ""; }
@@ -118,7 +120,7 @@ void settings_value(int i, char *b, size_t n) {
         if (from[0]) snprintf(b, n, "%s  (from %s)", v, from); else snprintf(b, n, "%s", v);
         break;
     }
-    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_DVS: case SET_LINK: case SET_LAYOUT: snprintf(b, n, "OPEN"); break;
+    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_DVS: case SET_LINK: case SET_LAYOUT: case SET_ACACHE: snprintf(b, n, "OPEN"); break;
     default: b[0] = 0;
     }
 }
@@ -196,8 +198,8 @@ void settings_change(int i, int dir) {
         folder_range_set(g_lib.root, k);
         g_set.bpm_range = k; g_ui.reanalyse = 1; break;
     }
-    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_DVS: case SET_LINK: case SET_LAYOUT:
-        g_ui.sub = i == SET_MAPPING ? 1 : i == SET_AUDIO ? 2 : i == SET_GAIN ? 4 : i == SET_STEMS ? 5 : i == SET_LAYOUT ? 6 : i == SET_LINK ? 7 : i == SET_DVS ? 8 : 3;
+    case SET_MAPPING: case SET_AUDIO: case SET_CREDITS: case SET_GAIN: case SET_STEMS: case SET_DVS: case SET_LINK: case SET_LAYOUT: case SET_ACACHE:
+        g_ui.sub = i == SET_MAPPING ? 1 : i == SET_AUDIO ? 2 : i == SET_GAIN ? 4 : i == SET_STEMS ? 5 : i == SET_LAYOUT ? 6 : i == SET_LINK ? 7 : i == SET_DVS ? 8 : i == SET_ACACHE ? 9 : 3;
         g_ui.sub_sel = 0; g_ui.sub_scroll = 0; g_ui.map_confirm = 0; return;
     }
     apply(i);
@@ -206,6 +208,7 @@ void settings_change(int i, int dir) {
 void settings_load(const char *data_dir) {
     snprintf(g_path, sizeof g_path, "%s/settings.conf", data_dir);
     g_set.bcols = BC_DEFAULT;
+    g_set.acache_pre_s = 5; g_set.acache_window_s = 5 * 60;  g_set.acache_lowres = ACACHE_LOWRES_DISC; g_set.acache_lowres_bg = 1;
     const char *e = getenv("OD2_FPS");
     if (e && *e) g_set.fps = atoi(e) >= 45 ? 60 : 30;
     FILE *f = fopen(g_path, "r");
@@ -252,6 +255,11 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "cue_mix")) g_set.cue_mix = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "cue_level")) g_set.cue_level = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "hp_auto_master")) g_set.hp_auto = v != 0;
+            else if (!strcmp(k, "acache_pre_s")) g_set.acache_pre_s = clampi(v, 1, 30);
+            else if (!strcmp(k, "acache_window_s")) g_set.acache_window_s = clampi(v / ACACHE_WINDOW_STEP * ACACHE_WINDOW_STEP, ACACHE_WINDOW_MIN_S, 4 * 3600);
+            else if (!strcmp(k, "acache_off")) g_set.acache_off = v ? 1 : 0;
+            else if (!strcmp(k, "acache_lowres_bg")) g_set.acache_lowres_bg = v ? 1 : 0;
+            else if (!strcmp(k, "acache_lowres")) g_set.acache_lowres = clampi(v, ACACHE_LOWRES_OFF, ACACHE_LOWRES_ALL);
             else if (!strcmp(k, "hp_sync_ms")) g_set.hp_sync = v < -150 ? -150 : v > 150 ? 150 : v;
             else if (!strcmp(k, "cue_buffer_ms")) g_set.cue_margin = v < 0 ? 0 : v > 50 ? 50 : v;
             else if (!strcmp(k, "autogain")) g_set.ag_on = v != 0;
@@ -323,6 +331,8 @@ void settings_save(void) {
     fprintf(f, "browser_sort = %d\nkey_shown_detected = %d\n", g_set.sort, g_set.key_src);
     fprintf(f, "browser_columns = %d\nlist_sort = %d\nprepare_remove_played = %d\n", g_set.bcols, g_set.list_sort, g_set.prep_autoremove);
     fprintf(f, "out_mode = %d\nmaster_mono = %d\ncue_mix = %d\ncue_level = %d\nhp_auto_master = %d\n", g_set.out_mode, g_set.master_mono, g_set.cue_mix, g_set.cue_level, g_set.hp_auto);
+    fprintf(f, "# Audio cache (long tracks): jump points +- s, decoding window s, low-res backup audio 0 off / 1 disc play / 2 all long tracks\n"
+               "acache_pre_s = %d\nacache_window_s = %d\nacache_lowres = %d\nacache_lowres_bg = %d\nacache_off = %d\n", g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres, g_set.acache_lowres_bg, g_set.acache_off);
     fprintf(f, "# TWO DEVICES: hp_sync_ms > 0 delays the master, < 0 the headphones; cue_buffer_ms = spare headphone buffer\nhp_sync_ms = %d\ncue_buffer_ms = %d\n", g_set.hp_sync, g_set.cue_margin);
     fprintf(f, "autogain = %d\nautogain_target = %d\nautogain_measure = %d\nautogain_max_boost = %d\n"
                "autogain_max_cut = %d\nautogain_wait_for_stop = %d\nmanual_gain_mode = %d\n",
@@ -410,6 +420,185 @@ void gain_row_change(int i, int dir) {
     case 13: g_set.lim_knee_db = step(KNEE, 4, g_set.lim_knee_db, dir); break;
     }
     gain_apply();
+}
+
+/* ---- audio cache submenu -------------------------------------------------------
+ * Long tracks are decoded only around the playhead and their jump points
+ * (acache.h, track.c). The window cannot grow past what memory allows. */
+static const char *ACACHE_NAMES[NACACHEROWS] = { "Jump point pre-decode", "Decoding window", "Low-res backup audio", "Low-res in background", "Caching (long tracks)" };
+const char *ACACHE_LOWRES_NAMES[3] = { "OFF", "DISC PLAY ONLY", "ALL LONG TRACKS" };
+const char *acache_row_name(int i) { return i >= 0 && i < NACACHEROWS ? ACACHE_NAMES[i] : ""; }
+
+int acache_max_window(void) {
+    long avail = mem_available_mb();
+    if (avail < 0) return 4 * 3600;                    /* the system does not say: no limit */
+    AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+    AcacheBytes d[2];
+    for (int k = 0; k < 2; k++) d[k] = acache_need(&s, g_eng.rate ? g_eng.rate : 44100, ACACHE_REF_POINTS, 0, 0, 0);
+    int w = acache_max_window_s(avail, atomic_load(&g_pcm_bytes), d, g_eng.rate ? g_eng.rate : 44100);
+    return w > 4 * 3600 ? 4 * 3600 : w;                 /* no track is longer (MAX_CHUNKS) */
+}
+
+void acache_row_value(int i, char *b, size_t n) {
+    switch (i) {
+    case 0: snprintf(b, n, "\xC2\xB1 %d s", g_set.acache_pre_s); break;
+    case 1: snprintf(b, n, "%d:%02d min", g_set.acache_window_s / 60, g_set.acache_window_s % 60); break;
+    case 2: snprintf(b, n, "%s", ACACHE_LOWRES_NAMES[clampi(g_set.acache_lowres, 0, 2)]); break;
+    case 3: snprintf(b, n, "%s", g_set.acache_lowres_bg ? "ON" : "OFF"); break;
+    case 4: snprintf(b, n, "%s", g_set.acache_off ? "OFF (decode in full)" : "ON"); break;
+    default: b[0] = 0;
+    }
+}
+
+void acache_row_change(int i, int dir) {
+    switch (i) {
+    case 0: g_set.acache_pre_s = clampi(g_set.acache_pre_s + dir, 1, 30); break;
+    case 1: {
+        int max = acache_max_window();
+        int w = g_set.acache_window_s + dir * ACACHE_WINDOW_STEP;
+        if (dir > 0 && w > max) { ui_toast("Largest window this device allows: %d:%02d min", max / 60, max % 60); w = g_set.acache_window_s > max ? g_set.acache_window_s : max; }
+        g_set.acache_window_s = clampi(w, ACACHE_WINDOW_MIN_S, 4 * 3600);
+        break;
+    }
+    case 2: g_set.acache_lowres = clampi(g_set.acache_lowres + dir, ACACHE_LOWRES_OFF, ACACHE_LOWRES_ALL); library_wake(); break;
+    case 3: g_set.acache_lowres_bg = !g_set.acache_lowres_bg; library_wake(); break;
+    case 4:
+        if (!g_set.acache_off) {
+            long av = mem_available_mb();
+            if (av >= 0 && av < ACACHE_OFF_MIN_MB) { ui_toast("Caching stays on: %ld MB free, %d MB needed to decode long tracks in full", av, ACACHE_OFF_MIN_MB); break; }
+        }
+        g_set.acache_off = !g_set.acache_off;
+        break;
+    }
+    acache_apply();
+}
+
+/* the memory guard: the window in force when memory is short (0 = the setting) */
+static _Atomic int g_acache_trim;
+static _Atomic long long g_acache_file_budget = -1;     /* -1: not known yet (no limit) */
+
+int acache_is_discplay(long long file_bytes, double length_s) {
+    if (g_set.acache_off || length_s <= 0 || length_s <= g_set.acache_window_s) return 0;   /* decoded in full */
+    return acache_file_too_big(file_bytes);
+}
+
+int acache_wants_lowres(long long file_bytes, double length_s, int needs_lowres) {
+    if (g_set.acache_off || length_s <= g_set.acache_window_s) return 0;   /* decoded in full */
+    return needs_lowres || g_set.acache_lowres == ACACHE_LOWRES_ALL ||
+           (g_set.acache_lowres == ACACHE_LOWRES_DISC && acache_file_too_big(file_bytes));
+}
+
+int acache_file_too_big(long long file_bytes) {
+    long long b = atomic_load(&g_acache_file_budget);
+    if (b < 0) {                                        /* before the first tick: from the memory free now */
+        long av = mem_available_mb();
+        if (av < 0) return 0;
+        AcacheSettings st = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+        b = acache_file_budget(av, 0, &st, g_eng.rate ? g_eng.rate : 44100);
+    }
+    return file_bytes > b;
+}
+
+AcacheSettings acache_current(void) {
+    AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+    int w = atomic_load(&g_acache_trim);
+    if (w > 0 && w < s.window_s) s.window_s = w;
+    return s;
+}
+
+void acache_tick(void) {
+    static Uint32 last; static unsigned seen[2];
+    Uint32 now = SDL_GetTicks();
+    unsigned ser[2] = { 0, 0 };
+    for (int k = 0; k < 2; k++) if (g_eng.deck[k].track) ser[k] = g_eng.deck[k].track->serial;
+    if (now - last < 2000 && ser[0] == seen[0] && ser[1] == seen[1]) return;
+    last = now; seen[0] = ser[0]; seen[1] = ser[1];
+    long avail = mem_available_mb();
+    int rate = g_eng.rate ? g_eng.rate : 44100;
+    AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+    long long heldf = 0;                                 /* files of loaded long tracks count as free for the budget */
+    for (int k = 0; k < 2; k++) { Track *t = g_eng.deck[k].track; if (t && t->windowed && !t->disc) heldf += (long long)t->file_size; }
+    atomic_store(&g_acache_file_budget, avail < 0 ? -1 : acache_file_budget(avail, heldf, &s, rate));
+    AcacheBytes d[2]; memset(d, 0, sizeof d);
+    long long held = 0; int any = 0;
+    for (int k = 0; k < 2; k++) {
+        Track *t = g_eng.deck[k].track;
+        if (!t || !t->windowed) continue;
+        any = 1;
+        PcmHint h; int np = engine_track_hint(t, &h) ? h.npoints : ACACHE_REF_POINTS;
+        d[k] = acache_need(&s, rate, np, 0, 0, 0);     /* its file and low-res audio are in RAM already: MemAvailable has them */
+        for (int i = 0; i < MAX_CHUNKS; i++) if (t->chunk[i]) held += (long long)CHUNK_FRAMES * 4;
+    }
+    int w = 0;
+    if (any && avail >= 0) {
+        int playing[2] = { 1, 1 };                     /* jump points are never dropped */
+        int r = acache_trim(&s, avail, held, rate, d, playing, &w);
+        if (r == 0) w = 0;
+        if (r == 2) od2_log("acache: not even a %d:%02d window fits (%ld MB free)", w / 60, w % 60, avail);
+    }
+    /* hysteresis: shrink at once; grow back only by a minute or more (or to
+     * the setting), so small swings of free memory do not flap the window */
+    int was = atomic_load(&g_acache_trim), cur = was ? was : s.window_s, want = w ? w : s.window_s;
+    if (want < cur || want >= s.window_s || want >= cur + 60) {
+        if (want >= s.window_s) w = 0;
+        if (w != was) {
+            atomic_store(&g_acache_trim, w);
+            static int told;                               /* message: when trimming starts or drops by a minute */
+            if (w && (!was || w <= told - 60)) {
+                ui_toast_for(5000, "Audio cache trimmed to %d:%02d per deck (low memory)", w / 60, w % 60);
+                told = w;
+            }
+            if (!w) told = 0;
+            if (w) od2_log("acache: Audio cache trimmed to %d:%02d per deck (low memory), %ld MB free", w / 60, w % 60, avail);
+            else od2_log("acache: window back to %d:%02d", s.window_s / 60, s.window_s % 60);
+        }
+    }
+}
+
+/* the loaded tracks' caches follow (track.c); the file budget (which files
+ * play from the SD card) is worked out again from the new window at once */
+void acache_apply(void) {
+    atomic_store(&g_acache_file_budget, -1);
+    library_revision++;                                 /* controllers fetch the rows again (disc-play flags) */
+}
+
+void acache_status(AcacheStatus *st) {
+    int rate = g_eng.rate ? g_eng.rate : 44100;
+    AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+    memset(st, 0, sizeof *st);
+    for (int k = 0; k < 2; k++) {
+        Track *t = g_eng.deck[k].track;
+        if (t && t->windowed && atomic_load(&t->decode_state) > 0) {   /* the long track loaded on this deck */
+            PcmHint h; int np = engine_track_hint(t, &h) ? h.npoints : ACACHE_REF_POINTS;
+            int lr = t->lowres != NULL || atomic_load(&t->lowres_busy);
+            st->need[k] = acache_need(&s, rate, np, t->disc ? 0 : (long long)t->file_size, (double)t->total_frames / t->rate, lr);
+            if (t->lowres) { st->need[k].total += (long long)lowres_bytes(t->lowres) - st->need[k].lowres; st->need[k].lowres = (long long)lowres_bytes(t->lowres); }
+        } else {                                       /* a 2 h 128 kbps MP3 */
+            st->reference[k] = 1;
+            st->need[k] = acache_need(&s, rate, ACACHE_REF_POINTS, 2LL * 3600 * 128000 / 8, 2 * 3600,
+                                      g_set.acache_lowres != ACACHE_LOWRES_OFF);
+        }
+    }
+    st->free_mb = mem_available_mb();
+    st->max_window_s = acache_max_window();
+    if (st->free_mb >= 0) {                             /* files larger than this play from the SD card */
+        long long heldf = 0;
+        for (int k = 0; k < 2; k++) { Track *t = g_eng.deck[k].track; if (t && t->windowed && !t->disc) heldf += (long long)t->file_size; }
+        st->disc_over = acache_file_budget(st->free_mb, heldf, &s, rate);
+    } else st->disc_over = -1;
+    SdResult sd = sdtest_result();
+    double ram = acache_jump_delay_ms(0, 0, &sd, 512, rate, 1.0);
+    snprintf(st->jump_line[0], sizeof st->jump_line[0], "compressed track in RAM     ~%.0f ms late (late join)", ram);
+    if (!sd.done) {
+        snprintf(st->sd_line, sizeof st->sd_line, "SD card     measuring...");
+        snprintf(st->jump_line[1], sizeof st->jump_line[1], "disc play     measuring...");
+    } else {
+        double typ = acache_jump_delay_ms(1, 0, &sd, 512, rate, 1.0), worst = acache_jump_delay_ms(1, 1, &sd, 512, rate, 1.0);
+        snprintf(st->sd_line, sizeof st->sd_line, "SD card     read %.0f MB/s \xC2\xB7 seek %.1f ms typ, %.0f ms worst", sd.read_mbs, sd.seek_typ_ms, sd.seek_worst_ms);
+        snprintf(st->jump_line[1], sizeof st->jump_line[1], "disc play     ~%.0f ms typ, ~%.0f ms worst (late join)", typ, worst);
+        st->jump_warn[1] = acache_jump_warn(worst) && g_set.acache_lowres == ACACHE_LOWRES_OFF;
+    }
+    snprintf(st->jump_line[2], sizeof st->jump_line[2], "with low-res audio     on time (low-res, then full quality)");
 }
 
 /* ---- audio routing submenu ------------------------------------------------------

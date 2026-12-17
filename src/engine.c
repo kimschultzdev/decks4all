@@ -1416,6 +1416,33 @@ void engine_close(void) {
     for (int k = 0; k < 2; k++) { track_release(g_eng.deck[k].track); g_eng.deck[k].track = NULL; }
 }
 
+/* where a deck plays a track and can jump to (the cache manager of a long
+ * track asks this from its own thread; the fields are plain reads) */
+int engine_track_hint(const Track *t, PcmHint *h) {
+    memset(h, 0, sizeof *h);
+    h->slip = -1;
+    for (int k = 0; k < 2; k++) {
+        const Deck *d = &g_eng.deck[k];
+        if (d->track != t) continue;
+        double r = t->rate;
+        int n = 0;
+#define PT(f) do { if (n < (int)(sizeof h->points / sizeof h->points[0])) h->points[n++] = (int64_t)(f); } while (0)
+        h->playhead = (int64_t)d->pos; h->playing = d->playing;
+        if (d->slipping) h->slip = (int64_t)d->slip_pos;
+        PT(d->cue);
+        if (d->manual_in || d->loop_end > d->loop_start) PT(d->loop_start);   /* LOOP IN set (OUT jumps back there) or a loop to re-enter */
+        for (int i = 0; i < NHOTCUES; i++) if (d->hotcue[i] >= 0) PT(d->hotcue[i] * r);
+        for (int i = 0; i < 8; i++) if (d->cues.mask >> i & 1) { PT(d->cues.hot[i] * r); if (d->cues.end[i] > d->cues.hot[i]) PT(d->cues.end[i] * r); }
+        for (int i = 0; i < d->cues.count && i < 10; i++) { PT(d->cues.memory[i] * r); if (d->cues.out[i] > d->cues.memory[i]) PT(d->cues.out[i] * r); }
+#undef PT
+        h->npoints = n;
+        if (d->loop_on && d->loop_end > d->loop_start) { h->loop_in = (int64_t)d->loop_start; h->loop_out = (int64_t)d->loop_end; }
+        return 1;
+    }
+    if (g_eng.ed_track == t) { h->playhead = (int64_t)g_eng.ed_pos; h->playing = g_eng.ed_playing; return 1; }
+    return 0;
+}
+
 /* ---- commands (UI thread) ---------------------------------------------- */
 
 static void jump_to(Deck *d, double pos) {

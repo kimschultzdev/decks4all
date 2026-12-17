@@ -21,7 +21,7 @@
 VERSION = 1.5.7
 SRC = src/main.c src/engine.c src/track.c src/decoder.c src/analysis.c src/library.c src/ui.c \
       src/settings.c src/fx.c src/editor.c src/mapping.c src/fonts.c src/third.c src/plat.c src/key.c \
-      src/stems.c src/lowres.c src/acache.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
+      src/stems.c src/lowres.c src/acache.c src/pcmcache.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
       src/m4a.c $(wildcard third_party/faad2/libfaad/*.c) \
       third_party/alac/alac_dec.c third_party/alac/ag_dec.c third_party/alac/dp_dec.c \
       third_party/alac/matrix_dec.c third_party/alac/ALACBitUtilities.c \
@@ -217,6 +217,7 @@ checks: host tempo-test lowres-test acache-test track-valid-test
 	sh test/seek_test.sh
 	sh test/cache_long.sh
 	sh test/acache_settings.sh
+	sh test/long_track.sh
 
 .PHONY: track-valid-test
 track-valid-test: build/track_valid_test

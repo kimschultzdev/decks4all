@@ -113,6 +113,7 @@ typedef struct {
 } CoverArt;
 void cover_load(CoverArt *out,const char *path);
 
+typedef struct PcmCache PcmCache;
 typedef struct Track {
     CoverArt cover;
     atomic_int cover_ready;
@@ -161,10 +162,41 @@ typedef struct Track {
     uint8_t *swave;                     /* NSTEMS bytes per waveform column: each stem's level */
     _Atomic int swave_cols;
 
+    /* Long tracks (acache.h): only a window around the playhead and the jump
+     * points are decoded, by a cache manager (pcmcache.c), from the
+     * compressed file held in RAM. Decided once at load. */
+    int      windowed;
+    int      disc;                      /* windowed, and read from the SD card (file too big for RAM) */
+    PcmCache *cache;
+    unsigned char *file_data;           /* the compressed file (windowed tracks) */
+    size_t   file_size;
+    void    *sync_rd;                   /* track_read_sync()'s decoder and buffer (UI thread) */
+
     _Atomic int cancel;
     SDL_Thread *thread;
     _Atomic int refs;                   /* freed when it drops to 0 */
 } Track;
+
+/* what the cache manager keeps decoded for a track: where its deck plays and jumps to */
+typedef struct {
+    int64_t playhead;                   /* frames */
+    int     playing;
+    int64_t slip;                       /* slip position, -1 none */
+    int64_t points[48];                 /* cue, hot cues and their loop ends, memory cues and their outs */
+    int     npoints;
+    int64_t loop_in, loop_out;          /* active loop, 0 0 none */
+} PcmHint;
+int       engine_track_hint(const Track *t, PcmHint *h);   /* 1: t is on a deck (engine.c) */
+PcmCache *pcmcache_start(Track *t, const char *seek_file);
+void      pcmcache_stop(PcmCache *c);
+void      pcmcache_urgent(PcmCache *c, int64_t frame);      /* decode from frame first (a jump) */
+int       pcmcache_ready_at(const PcmCache *c, int64_t frame);
+/* stereo frames [f, f+n) for code outside the audio thread that needs them
+ * now (the grid editor): from the chunks when decoded, else decoded on the
+ * spot (windowed tracks). UI thread only. Returns frames read. */
+int       track_read_sync(Track *t, int64_t f, int16_t *out, int n);
+int16_t  *track_pcm_alloc(void);        /* one chunk, counted in g_pcm_bytes */
+void      track_pcm_free(int16_t *c);
 
 /* ---- stems (stems.c) ------------------------------------------------------ */
 enum { STEM_VOC, STEM_DRM, STEM_BAS, STEM_INS, NSTEMS };
@@ -179,6 +211,7 @@ int     stems_suffix(const char *name, size_t *base_len);
 int     stems_is_folder(const char *name);
 long    mem_available_mb(void);                 /* -1 where the system does not say */
 extern _Atomic long long g_pcm_bytes;           /* decoded audio held by all tracks */
+extern _Atomic long long g_pcm_peak;            /* the most g_pcm_bytes has been */
 #define STEM_MEM_MAX_MB 700                     /* every device is treated as a 1 GB one */
 #define STEM_MEM_RESERVE_MB 150                 /* never leave the system less than this */
 int     stems_offset(const char *track_path, char stem_paths[NSTEMS][1024], int mask, int rate, int *offset);
@@ -1064,6 +1097,7 @@ void        acache_row_value(int i, char *buf, size_t n);
 void        acache_row_change(int i, int dir);
 void        acache_apply(void);        /* settings changed: tell the loaded tracks' caches */
 int         acache_max_window(void);   /* largest window (s) the memory allows now */
+AcacheSettings acache_current(void);   /* the settings in force (the window may be trimmed, see acache_trim) */
 /* what Settings > Audio cache shows below its rows */
 typedef struct {
     AcacheBytes need;          /* one deck, worst case */

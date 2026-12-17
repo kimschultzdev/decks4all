@@ -461,6 +461,11 @@ void acache_row_change(int i, int dir) {
     acache_apply();
 }
 
+AcacheSettings acache_current(void) {
+    AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+    return s;
+}
+
 void acache_apply(void) { }                            /* the loaded tracks' caches follow (track.c) */
 
 void acache_status(AcacheStatus *st) {

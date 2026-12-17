@@ -2100,7 +2100,12 @@ static int run_test(void) {
         }
         float pk = 0;
         for (int i = 0; i < 1024; i++) { float v = buf[i]; if (fabsf(v) > pk) pk = fabsf(v); s16[i] = (int16_t)lrintf(v * 32767); }
-        if (g_eng.deck[0].playing || g_eng.deck[1].playing) { playing_blocks++; if (pk < 1e-4f) silent_blocks++; }
+        if (g_eng.deck[0].playing || g_eng.deck[1].playing) {
+            playing_blocks++;
+            if (pk < 1e-4f && ++silent_blocks <= 20)          /* where: the first ones are logged */
+                od2_log("silent: t=%.3f  A %.3f s%s  B %.3f s%s", t, deck_seconds(&g_eng.deck[0]), g_eng.deck[0].playing ? " PLAY" : "",
+                        deck_seconds(&g_eng.deck[1]), g_eng.deck[1].playing ? " PLAY" : "");
+        }
         if (wav) fwrite(s16, 2, 1024, wav);
         if (arr) {                                    /* the device-arranged output, OD2_WAV_ARR channels */
             static float ab[512 * 8]; static int16_t a16[512 * 8];
@@ -2110,6 +2115,11 @@ static int run_test(void) {
         }
         frames_out += 512;
         t += 512.0 / g_eng.rate;
+        {   /* OD2_PACE=N: N simulated seconds per real second (background threads keep up) */
+            static double pace = -1, wall0;
+            if (pace < 0) { pace = envf("OD2_PACE", 0); wall0 = now_seconds(); }
+            if (pace > 0) { double ahead = t / pace - (now_seconds() - wall0); if (ahead > 0.001) SDL_Delay((Uint32)(ahead * 1000)); }
+        }
         if (g_fake_on) continuous((float)(512.0 / g_eng.rate));   /* stick tests: run the stick handling */
         played_update((float)(512.0 / g_eng.rate));
         if (t >= next_log) {
@@ -2125,6 +2135,7 @@ static int run_test(void) {
     }
     while (ci < nc) run_cmd(cmds[ci++].c);
     od2_log("test: %d playing blocks, %d silent (dropouts)", playing_blocks, silent_blocks);
+    od2_log("pcm: peak %lld MB decoded audio", atomic_load(&g_pcm_peak) >> 20);
     if (wav) {
         uint32_t data = frames_out * 4, riff = 36 + data, sr = g_eng.rate, br = sr * 4, fmtlen = 16;
         uint16_t pcm = 1, ch = 2, ba = 4, bits = 16;

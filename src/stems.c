@@ -31,6 +31,7 @@
 const char *STEM_SHORT[NSTEMS] = { "VOC", "DRM", "BAS", "INS" };
 const char *STEM_LONG[NSTEMS]  = { "vocals", "drums", "bass", "other" };
 _Atomic long long g_pcm_bytes;
+_Atomic long long g_pcm_peak;
 
 /* names a stem goes by (lower case), per stem */
 static const char *const SYN[NSTEMS][7] = {

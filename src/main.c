@@ -2122,9 +2122,14 @@ static int run_test(void) {
         }
         if (g_eng.deck[0].playing || g_eng.deck[1].playing) {
             playing_blocks++;
-            if (pk < 1e-4f && ++silent_blocks <= 20)          /* where: the first ones are logged */
-                od2_log("silent: t=%.3f  A %.3f s%s  B %.3f s%s", t, deck_seconds(&g_eng.deck[0]), g_eng.deck[0].playing ? " PLAY" : "",
-                        deck_seconds(&g_eng.deck[1]), g_eng.deck[1].playing ? " PLAY" : "");
+            static int run; static double run_t, run_a, run_b;   /* silent runs: where they start and how long they are */
+            if (pk < 1e-4f) {
+                silent_blocks++;
+                if (!run++) { run_t = t; run_a = deck_seconds(&g_eng.deck[0]); run_b = deck_seconds(&g_eng.deck[1]); }
+            } else if (run) {
+                od2_log("silent: %d blocks from t=%.3f  A %.3f s  B %.3f s", run, run_t, run_a, run_b);
+                run = 0;
+            }
         }
         if (wav) fwrite(s16, 2, 1024, wav);
         if (arr) {                                    /* the device-arranged output, OD2_WAV_ARR channels */

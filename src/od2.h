@@ -212,9 +212,29 @@ int     key_resolve(const char *tag, int detected);           /* tag or detected
 void    key_label(const char *tag, int detected, char *b, size_t n);   /* "8A \xC2\xB7 A min" */
 void      analyzer_free(Analyzer *a);
 
-/* ---- decoding (track.c) ------------------------------------------------ */
+/* ---- decoding (decoder.c) ---------------------------------------------- */
 typedef struct Decoder Decoder;
 Decoder *decoder_open(const char *path, int out_rate);
+/* the same from a file already in memory (not copied: keep data alive until
+ * decoder_close); name only picks the format by its extension */
+Decoder *decoder_open_mem(const void *data, size_t size, const char *name, int out_rate);
+/* Continue reading at output frame out_frame (at out_rate). The audio that
+ * follows sits at exactly the same sample positions as a decode from the
+ * start, and differs from it by less than -90 dBFS (the format's pre-roll is
+ * decoded and discarded here). 0 on success. */
+int      decoder_seek(Decoder *d, int64_t out_frame);
+/* output frames in the file, -1 when not known without decoding it */
+int64_t  decoder_length(Decoder *d);
+typedef struct {
+    int seekable;          /* decoder_seek() works */
+    int preroll_frames;    /* audio decoded and discarded per seek (output frames) */
+    int needs_lowres;      /* pre-roll too long for a quick jump: use low-res backup audio */
+} DecoderCaps;
+DecoderCaps decoder_caps(const Decoder *d);
+/* MP3: the seek table (built on the first seek, or loaded); other formats
+ * need none and return 0. 0 on success. */
+int      decoder_seek_table_save(Decoder *d, const char *file);
+int      decoder_seek_table_load(Decoder *d, const char *file);
 /* Reads up to max frames of stereo int16 at out_rate. Returns frames read,
  * 0 at end, -1 on error. */
 int      decoder_read(Decoder *d, int16_t *out, int max);

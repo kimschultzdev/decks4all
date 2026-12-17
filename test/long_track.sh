@@ -59,5 +59,10 @@ grep -qE 't= 34\.0  A +10[1-3]\.[0-9]+s [0-9.]+ BPM PLAY' "$log" || { grep -E 't
 run again 1 ""
 grep -qE "2 tracks \([12] already analysed\)" "$base/again.log" || { grep 'library:' "$base/again.log"; fail "analysis not cached"; }
 if grep -q 'analysis: long mix' "$base/again.log"; then fail "deck analysed again"; fi
+# caching off (enough memory on this host): the whole track is decoded into RAM
+printf 'acache_off = 1\n' >>"$base/data/settings.conf"
+run full 3 "0:A.play"
+grep -q 'load: long mix decoded 4200\.0 s' "$base/full.log" || { grep 'load:' "$base/full.log"; fail "caching off: not decoded in full"; }
+if grep -q 'windowed' "$base/full.log"; then fail "caching off: still windowed"; fi
 echo "long_track: ok (peak $peak MB)"
 rm -rf "$base"

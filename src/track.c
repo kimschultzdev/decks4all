@@ -759,7 +759,14 @@ static int loader_main(void *p) {
     {
         double len_s = t->cached_dur > 0 ? t->cached_dur : (double)decoder_length(dec) / t->rate;
         AcacheSettings s = acache_current();
-        if (len_s > 0 && !acache_is_full_track(len_s, s.window_s, 0, decoder_caps(dec).seekable)) {
+        int windowed = len_s > 0 && !acache_is_full_track(len_s, s.window_s, 0, decoder_caps(dec).seekable);
+        if (windowed && g_set.acache_off) {                /* caching off: in full, if it fits at all */
+            long av = mem_available_mb();
+            long long need = acache_pcm_bytes(len_s, t->rate);
+            if (av < 0 || need / 1048576 + ACACHE_RESERVE_MB < av) windowed = 0;
+            else od2_log("load: %s needs %lld MB in full, %ld MB free: windowed despite caching off", t->title, need >> 20, av);
+        }
+        if (windowed) {
             decoder_close(dec);
             dec = NULL;
             atomic_fetch_sub(&g_loaders, 1);            /* the library may analyse while this one plays */

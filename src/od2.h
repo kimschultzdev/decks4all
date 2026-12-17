@@ -958,6 +958,7 @@ typedef struct {
     int acache_pre_s;             /* jump points pre-decoded +- this many seconds (1..30) */
     int acache_window_s;          /* decoding window, seconds (2:00 .. what memory allows, 15 s steps) */
     int acache_lowres;            /* low-res backup audio: ACACHE_LOWRES_OFF / _DISC / _ALL */
+    int acache_off;               /* caching off: every track decoded into RAM in full (needs ACACHE_OFF_MIN_MB free) */
 } Settings;
 enum { BC_ARTIST = 1, BC_BPM = 2, BC_KEY = 4, BC_TIME = 8, BC_ALBUM = 16, BC_GENRE = 32, BC_LUFS = 64, BC_TAGS = 128, BC_FILE = 256 };
 #define BC_DEFAULT (BC_ARTIST | BC_BPM | BC_KEY | BC_TIME | BC_ALBUM | BC_GENRE | BC_TAGS)
@@ -1102,7 +1103,8 @@ void        settings_load(const char *data_dir);
 int         ui_settings_row_at(int y);
 void        ui_settings_hover(int y);
 /* audio cache submenu rows (settings.c), g_ui.sub == 9 */
-#define NACACHEROWS 3
+#define NACACHEROWS 4
+#define ACACHE_OFF_MIN_MB 3072         /* free memory needed to switch caching off */
 const char *acache_row_name(int i);
 void        acache_row_value(int i, char *buf, size_t n);
 void        acache_row_change(int i, int dir);

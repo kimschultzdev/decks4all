@@ -3265,6 +3265,11 @@ static void draw_acache(void) {
     AcacheStatus st; acache_status(&st);
     const double M = 1e6;
     int ly = y + 8, lh = 22;
+    if (g_set.acache_off) {
+        snprintf(b, sizeof b, "Caching off: every track is decoded into RAM in full (%.0f MB per hour and deck; free: %ld MB)",
+                 acache_pcm_bytes(3600, g_eng.rate ? g_eng.rate : 44100) / M, st.free_mb);
+        text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, DECKC[1], b); ly += lh;
+    }
     snprintf(b, sizeof b, "Two decks need up to  %.0f MB   (free: %ld MB)", 2 * st.need.total / M, st.free_mb);
     text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, b); ly += lh;
     const char *lab[4] = { "window", "jump points", "files", "low-res" };

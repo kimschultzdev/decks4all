@@ -74,9 +74,15 @@ static int fill(PcmCache *c, int ci, int a, int b, int lo, int hi, int budget) {
     int empty = hi <= lo, prepend = !empty && a < lo;
     int64_t base = (int64_t)ci << CHUNK_SHIFT, want = base + a;
     if (c->dec_pos != want) {
+        double t0 = c->seek_saved ? 0 : now_seconds();
+        if (!c->seek_saved && getenv("OD2_TEST") && getenv("OD2_TEST_SEEK_DELAY_MS"))   /* tests: a slow first seek, as on a handheld */
+            for (int w = atoi(getenv("OD2_TEST_SEEK_DELAY_MS")); w > 0 && !atomic_load(&c->stop); w -= 10) SDL_Delay(10);
         if (decoder_seek(c->dec, want)) { c->dec_pos = -1; return -1; }
         c->dec_pos = want;
-        if (!c->seek_saved && c->seek_file[0]) { decoder_seek_table_save(c->dec, c->seek_file); c->seek_saved = 1; }
+        if (!c->seek_saved && c->seek_file[0]) {
+            od2_log("acache: %s first seek (seek table) took %.2f s", t->title, now_seconds() - t0);
+            decoder_seek_table_save(c->dec, c->seek_file); c->seek_saved = 1;
+        }
     }
     int end = prepend ? lo : b, pos = a, done = 0;
     int16_t buf[BLOCK * 2];

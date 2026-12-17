@@ -30,9 +30,10 @@ AcacheBytes acache_need(const AcacheSettings *s, int rate, int npoints, long lon
 int  acache_max_window_s(long avail_mb, long long held_bytes, const AcacheBytes deck[2], int rate);
 /* a track decoded completely: it fits the window, has stems, or cannot seek */
 int  acache_is_full_track(double length_s, int window_s, int has_stems, int seekable);
-/* bytes one deck may spend on a compressed file in RAM: with minimum windows,
+/* bytes one deck may spend on a compressed file in RAM: with the window set,
  * reference jump points and 2 h of low-res audio on both decks. Larger
- * files play from the SD card ("disc play"). */
+ * files play from the SD card ("disc play"), so a smaller window keeps
+ * larger files in RAM. */
 long long acache_file_budget(long avail_mb, long long held_bytes, const AcacheSettings *s, int rate);
 /* Fit the decks into memory (a deck with deck[k].window == 0 holds no long
  * track and takes no share of the room): *window_s_out is the window to use (the

@@ -3293,7 +3293,7 @@ static void draw_acache(void) {
     const char *src = st.reference[0] && st.reference[1] ? "2 h 128 kbps reference" :
                       st.reference[0] ? "B: loaded track, A: 2 h reference" :
                       st.reference[1] ? "A: loaded track, B: 2 h reference" : "loaded tracks";
-    char fnote[96]; snprintf(fnote, sizeof fnote, "long tracks held in RAM; %s", src);
+    char fnote[96]; snprintf(fnote, sizeof fnote, "compressed tracks held in RAM; %s", src);
     const char *note[4] = { "", "cue, hot cues, memory cues, loop, slip", fnote, src };
     for (int i = 0; i < 4; i++) {                       /* fixed columns: label, deck A + deck B, note */
         text_fit(F_SEMI, 15, 40, ly, 150, DIM, lab[i]);
@@ -3306,7 +3306,12 @@ static void draw_acache(void) {
         ly += lh;
     }
     snprintf(b, sizeof b, "Largest window this device allows: %d:%02d min", st.max_window_s / 60, st.max_window_s % 60);
-    text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, b); ly += lh + 8;
+    text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, b); ly += lh;
+    if (st.disc_over >= 0 && !g_set.acache_off) {
+        snprintf(b, sizeof b, "Long tracks over %.0f MB play from the SD card (disc play); a smaller window raises this", st.disc_over / M);
+        text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, b); ly += lh;
+    }
+    ly += 8;
     col(LINE); fill(20, ly - 5, SCREEN_W - 40, 1);
     text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, st.sd_line); ly += lh;
     text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, "Jump to an uncached point"); ly += lh;

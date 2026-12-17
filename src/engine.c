@@ -549,6 +549,15 @@ static void deck_render(Deck *d, float *o, int n) {
             double want = d->join_target + (double)(g_eng.clock - d->join_t0) * sp;
             if (want < 0) want = 0;
             int64_t need_j = total - (int64_t)want + 1 < 4096 ? total - (int64_t)want + 1 : 4096;
+            d->join_speed = sp;
+            /* the landing point moves on while the decoder gets there (a slow
+             * first seek: ~10 s for a 2 h MP3's seek table on a handheld): ask
+             * again for where it is now, a quarter second ahead, every 0.5 s */
+            if (t->cache && g_eng.clock - d->join_ask >= g_eng.rate / 2) {
+                d->join_ask = g_eng.clock;
+                double ahead = want + 0.25 * t->rate * sp;
+                pcmcache_urgent(t->cache, (int64_t)(ahead < 0 ? 0 : ahead < total ? ahead : total - 1));
+            }
             if (want >= total || resident_ahead(t, (int64_t)want - 1, need_j) == need_j) {
                 d->join_log_target = d->join_target / t->rate; d->join_log_pos = want / t->rate;
                 d->join_log_late_ms = (double)(g_eng.clock - d->join_t0) * 1000.0 / g_eng.rate;
@@ -1488,7 +1497,11 @@ int engine_track_hint(const Track *t, PcmHint *h) {
 #define PT(f) do { if (n < (int)(sizeof h->points / sizeof h->points[0])) h->points[n++] = (int64_t)(f); } while (0)
         h->playhead = (int64_t)d->pos; h->playing = d->playing;
         if (d->slipping) h->slip = (int64_t)d->slip_pos;
-        if (d->join_pending) PT(d->join_target);       /* a late join waits for it: keep it */
+        if (d->join_pending) {                         /* a late join waits for it: keep where it lands now */
+            double sp = d->join_speed != 0 ? d->join_speed : 1.0;
+            double w = d->join_target + (double)(g_eng.clock - d->join_t0) * sp;
+            PT(w < 0 ? 0 : w);
+        }
         PT(d->cue);
         if (d->manual_in || d->loop_end > d->loop_start) PT(d->loop_start);   /* LOOP IN set (OUT jumps back there) or a loop to re-enter */
         for (int i = 0; i < NHOTCUES; i++) if (d->hotcue[i] >= 0) PT(d->hotcue[i] * r);
@@ -1526,7 +1539,7 @@ static void jump_to(Deck *d, double pos) {
             return;
         }
         if (d->playing) {                                 /* keep playing; deck_render lands when it is there */
-            d->join_pending = 1; d->join_target = pos; d->join_t0 = g_eng.clock;
+            d->join_pending = 1; d->join_target = pos; d->join_t0 = g_eng.clock; d->join_ask = g_eng.clock; d->join_speed = 0;
             return;
         }
     }

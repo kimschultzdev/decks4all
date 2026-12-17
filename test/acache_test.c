@@ -50,10 +50,18 @@ int main(void) {
     assert(acache_is_full_track(128 * 60, 900, 1, 1) == 1);                  /* stems: full */
     assert(acache_is_full_track(128 * 60, 900, 0, 0) == 1);                  /* not seekable: full */
 
-    /* file budget (with minimum windows): a 2 h 320 kbps MP3 (288 MB) does not fit in 690 MB, a 128 kbps one (123 MB) does */
-    long long fb = acache_file_budget(690, 0, &s, R);
-    printf("acache_test: file budget per deck %.1f MB\n", fb / 1e6);
+    /* file budget, with the window set: with 2:00 windows a 2 h 320 kbps MP3
+     * (288 MB) does not fit in 690 MB, a 128 kbps one (123 MB) does; with
+     * 15:00 windows the 128 kbps one plays from the disk too, so lowering the
+     * window keeps a file in RAM */
+    AcacheSettings small = s; small.window_s = 120;
+    long long fb = acache_file_budget(690, 0, &small, R);
+    printf("acache_test: file budget per deck %.1f MB (2:00 window)\n", fb / 1e6);
     assert(fb > 123 * MB && fb < 288 * MB);
+    AcacheSettings w15 = s; w15.window_s = 900;
+    long long fb15 = acache_file_budget(690, 0, &w15, R);
+    printf("acache_test: file budget per deck %.1f MB (15:00 window)\n", fb15 / 1e6);
+    assert(fb15 < 123 * MB && fb15 < fb);
 
     /* trimming */
     int out = 0;

@@ -17,9 +17,10 @@ acache_pre_s = 5
 acache_window_s = 120
 acache_lowres = 0
 EOF
-run() {  # name seconds script [extra env]
-  SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data" OD2_MUSIC="$base/music" OD2_LOAD_A="$song" \
-    OD2_WAIT_ANALYSIS=1 OD2_PACE=5 OD2_SECONDS="$2" OD2_SCRIPT="$3" build/decks4all.host >"$base/$1.log" 2>&1
+run() {  # name seconds script [extra env...]
+  name=$1 secs=$2 script=$3; shift 3
+  env SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data" OD2_MUSIC="$base/music" OD2_LOAD_A="$song" \
+    OD2_WAIT_ANALYSIS=1 OD2_PACE=5 OD2_SECONDS="$secs" OD2_SCRIPT="$script" "$@" build/decks4all.host >"$base/$name.log" 2>&1
 }
 fail() { echo "long_track: $*"; exit 1; }
 
@@ -55,6 +56,14 @@ grep -qE 't= 28\.0  A 4200\.00s +[0-9.]+ BPM {6}' "$log" || { grep -E 't= 2[78]\
 grep -qE 't= 30\.0  A 4200\.00s' "$log" || { grep -E 't= (29|30)\.0' "$log"; fail "a jump past the end did not clamp"; }
 grep -qE 't= 34\.0  A +10[1-3]\.[0-9]+s [0-9.]+ BPM PLAY' "$log" || { grep -E 't= 3[2-4]\.0' "$log"; fail "PLAY after a jump on a stopped deck"; }
 
+# a slow first seek (the R36 needs ~10 s to build a 2 h MP3's seek table;
+# simulated with 1.5 s, 7.5 s at the test's 5x pace): the join still lands at target + elapsed
+find "$base/data" -name '*.seek' -delete
+run slowseek 14 "0:A.play,2:A.seek=2000" OD2_TEST_SEEK_DELAY_MS=1500
+log="$base/slowseek.log"
+grep -q 'join: target 2000\.[0-9]* s landed' "$log" || { grep -E 'join:|acache:|t= *(2|6|8|10|12)\.0 ' "$log"; fail "after a slow first seek the jump never landed"; }
+grep -q 'test: [0-9]* playing blocks, 0 silent' "$log" || fail "slow seek: silent blocks"
+
 # cached: a restart takes the analysis from the cache (deck and library)
 run again 1 ""
 grep -qE "2 tracks \([12] already analysed\)" "$base/again.log" || { grep 'library:' "$base/again.log"; fail "analysis not cached"; }
@@ -70,17 +79,17 @@ if grep -q 'join: target' "$log"; then grep 'join:' "$log"; fail "low-res: jumps
 grep -qE 't=  3\.0  A 2001\.0[0-9]s' "$log" || { grep 't=  3\.0' "$log"; fail "low-res: jump not on time"; }
 sed -i 's/^acache_lowres = .*/acache_lowres = 0/' "$base/data/settings.conf"
 
-# memory guard: the same long track on both decks with only 300 MB free
+# memory guard: the same long track on both decks with only 260 MB free (the files play from the disk)
 # trims the windows (5 s message, logged); both play without a gap. Then,
 # while both play, the window is lowered to 2:00 in the settings.
 sed -i "s/^acache_window_s = .*/acache_window_s = 300/" "$base/data/settings.conf"
 lefts=$(awk 'BEGIN { for (i = 0; i < 14; i++) printf "%s%.1f:press=LEFT,%.1f:release=LEFT", i ? "," : "", 20.2 + i * 0.6, 20.4 + i * 0.6 }')
 SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data" OD2_MUSIC="$base/music" OD2_LOAD_A="$song" OD2_LOAD_B="$song" \
-  OD2_MEMAVAIL_MB=300 OD2_WAIT_ANALYSIS=1 OD2_PACE=5 OD2_SECONDS=40 \
+  OD2_MEMAVAIL_MB=260 OD2_WAIT_ANALYSIS=1 OD2_PACE=5 OD2_SECONDS=40 \
   OD2_SCRIPT="0:A.play,0:B.play,8:B.seek=2500,20:settings=1,20:sub=9,20:subsel=1,$lefts,30.5:press=B,30.5:release=B" \
   build/decks4all.host >"$base/guard.log" 2>&1
 log="$base/guard.log"
-grep -q 'Audio cache trimmed to [0-9]*:[0-9][0-9] per deck (low memory)' "$log" || { grep -E 'acache|trim' "$log" | head; fail "no trim message with 300 MB free"; }
+grep -q 'Audio cache trimmed to [0-9]*:[0-9][0-9] per deck (low memory)' "$log" || { grep -E 'acache|trim' "$log" | head; fail "no trim message with 260 MB free"; }
 grep -q 'test: [0-9]* playing blocks, 0 silent' "$log" || { grep -E 'test:|silent:' "$log" | head; fail "guard: silent blocks"; }
 grep -q '^acache_window_s = 120$' "$base/data/settings.conf" || fail "window not lowered to 2:00 while playing"
 now=$(sed -n 's/.*pcm: now \([0-9]*\) MB.*/\1/p' "$log" | tail -1)

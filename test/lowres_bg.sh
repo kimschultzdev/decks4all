@@ -114,5 +114,14 @@ echo "$line" | awk -v fs="$fs" '{
   ok = v["refA"] == 0 && v["refB"] == 1 && v["filesA"] == fs && v["lowresA"] > 1000000 && v["lowresA"] < 3000000 && v["filesB"] > 100000000
   exit !ok }' || fail "page figures not from the loaded track: $line (file $fs bytes)"
 
+# disc play follows the window set: with 250 MB free the 6-minute file is
+# held in RAM with a 2:00 window, played from the disk with 5:00
+printf 'acache_pre_s = 5\nacache_window_s = 120\nacache_lowres = 0\nacache_lowres_bg = 0\n' >"$base/data/settings.conf"
+run win2 1 "" OD2_LOAD_A="$song" OD2_MEMAVAIL_MB=250
+grep -q 'load: long mix windowed: .*in RAM' "$base/win2.log" || { grep 'load:' "$base/win2.log"; fail "2:00 window, 250 MB: not held in RAM"; }
+sed -i 's/^acache_window_s = .*/acache_window_s = 300/' "$base/data/settings.conf"
+run win5 1 "" OD2_LOAD_A="$song" OD2_MEMAVAIL_MB=250
+grep -q 'load: long mix windowed: .*disc play' "$base/win5.log" || { grep 'load:' "$base/win5.log"; fail "5:00 window, 250 MB: not disc play"; }
+
 echo "lowres_bg: ok"
 rm -rf "$base"

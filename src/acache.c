@@ -48,7 +48,7 @@ int acache_is_full_track(double length_s, int window_s, int has_stems, int seeka
 }
 
 long long acache_file_budget(long avail_mb, long long held, const AcacheSettings *s, int rate) {
-    long long other = acache_pcm_bytes(ACACHE_WINDOW_MIN_S, rate) +
+    long long other = acache_pcm_bytes(s->window_s, rate) +          /* the window set: lowering it keeps larger files in RAM */
                       ACACHE_REF_POINTS * acache_pcm_bytes(2.0 * s->pre_s, rate) +
                       (s->lowres_mode != ACACHE_LOWRES_OFF ? acache_lowres_bytes(2 * 3600) : 0);
     long long room = avail_mb * MIB + held - ACACHE_RESERVE_MB * MIB - 2 * other;

@@ -555,7 +555,9 @@ void acache_tick(void) {
     }
 }
 
-void acache_apply(void) { }                            /* the loaded tracks' caches follow (track.c) */
+/* the loaded tracks' caches follow (track.c); the file budget (which files
+ * play from the SD card) is worked out again from the new window at once */
+void acache_apply(void) { atomic_store(&g_acache_file_budget, -1); }
 
 void acache_status(AcacheStatus *st) {
     int rate = g_eng.rate ? g_eng.rate : 44100;
@@ -576,9 +578,14 @@ void acache_status(AcacheStatus *st) {
     }
     st->free_mb = mem_available_mb();
     st->max_window_s = acache_max_window();
+    if (st->free_mb >= 0) {                             /* files larger than this play from the SD card */
+        long long heldf = 0;
+        for (int k = 0; k < 2; k++) { Track *t = g_eng.deck[k].track; if (t && t->windowed && !t->disc) heldf += (long long)t->file_size; }
+        st->disc_over = acache_file_budget(st->free_mb, heldf, &s, rate);
+    } else st->disc_over = -1;
     SdResult sd = sdtest_result();
     double ram = acache_jump_delay_ms(0, 0, &sd, 512, rate, 1.0);
-    snprintf(st->jump_line[0], sizeof st->jump_line[0], "long tracks in RAM     ~%.0f ms late (late join)", ram);
+    snprintf(st->jump_line[0], sizeof st->jump_line[0], "compressed track in RAM     ~%.0f ms late (late join)", ram);
     if (!sd.done) {
         snprintf(st->sd_line, sizeof st->sd_line, "SD card     measuring...");
         snprintf(st->jump_line[1], sizeof st->jump_line[1], "disc play     measuring...");

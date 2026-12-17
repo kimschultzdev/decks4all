@@ -447,6 +447,8 @@ typedef struct Deck {
     int     join_pending;
     double  join_target;          /* frames */
     int64_t join_t0;              /* g_eng.clock at the jump */
+    int64_t join_ask;             /* g_eng.clock of the last decode request for the landing point */
+    double  join_speed;           /* speed the landing point moves at (frames per frame) */
     int     play_latch;           /* PLAY pressed before the position was decoded */
     _Atomic int join_n;           /* landings so far (the log reads the last one) */
     /* low-res backup audio playing while full quality is not decoded */
@@ -1153,6 +1155,7 @@ typedef struct {
     long free_mb;              /* -1 unknown */
     int  reference[2];         /* need[k] uses the 2 h reference track (no long track loaded on deck k) */
     int  max_window_s;
+    long long disc_over;       /* files larger than this play from the SD card (-1: no limit known) */
     char sd_line[128];         /* "SD card  read .. MB/s · seek .." or measuring... */
     char jump_line[3][128];    /* long tracks in RAM / disc play / with low-res audio */
     int  jump_warn[3];         /* show in the warning colour */

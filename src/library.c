@@ -546,17 +546,20 @@ void library_open(const char *root, const char *cache, int rate) {
         AnalysisResult r;
         e->key_det = -1;
         e->damaged = check_mark_load(cache, e->path);
+        e->est_dur = -1;
         if (cache_load(cache, e->path, &r) == 0) {
             e->key_det = r.key;
             e->bpm = r.bpm; e->duration = r.duration; e->state = r.bpm > 0 ? 1 : -1; e->user_grid = r.user_grid;
             e->lufs = r.lufs > LOUD_UNKNOWN + 1 ? r.lufs : 0;
             free(r.wave); cached++;
-        }
+        } else if (e->fsize > 1000000)                 /* not analysed: the browser flags disc play from this */
+            e->est_dur = decoder_estimate_seconds(e->path, e->fsize);
     }
     if (view == VIEW_FOLDER || view == VIEW_FAV) { if (g_set.sort) library_sort(g_set.sort); }
     else if (view != VIEW_PLS && g_set.list_sort > 0) library_sort(g_set.list_sort - 1);
     od2_log("library: %s: %d folders, %d tracks (%d already analysed)%s", root[0] ? root : "(drives)", g_lib.ndirs, g_lib.ntracks, cached,
             k ? "  [folder BPM range set]" : "");
+    if (getenv("OD2_TEST") && getenv("OD2_LIB_PAUSE")) atomic_store(&g_lib.pause, 1);   /* tests: the library holds back */
     g_lib.worker = SDL_CreateThread(worker, "od2-library", NULL);
 }
 

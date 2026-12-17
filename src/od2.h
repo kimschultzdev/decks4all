@@ -635,6 +635,7 @@ typedef struct {
     int    stems;                 /* stems found next to it */
     long long fsize;              /* file size, bytes (disc play: too big to hold in RAM) */
     int    lr_checked;            /* the library looked whether it wants low-res backup audio made */
+    double est_dur;               /* length from the file's header or size (seconds, -1 unknown) until the analysis has it */
     int    damaged;               /* 1 would not open or decoded with errors, 0 clean, -1 not checked, -2 being checked */
     char   album[128], genre[64]; /* ID3 TALB / TCON (browser columns) */
     float  lufs;                  /* integrated loudness from the analysis cache, 0 = unknown */

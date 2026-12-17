@@ -13,7 +13,8 @@
   in the background (*Low-res in background*, default ON); old copies and
   seek tables are cleaned up. The decoding window defaults to 5:00, so a typical
   two-hour MP3 stays in RAM on a 1 GB device; a larger window sends larger
-  files to disc play.
+  files to disc play. Tracks not analysed yet are flagged for disc play
+  from the length in their header (or their size, for WAV and AIFF).
 - **Exact seeking** for every decoder (`decoder_seek`); FAAD2 seeds its PNS
   noise per access unit (THIRD_PARTY.md).
 - **Fixes:** the analysis of tracks longer than 50 minutes is cached (they

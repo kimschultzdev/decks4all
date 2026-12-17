@@ -2438,7 +2438,7 @@ static void brow_get(int remote, int i, BRow *r) {
         r->analysed = e->state == 1; r->pending = e->state == 0 || e->state == 2; r->bpm = e->bpm; r->dur = e->duration;
         key_label(e->key, e->key_det, r->key, sizeof r->key);
         r->played = library_played(e->path); r->stems = e->stems; r->grid = e->user_grid; r->damaged = e->damaged > 0; r->lufs = e->lufs;
-        r->discplay = !r->damaged && acache_is_discplay(e->fsize, e->duration);
+        r->discplay = !r->damaged && acache_is_discplay(e->fsize, e->duration > 0 ? e->duration : e->est_dur);   /* estimated until analysed */
         for (int k = 0; k < 2; k++) if (g_eng.deck[k].track && !strcmp(g_eng.deck[k].track->path, e->path)) r->loaded |= 1 << k;
         r->fav = fav_is(e->path);
     } else if (e->kind == LIB_DIR) {

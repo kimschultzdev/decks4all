@@ -136,5 +136,15 @@ yellow() {
 [ "$(yellow "$base/before.png")" -lt 1000 ] || fail "yellow disc-play row with a 2:00 window"
 [ "$(yellow "$base/after.png")" -gt 10000 ] || fail "no yellow disc-play row after raising the window"
 
+# before the analysis (library held back, nothing cached): the row is
+# flagged from the length in the file's header
+rm -rf "$base/data2"; mkdir "$base/data2"
+printf 'acache_pre_s = 5\nacache_window_s = 120\nacache_lowres = 0\nacache_lowres_bg = 0\n' >"$base/data2/settings.conf"
+env SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data2" OD2_MUSIC="$base/music" OD2_LIB_PAUSE=1 OD2_MEMAVAIL_MB=170 OD2_SECONDS=2 \
+  OD2_SCRIPT="0.5:browser=1,1.5:shot=$base/unanalysed.png" build/decks4all.host >"$base/unanalysed.log" 2>&1
+grep -q '(0 already analysed)' "$base/unanalysed.log" || fail "test setup: tracks already analysed"
+if grep -q 'library: long mix.mp3 ->' "$base/unanalysed.log"; then fail "test setup: library analysed although held back"; fi
+[ "$(yellow "$base/unanalysed.png")" -gt 10000 ] || fail "no yellow disc-play row for a long track not analysed yet"
+
 echo "lowres_bg: ok"
 rm -rf "$base"

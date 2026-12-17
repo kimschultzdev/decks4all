@@ -126,6 +126,8 @@ int stems_find(const char *track_path, char out[NSTEMS][1024]) {
 }
 
 long mem_available_mb(void) {
+    const char *fake = getenv("OD2_MEMAVAIL_MB");      /* tests: a small device (minus the audio decoded so far) */
+    if (fake && *fake) return atol(fake) - (long)(atomic_load(&g_pcm_bytes) >> 20);
 #if defined(__linux__)
     FILE *f = fopen("/proc/meminfo", "r");
     if (!f) return -1;

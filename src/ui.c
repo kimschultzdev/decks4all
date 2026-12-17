@@ -1221,6 +1221,13 @@ static float pill(float x, float y, const char *s, Col bg, Col fg) {
     return w + 5;
 }
 
+void ui_toast_for(Uint32 ms, const char *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(g_ui.toast, sizeof g_ui.toast, fmt, ap);
+    va_end(ap);
+    g_ui.toast_until = SDL_GetTicks() + ms;
+}
+
 void ui_toast(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     vsnprintf(g_ui.toast, sizeof g_ui.toast, fmt, ap);

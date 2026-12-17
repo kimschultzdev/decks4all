@@ -1118,7 +1118,8 @@ void        acache_row_value(int i, char *buf, size_t n);
 void        acache_row_change(int i, int dir);
 void        acache_apply(void);        /* settings changed: tell the loaded tracks' caches */
 int         acache_max_window(void);   /* largest window (s) the memory allows now */
-AcacheSettings acache_current(void);   /* the settings in force (the window may be trimmed, see acache_trim) */
+AcacheSettings acache_current(void);
+void        acache_tick(void);         /* main loop: fit the windows into memory (every 2 s, and when tracks change) */   /* the settings in force (the window may be trimmed, see acache_trim) */
 /* what Settings > Audio cache shows below its rows */
 typedef struct {
     AcacheBytes need;          /* one deck, worst case */
@@ -1153,6 +1154,7 @@ extern _Atomic int g_bpm_lo;
 int  ui_init(SDL_Renderer *r);
 void ui_draw(SDL_Renderer *r);
 void ui_toast(const char *fmt, ...);
+void ui_toast_for(Uint32 ms, const char *fmt, ...);   /* the same, shown ms long */
 void ui_apply_look(void);                 /* g_set.skin / palette / wave */
 void ui_backdrop_lost(void);              /* SDL_RENDER_TARGETS_RESET: repaint the background */
 #define NSKINS 3

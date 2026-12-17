@@ -70,6 +70,22 @@ if grep -q 'join: target' "$log"; then grep 'join:' "$log"; fail "low-res: jumps
 grep -qE 't=  3\.0  A 2001\.0[0-9]s' "$log" || { grep 't=  3\.0' "$log"; fail "low-res: jump not on time"; }
 sed -i 's/^acache_lowres = .*/acache_lowres = 0/' "$base/data/settings.conf"
 
+# memory guard: the same long track on both decks with only 300 MB free
+# trims the windows (5 s message, logged); both play without a gap. Then,
+# while both play, the window is lowered to 2:00 in the settings.
+sed -i "s/^acache_window_s = .*/acache_window_s = 300/" "$base/data/settings.conf"
+lefts=$(awk 'BEGIN { for (i = 0; i < 14; i++) printf "%s%.1f:press=LEFT,%.1f:release=LEFT", i ? "," : "", 20.2 + i * 0.6, 20.4 + i * 0.6 }')
+SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data" OD2_MUSIC="$base/music" OD2_LOAD_A="$song" OD2_LOAD_B="$song" \
+  OD2_MEMAVAIL_MB=300 OD2_WAIT_ANALYSIS=1 OD2_PACE=5 OD2_SECONDS=40 \
+  OD2_SCRIPT="0:A.play,0:B.play,8:B.seek=2500,20:settings=1,20:sub=9,20:subsel=1,$lefts,30.5:press=B,30.5:release=B" \
+  build/decks4all.host >"$base/guard.log" 2>&1
+log="$base/guard.log"
+grep -q 'Audio cache trimmed to [0-9]*:[0-9][0-9] per deck (low memory)' "$log" || { grep -E 'acache|trim' "$log" | head; fail "no trim message with 300 MB free"; }
+grep -q 'test: [0-9]* playing blocks, 0 silent' "$log" || { grep -E 'test:|silent:' "$log" | head; fail "guard: silent blocks"; }
+grep -q '^acache_window_s = 120$' "$base/data/settings.conf" || fail "window not lowered to 2:00 while playing"
+now=$(sed -n 's/.*pcm: now \([0-9]*\) MB.*/\1/p' "$log" | tail -1)
+[ -n "$now" ] && [ "$now" -le 60 ] || fail "decoded audio after lowering the window: ${now:-?} MB (want <= 60)"
+
 # caching off (enough memory on this host): the whole track is decoded into RAM
 printf 'acache_off = 1\n' >>"$base/data/settings.conf"
 run full 3 "0:A.play"

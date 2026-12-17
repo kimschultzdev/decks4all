@@ -470,9 +470,51 @@ void acache_row_change(int i, int dir) {
     acache_apply();
 }
 
+/* the memory guard: the window in force when memory is short (0 = the setting) */
+static _Atomic int g_acache_trim;
+
 AcacheSettings acache_current(void) {
     AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+    int w = atomic_load(&g_acache_trim);
+    if (w > 0 && w < s.window_s) s.window_s = w;
     return s;
+}
+
+void acache_tick(void) {
+    static Uint32 last; static unsigned seen[2];
+    Uint32 now = SDL_GetTicks();
+    unsigned ser[2] = { 0, 0 };
+    for (int k = 0; k < 2; k++) if (g_eng.deck[k].track) ser[k] = g_eng.deck[k].track->serial;
+    if (now - last < 2000 && ser[0] == seen[0] && ser[1] == seen[1]) return;
+    last = now; seen[0] = ser[0]; seen[1] = ser[1];
+    long avail = mem_available_mb();
+    int rate = g_eng.rate ? g_eng.rate : 44100;
+    AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
+    AcacheBytes d[2]; memset(d, 0, sizeof d);
+    long long held = 0; int any = 0;
+    for (int k = 0; k < 2; k++) {
+        Track *t = g_eng.deck[k].track;
+        if (!t || !t->windowed) continue;
+        any = 1;
+        PcmHint h; int np = engine_track_hint(t, &h) ? h.npoints : ACACHE_REF_POINTS;
+        d[k] = acache_need(&s, rate, np, t->disc ? 0 : (long long)t->file_size, 0, 0);
+        d[k].lowres = (long long)lowres_bytes(t->lowres);
+        for (int i = 0; i < MAX_CHUNKS; i++) if (t->chunk[i]) held += (long long)CHUNK_FRAMES * 4;
+    }
+    int w = 0;
+    if (any && avail >= 0) {
+        int playing[2] = { 1, 1 };                     /* jump points are never dropped */
+        int r = acache_trim(&s, avail, held, rate, d, playing, &w);
+        if (r == 0) w = 0;
+        if (r == 2) od2_log("acache: not even a %d:%02d window fits (%ld MB free)", w / 60, w % 60, avail);
+    }
+    int was = atomic_load(&g_acache_trim);
+    if (w != was) {
+        atomic_store(&g_acache_trim, w);
+        if (w) { ui_toast_for(5000, "Audio cache trimmed to %d:%02d per deck (low memory)", w / 60, w % 60);
+                 od2_log("acache: Audio cache trimmed to %d:%02d per deck (low memory), %ld MB free", w / 60, w % 60, avail); }
+        else od2_log("acache: window back to %d:%02d", s.window_s / 60, s.window_s % 60);
+    }
 }
 
 void acache_apply(void) { }                            /* the loaded tracks' caches follow (track.c) */

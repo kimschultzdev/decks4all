@@ -2088,6 +2088,7 @@ static int run_test(void) {
         }
         if (!remote_library_client()) editor_poll();
         mapping_midi_poll();
+        acache_tick();
         static int was_playing[2];
         engine_render(buf, 512);
         for (int k = 0; k < 2; k++) {              /* phase at the moment a deck starts */
@@ -2145,6 +2146,7 @@ static int run_test(void) {
     while (ci < nc) run_cmd(cmds[ci++].c);
     od2_log("test: %d playing blocks, %d silent (dropouts)", playing_blocks, silent_blocks);
     od2_log("pcm: peak %lld MB decoded audio", atomic_load(&g_pcm_peak) >> 20);
+    od2_log("pcm: now %lld MB decoded audio", atomic_load(&g_pcm_bytes) >> 20);
     if (wav) {
         uint32_t data = frames_out * 4, riff = 36 + data, sr = g_eng.rate, br = sr * 4, fmtlen = 16;
         uint16_t pcm = 1, ch = 2, ba = 4, bits = 16;
@@ -2350,6 +2352,7 @@ int main(int argc, char **argv) {
     double work_acc = 0; int work_n = 0;
     double next_mem = last + 15;
     while (!g_quit) {
+        acache_tick();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             switch (e.type) {

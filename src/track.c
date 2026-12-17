@@ -203,6 +203,8 @@ static void lowres_file(const char *dir, const char *path, char *out, size_t n) 
     if (l > 4 && !strcmp(out + l - 4, ".od2")) snprintf(out + l - 4, n - (l - 4), ".lowres");
 }
 
+void cache_lowres_file(const char *dir, const char *path, char *out, size_t n) { lowres_file(dir, path, out, n); }
+
 static void grid_file(const char *dir, const char *path, char *out, size_t n) {
     cache_file(dir, path, out, n);
     size_t l = strlen(out);
@@ -693,6 +695,7 @@ static int load_windowed(Track *t, int cached, double t0) {
     if (!ad) { atomic_store(&t->lowres_busy, 0); return 0; }
     Analyzer *an = cached ? NULL : analyzer_new(t->rate, t);
     LowresEnc *le = want_lr ? lowres_enc_new(t->rate) : NULL;
+    if (le) lowres_enc_stream(le, lf);                  /* to the file as it goes, not ~40 MB in RAM (stays in RAM if that fails) */
     int16_t buf[4096 * 2];
     int64_t f = 0; int at_end = 0;
     while (!atomic_load(&t->cancel)) {

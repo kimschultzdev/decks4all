@@ -334,6 +334,8 @@ void grid_apply_override(const char *dir, const char *path, AnalysisResult *r);
 int  cache_load(const char *cache_dir, const char *path, AnalysisResult *r);   /* applies a grid override */
 int  cache_load_raw(const char *cache_dir, const char *path, AnalysisResult *r);
 void cache_save(const char *cache_dir, const char *path, const AnalysisResult *r);
+/* where a track's low-res backup audio is kept (next to its analysis) */
+void cache_lowres_file(const char *cache_dir, const char *path, char *out, size_t n);
 /* grid editor overrides: <cache>/<hash>.grid, kept apart from the analysis
  * cache so re-analysis never overwrites a hand-made grid */
 int  grid_override_load(const char *cache_dir, const char *path, double *bpm, double *first_beat);
@@ -623,6 +625,7 @@ typedef struct {
     int    kind;                  /* LIB_TRACK, LIB_DIR (a sub-folder), LIB_UP (the parent folder) */
     int    stems;                 /* stems found next to it */
     long long fsize;              /* file size, bytes (disc play: too big to hold in RAM) */
+    int    lr_checked;            /* the library looked whether it wants low-res backup audio made */
     int    damaged;               /* 1 would not open or decoded with errors, 0 clean, -1 not checked, -2 being checked */
     char   album[128], genre[64]; /* ID3 TALB / TCON (browser columns) */
     float  lufs;                  /* integrated loudness from the analysis cache, 0 = unknown */
@@ -675,6 +678,9 @@ void imported_grid_save(const char *,const char *,double,double);
 int rekordbox_open(const char *,LibEntry *(*)(const char *,const char *,int));
 void library_open(const char *root, const char *cache, int rate);
 void library_close(void);
+/* the low-res settings changed: look again which tracks want a copy made
+ * (restarts the background worker when it had finished) */
+void library_wake(void);
 void library_reopen(const char *root);   /* browse another folder */
 /* ---- lists (playlist.c): playlists, PREPARE, favorites ----------------------------
  * Every list is an M3U8 file in data/playlists/. PREPARE is Quick.m3u8 (the 1.5
@@ -972,6 +978,7 @@ typedef struct {
     int acache_pre_s;             /* jump points pre-decoded +- this many seconds (1..30) */
     int acache_window_s;          /* decoding window, seconds (2:00 .. what memory allows, 15 s steps) */
     int acache_lowres;            /* low-res backup audio: ACACHE_LOWRES_OFF / _DISC / _ALL */
+    int acache_lowres_bg;         /* the library makes low-res backup audio in the background (default on) */
     int acache_off;               /* caching off: every track decoded into RAM in full (needs ACACHE_OFF_MIN_MB free) */
 } Settings;
 enum { BC_ARTIST = 1, BC_BPM = 2, BC_KEY = 4, BC_TIME = 8, BC_ALBUM = 16, BC_GENRE = 32, BC_LUFS = 64, BC_TAGS = 128, BC_FILE = 256 };
@@ -1117,7 +1124,7 @@ void        settings_load(const char *data_dir);
 int         ui_settings_row_at(int y);
 void        ui_settings_hover(int y);
 /* audio cache submenu rows (settings.c), g_ui.sub == 9 */
-#define NACACHEROWS 4
+#define NACACHEROWS 5
 #define ACACHE_OFF_MIN_MB 3072         /* free memory needed to switch caching off */
 const char *acache_row_name(int i);
 void        acache_row_value(int i, char *buf, size_t n);
@@ -1135,6 +1142,9 @@ int         acache_is_discplay(long long file_bytes, double length_s);
 /* the same for a track already known to be windowed (also with caching off,
  * when there is not the memory to decode it in full) */
 int         acache_file_too_big(long long file_bytes);
+/* a track of this size and length will want low-res backup audio when it is
+ * loaded (Settings > Audio cache); needs_lowres from decoder_caps() */
+int         acache_wants_lowres(long long file_bytes, double length_s, int needs_lowres);
 /* what Settings > Audio cache shows below its rows */
 typedef struct {
     AcacheBytes need;          /* one deck, worst case */

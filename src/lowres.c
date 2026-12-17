@@ -60,7 +60,10 @@ struct LowresEnc {
     float   hist[HIST];          /* mono input ring */
     int64_t in_n;                /* input samples received */
     int64_t out_n;               /* 11025 Hz samples produced */
-    unsigned char *buf; size_t len, cap;
+    unsigned char *buf; size_t len, cap;   /* blocks in RAM (until lowres_enc_stream) */
+    FILE   *out;                 /* streaming: blocks go straight to the temporary file */
+    char    tmp[1200];
+    int     err;                 /* a block could not be stored: the file is not written */
     int     pred, idx, k;        /* ADPCM state, position in the block */
     int     block_pred, block_idx;
     unsigned char block[BLOCK_BYTES];
@@ -96,13 +99,16 @@ static void put_sample(LowresEnc *e, float v) {
     int nib = adpcm_encode(x, &e->pred, &e->idx);
     e->block[4 + (e->k >> 1)] |= (unsigned char)(e->k & 1 ? nib << 4 : nib);
     if (++e->k == LOWRES_BLOCK) {
-        if (e->len + BLOCK_BYTES > e->cap) {
-            size_t cap = e->cap ? e->cap * 2 : 1 << 20;
-            unsigned char *b = realloc(e->buf, cap);
-            if (!b) return;
-            e->buf = b; e->cap = cap;
+        if (e->out) { if (fwrite(e->block, BLOCK_BYTES, 1, e->out) != 1) e->err = 1; }
+        else {
+            if (e->len + BLOCK_BYTES > e->cap) {
+                size_t cap = e->cap ? e->cap * 2 : 1 << 20;
+                unsigned char *b = realloc(e->buf, cap);
+                if (!b) { e->err = 1; cap = e->cap; }
+                else { e->buf = b; e->cap = cap; }
+            }
+            if (e->len + BLOCK_BYTES <= e->cap) { memcpy(e->buf + e->len, e->block, BLOCK_BYTES); e->len += BLOCK_BYTES; }
         }
-        memcpy(e->buf + e->len, e->block, BLOCK_BYTES); e->len += BLOCK_BYTES;
         e->k = 0;
     }
     e->out_n++;
@@ -135,22 +141,39 @@ void lowres_enc_feed(LowresEnc *e, const int16_t *stereo, int frames) {
     produce(e, 0);
 }
 
-void lowres_enc_free(LowresEnc *e) { if (e) { free(e->buf); free(e); } }
+void lowres_enc_free(LowresEnc *e) {
+    if (!e) return;
+    if (e->out) { fclose(e->out); remove(e->tmp); }
+    free(e->buf); free(e);
+}
+
+static int write_header(FILE *f, int in_rate, uint64_t n) {
+    uint32_t ver = VERSION, rate = (uint32_t)in_rate;
+    return fwrite(MAGIC, 4, 1, f) == 1 && fwrite(&ver, 4, 1, f) == 1 && fwrite(&rate, 4, 1, f) == 1 && fwrite(&n, 8, 1, f) == 1;
+}
+
+int lowres_enc_stream(LowresEnc *e, const char *file) {
+    if (e->out) return 0;
+    tmp_name(file, e->tmp, sizeof e->tmp);
+    FILE *f = fopen(e->tmp, "wb");
+    if (!f) return -1;
+    if (!write_header(f, e->in_rate, 0) || (e->len && fwrite(e->buf, 1, e->len, f) != e->len)) { fclose(f); remove(e->tmp); return -1; }
+    free(e->buf); e->buf = NULL; e->len = e->cap = 0;
+    e->out = f;
+    return 0;
+}
 
 int lowres_enc_finish(LowresEnc *e, const char *file) {
     produce(e, 1);
     int64_t total = e->out_n;
+    int ok = e->out || lowres_enc_stream(e, file) == 0;
     while (e->k) put_sample(e, 0.f), e->out_n--;          /* pad the last block (not counted) */
-    char tmp[1200]; tmp_name(file, tmp, sizeof tmp);
-    FILE *f = fopen(tmp, "wb");
-    int ok = f != NULL;
     if (ok) {
-        uint32_t ver = VERSION, rate = (uint32_t)e->in_rate; uint64_t n = (uint64_t)total;
-        ok = fwrite(MAGIC, 4, 1, f) == 1 && fwrite(&ver, 4, 1, f) == 1 && fwrite(&rate, 4, 1, f) == 1 &&
-             fwrite(&n, 8, 1, f) == 1 && (e->len == 0 || fwrite(e->buf, 1, e->len, f) == e->len);
+        FILE *f = e->out; e->out = NULL;
+        ok = !e->err && fseek(f, 0, SEEK_SET) == 0 && write_header(f, e->in_rate, (uint64_t)total);
         ok &= fclose(f) == 0;
-        if (ok) ok = rename(tmp, file) == 0;
-        if (!ok) remove(tmp);
+        if (ok) ok = rename(e->tmp, file) == 0;
+        if (!ok) remove(e->tmp);
     }
     lowres_enc_free(e);
     return ok ? 0 : -1;

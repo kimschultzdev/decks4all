@@ -38,5 +38,35 @@ an=$(grep -n 'analysis: long mix' "$log" | head -1 | cut -d: -f1)
 [ -n "$lr" ] && [ -n "$an" ] || { grep -E 'load:|analysis:' "$log"; fail "no low-res copy or no analysis on the first load"; }
 [ "$lr" -lt "$an" ] || { grep -E 'load:|analysis:' "$log"; fail "low-res copy saved only after the beat grid"; }
 
+# A: the library makes the copy in the background (no deck loaded) for a
+# long track, not for a short one; then a deck's first load has it at once
+ffmpeg -loglevel error -f lavfi -i "anoisesrc=d=30:c=pink:r=44100:a=0.2:seed=7" -ac 1 -b:a 64k "$base/music/short.mp3"
+rm -rf "$base/data"; mkdir "$base/data"
+conf 2 1
+run lib 30 "0:waitlib"
+[ "$(lowres_files)" -eq 1 ] || { grep 'library:' "$base/lib.log"; fail "library made $(lowres_files) low-res copies, want 1 (the long track only)"; }
+grep -q 'library: long mix.mp3 low-res backup audio' "$base/lib.log" || { grep 'library:' "$base/lib.log"; fail "library did not log its low-res copy"; }
+run deck 1 "" OD2_LOAD_A="$song" OD2_WAIT_ANALYSIS=1 OD2_PACE=5
+if grep -q 'made low-res audio for' "$base/deck.log"; then fail "deck made the copy again"; fi
+# A: tracks analysed before (cache, no copy yet) get one too
+find "$base/data" -name '*.lowres' -delete
+run again 30 "0:waitlib"
+[ "$(lowres_files)" -eq 1 ] || { grep 'library:' "$base/again.log"; fail "no copy for a track analysed before"; }
+# A: "Low-res in background" OFF: the library makes none
+find "$base/data" -name '*.lowres' -delete
+conf 2 0
+run off 30 "0:waitlib"
+[ "$(lowres_files)" -eq 0 ] || fail "library made a copy with background OFF"
+# A: nor with low-res backup audio OFF, nor for a file held in RAM with DISC PLAY ONLY
+conf 0 1
+run lroff 30 "0:waitlib"
+[ "$(lowres_files)" -eq 0 ] || fail "library made a copy with low-res backup audio OFF"
+conf 1 1
+run disconly 30 "0:waitlib"
+[ "$(lowres_files)" -eq 0 ] || fail "library made a copy for a file that is held in RAM (DISC PLAY ONLY)"
+# ... but with DISC PLAY ONLY for a file too big to hold in RAM (165 MB free)
+run discbig 30 "0:waitlib" OD2_MEMAVAIL_MB=165
+[ "$(lowres_files)" -eq 1 ] || { grep 'library:' "$base/discbig.log"; fail "no copy for a disc play file"; }
+
 echo "lowres_bg: ok"
 rm -rf "$base"

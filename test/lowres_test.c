@@ -44,6 +44,29 @@ int main(int argc, char **argv) {
     rmdir(shared);
     if (fin) { fprintf(stderr, "lowres_test: writing blocked by another writer's %s\n", shared); return 1; }
 
+    /* written to the file as it goes (after 10 s in RAM): the same bytes,
+     * nothing left behind; dropped half way: no file, no temporary file */
+    {
+        char sf[300]; snprintf(sf, sizeof sf, "%s.stream", file);
+        remove(sf);
+        LowresEnc *s = lowres_enc_new(RATE);
+        for (int i = 0; i < n; i += 4096) {
+            if (i >= 10 * RATE && i < 10 * RATE + 4096) assert(lowres_enc_stream(s, sf) == 0);
+            lowres_enc_feed(s, pcm + 2 * i, n - i < 4096 ? n - i : 4096);
+        }
+        assert(lowres_enc_finish(s, sf) == 0);
+        FILE *a = fopen(file, "rb"), *b = fopen(sf, "rb"); assert(a && b);
+        int ca, cb; long at = 0;
+        do { ca = fgetc(a); cb = fgetc(b); if (ca != cb) { fprintf(stderr, "lowres_test: streamed file differs at byte %ld\n", at); return 1; } at++; } while (ca != EOF);
+        fclose(a); fclose(b); remove(sf);
+        s = lowres_enc_new(RATE);
+        assert(lowres_enc_stream(s, sf) == 0);
+        lowres_enc_feed(s, pcm, 4096);
+        lowres_enc_free(s);
+        char cmd[400]; snprintf(cmd, sizeof cmd, "ls %s* 2>/dev/null | grep -q .", sf);
+        if (fopen(sf, "rb") || system(cmd) == 0) { fprintf(stderr, "lowres_test: a dropped stream left a file\n"); return 1; }
+    }
+
     FILE *f = fopen(file, "rb"); assert(f);
     fseek(f, 0, SEEK_END); long size = ftell(f); fclose(f);
     double want = SECS * 11025 / 2.0;

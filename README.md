@@ -68,7 +68,7 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
 - **Keys:** detected key shown as Camelot and note name (8A · A min).
 - **Mixer:** mixer mode to ride both decks' EQ and faders on the sticks (Double Deck); HPF lock, FX lock and backspin (stick + SELECT), five crossfader curves; three skins (REGULAR, DESKTOP 95, FRUTIGER AERO) with 17 colour palettes and 8 waveform colour sets, chosen separately.
 - **Beat grid editor** for each track: bar count, offset, BPM, metronome and a drift check.
-- **Folder browser:** browse the whole storage (other SD cards, USB sticks, any disk); sort by name, artist, BPM, key, length or not-played; tracks played in this set are ticked; damaged files are marked red; BPM range per folder.
+- **Folder browser:** browse the whole storage (other SD cards, USB sticks, any disk); sort by name, artist, BPM, key, length or not-played; tracks played in this set are ticked; damaged files are marked red, files too large to hold in memory yellow (they play from the SD card); BPM range per folder.
 - **Button & MIDI mapping:** three pad layers (plain, hold SELECT, hold START) and MIDI learn. MIDI works on Linux, Windows and macOS.
 - **Folder browser:** browse the whole storage (other SD cards, USB sticks, any disk); sort by name, artist, BPM, key, length or not-played; tracks played in this set are ticked; BPM range per folder.
 - **Button & MIDI mapping:** three pad layers (plain, hold SELECT, hold START), a fourth on handhelds with an FN key (hold FN), and MIDI learn. MIDI works on Linux, Windows and macOS.
@@ -77,6 +77,7 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
   - per-deck headphone cue, and the headphones play the master while no cue is on (optional)
   - two devices: the headphones keep a short, constant delay (about 19 ms on the R36 Ultra with a USB DAC), and Master / headphone sync lines the two outputs up
   - devices can be plugged in and out while playing
+- **Long tracks:** DJ mixes up to about 4 hours play on a 1 GB handheld: only the part around the playhead and every cue point is decoded, jumps anywhere stay gap-free, and Settings > Audio cache shows and sets the memory used.
 - **Any screen size:** 720x720 is the reference, and other screens get the same layout fitted to them. Settings > Layout hides the hint lines, EQ bars or stem faders for more waveform room.
 - **Dual-screen desktop workspace:** use Settings > Layout > Double screen to choose twin decks or a deck with browser/grid editor. The dual-screen options keep the mixer placement configurable on either display.
 - **Light on the handheld:**

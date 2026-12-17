@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Long tracks:** DJ mixes up to about 4 hours play on a 1 GB device.
+  Tracks longer than the decoding window keep the compressed file in
+  memory and decode only around the playhead and the jump points
+  (`src/pcmcache.c`); jumps elsewhere join late without a gap, or on time
+  with low-res backup audio; files too big for memory play from the SD
+  card (yellow browser rows). New page Settings > Audio cache, with a
+  memory guard and an SD card speed test. Caching can be switched off on
+  platforms with plenty of memory.
+- **Exact seeking** for every decoder (`decoder_seek`); FAAD2 seeds its PNS
+  noise per access unit (THIRD_PARTY.md).
+- **Fixes:** the analysis of tracks longer than 50 minutes is cached (they
+  were analysed again on every start); an integer overflow in the kick
+  phase search crashed the analysis of tracks over 69.9 minutes.
+
 ## 1.5.7
 
 - **Shared browser** keeps the five tabs and FN shortcuts from 1.5.6. A

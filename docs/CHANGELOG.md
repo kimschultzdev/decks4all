@@ -9,7 +9,9 @@
   with low-res backup audio; files too big for memory play from the SD
   card (yellow browser rows). New page Settings > Audio cache, with a
   memory guard and an SD card speed test. Caching can be switched off on
-  platforms with plenty of memory.
+  platforms with plenty of memory. The library makes low-res backup audio
+  in the background (*Low-res in background*, default ON); old copies and
+  seek tables are cleaned up.
 - **Exact seeking** for every decoder (`decoder_seek`); FAAD2 seeds its PNS
   noise per access unit (THIRD_PARTY.md).
 - **Fixes:** the analysis of tracks longer than 50 minutes is cached (they

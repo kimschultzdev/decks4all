@@ -1882,6 +1882,12 @@ static void run_cmd(const char *c) {
     else if (IS("cuelvl")) { g_set.cue_level = (int)v; g_eng.cue_level = v / 100.f; }
     else if (IS("mono")) { g_set.master_mono = (int)v; g_eng.master_mono = (int)v; }
     else if (IS("subsel")) g_ui.sub_sel = (int)v;
+    else if (IS("acachestatus")) {                  /* what Settings > Audio cache shows, per deck */
+        AcacheStatus st; acache_status(&st);
+        od2_log("acache status: A ref=%d window=%lld points=%lld files=%lld lowres=%lld | B ref=%d window=%lld points=%lld files=%lld lowres=%lld",
+                st.reference[0], st.need[0].window, st.need[0].points, st.need[0].files, st.need[0].lowres,
+                st.reference[1], st.need[1].window, st.need[1].points, st.need[1].files, st.need[1].lowres);
+    }
     else if (IS("sub")) { g_ui.sub = (int)v; g_ui.sub_sel = 0; }
     else if (!strncmp(c, "midi=", 5)) {               /* midi=90 24 64: raw bytes in hex */
         uint8_t mb[64]; int mn = 0; const char *p = c + 5;

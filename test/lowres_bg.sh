@@ -104,5 +104,15 @@ touch -d '40 days ago' "$keep_lr"
 run touch 1 "" OD2_LOAD_A="$song" OD2_WAIT_ANALYSIS=1
 find "$keep_lr" -mtime -1 | grep -q . || fail "loading did not mark the copy as used"
 
+# Settings > Audio cache figures: a deck with a long track loaded shows
+# that track (its file, its low-res copy); the empty deck the 2 h reference
+run status 3 "2:acachestatus" OD2_LOAD_A="$song" OD2_WAIT_ANALYSIS=1
+line=$(grep 'acache status:' "$base/status.log" | tail -1)
+fs=$(stat -c %s "$song")
+echo "$line" | awk -v fs="$fs" '{
+  for (i = 1; i <= NF; i++) { split($i, kv, "="); v[kv[1] (seen[kv[1]]++ ? "B" : "A")] = kv[2] }
+  ok = v["refA"] == 0 && v["refB"] == 1 && v["filesA"] == fs && v["lowresA"] > 1000000 && v["lowresA"] < 3000000 && v["filesB"] > 100000000
+  exit !ok }' || fail "page figures not from the loaded track: $line (file $fs bytes)"
+
 echo "lowres_bg: ok"
 rm -rf "$base"

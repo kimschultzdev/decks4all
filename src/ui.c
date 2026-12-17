@@ -3284,19 +3284,25 @@ static void draw_acache(void) {
                  acache_pcm_bytes(3600, g_eng.rate ? g_eng.rate : 44100) / M, st.free_mb);
         text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, DECKC[1], b); ly += lh;
     }
-    snprintf(b, sizeof b, "Two decks need up to  %.0f MB   (free: %ld MB)", 2 * st.need.total / M, st.free_mb);
+    snprintf(b, sizeof b, "Two decks need up to  %.0f MB   (free: %ld MB)", (st.need[0].total + st.need[1].total) / M, st.free_mb);
     text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, b); ly += lh;
     const char *lab[4] = { "window", "jump points", "files", "low-res" };
-    long long val[4] = { st.need.window, st.need.points, st.need.files, st.need.lowres };
-    const char *note[4] = { "", "cue, hot cues, memory cues, loop, slip",
-                            st.reference ? "long tracks held in RAM; 2 h 128 kbps reference" : "long tracks held in RAM",
-                            st.reference ? "2 h reference" : "loaded tracks" };
-    for (int i = 0; i < 4; i++) {                       /* fixed columns: label, 2 x size, note */
+    long long val[2][4] = { { st.need[0].window, st.need[0].points, st.need[0].files, st.need[0].lowres },
+                            { st.need[1].window, st.need[1].points, st.need[1].files, st.need[1].lowres } };
+    /* which figures are the loaded tracks' and which the 2 h 128 kbps reference */
+    const char *src = st.reference[0] && st.reference[1] ? "2 h 128 kbps reference" :
+                      st.reference[0] ? "B: loaded track, A: 2 h reference" :
+                      st.reference[1] ? "A: loaded track, B: 2 h reference" : "loaded tracks";
+    char fnote[96]; snprintf(fnote, sizeof fnote, "long tracks held in RAM; %s", src);
+    const char *note[4] = { "", "cue, hot cues, memory cues, loop, slip", fnote, src };
+    for (int i = 0; i < 4; i++) {                       /* fixed columns: label, deck A + deck B, note */
         text_fit(F_SEMI, 15, 40, ly, 150, DIM, lab[i]);
-        if (i == 3 && !val[i]) snprintf(b, sizeof b, "off");
-        else snprintf(b, sizeof b, "2 x %.0f MB", val[i] / M);
+        long long a = val[0][i], c = val[1][i];
+        if (i == 3 && !a && !c) snprintf(b, sizeof b, "off");
+        else if (llabs(a - c) < 500000) snprintf(b, sizeof b, "2 x %.0f MB", a / M);
+        else snprintf(b, sizeof b, "%.0f + %.0f MB", a / M, c / M);
         text_r(F_SEMI, 15, 290, ly, DIM, b);
-        if (note[i][0] && (i != 3 || val[i])) text_fit(F_SEMI, 15, 310, ly, SCREEN_W - 330, DIM, note[i]);
+        if (note[i][0] && (i != 3 || a || c)) text_fit(F_SEMI, 15, 310, ly, SCREEN_W - 330, DIM, note[i]);
         ly += lh;
     }
     snprintf(b, sizeof b, "Largest window this device allows: %d:%02d min", st.max_window_s / 60, st.max_window_s % 60);

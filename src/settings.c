@@ -561,9 +561,19 @@ void acache_status(AcacheStatus *st) {
     int rate = g_eng.rate ? g_eng.rate : 44100;
     AcacheSettings s = { g_set.acache_pre_s, g_set.acache_window_s, g_set.acache_lowres };
     memset(st, 0, sizeof *st);
-    st->reference = 1;                                 /* a 2 h 128 kbps MP3 per deck */
-    st->need = acache_need(&s, rate, ACACHE_REF_POINTS, 2LL * 3600 * 128000 / 8, 2 * 3600,
-                           g_set.acache_lowres != ACACHE_LOWRES_OFF);
+    for (int k = 0; k < 2; k++) {
+        Track *t = g_eng.deck[k].track;
+        if (t && t->windowed && atomic_load(&t->decode_state) > 0) {   /* the long track loaded on this deck */
+            PcmHint h; int np = engine_track_hint(t, &h) ? h.npoints : ACACHE_REF_POINTS;
+            int lr = t->lowres != NULL || atomic_load(&t->lowres_busy);
+            st->need[k] = acache_need(&s, rate, np, t->disc ? 0 : (long long)t->file_size, (double)t->total_frames / t->rate, lr);
+            if (t->lowres) { st->need[k].total += (long long)lowres_bytes(t->lowres) - st->need[k].lowres; st->need[k].lowres = (long long)lowres_bytes(t->lowres); }
+        } else {                                       /* a 2 h 128 kbps MP3 */
+            st->reference[k] = 1;
+            st->need[k] = acache_need(&s, rate, ACACHE_REF_POINTS, 2LL * 3600 * 128000 / 8, 2 * 3600,
+                                      g_set.acache_lowres != ACACHE_LOWRES_OFF);
+        }
+    }
     st->free_mb = mem_available_mb();
     st->max_window_s = acache_max_window();
     SdResult sd = sdtest_result();

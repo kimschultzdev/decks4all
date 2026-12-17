@@ -1149,9 +1149,9 @@ int         acache_file_too_big(long long file_bytes);
 int         acache_wants_lowres(long long file_bytes, double length_s, int needs_lowres);
 /* what Settings > Audio cache shows below its rows */
 typedef struct {
-    AcacheBytes need;          /* one deck, worst case */
+    AcacheBytes need[2];       /* per deck: its loaded long track, or the reference */
     long free_mb;              /* -1 unknown */
-    int  reference;            /* need uses the 2 h reference track (no long track loaded) */
+    int  reference[2];         /* need[k] uses the 2 h reference track (no long track loaded on deck k) */
     int  max_window_s;
     char sd_line[128];         /* "SD card  read .. MB/s · seek .." or measuring... */
     char jump_line[3][128];    /* long tracks in RAM / disc play / with low-res audio */

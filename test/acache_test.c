@@ -72,6 +72,16 @@ int main(void) {
     assert(tight[1].points == d.points);                                     /* the playing deck keeps them */
     assert(r == 1 || r == 2);
 
+    /* one long track: the memory is not split between two decks */
+    AcacheBytes one[2] = { d, d }; one[1].window = one[1].points = one[1].files = one[1].lowres = one[1].total = 0;
+    AcacheBytes both[2] = { d, d };
+    int w1 = 0, w2 = 0;
+    AcacheSettings big = s; big.window_s = 3600;                             /* a setting that does not cap it */
+    acache_trim(&big, 500, 0, R, one, playing, &w1);
+    acache_trim(&big, 500, 0, R, both, playing, &w2);
+    printf("acache_test: 500 MB, one long track: %d s, two: %d s\n", w1, w2);
+    assert(w1 >= 1.8 * w2);                                                 /* all the room for the one deck */
+
     /* regions */
     AcacheRegion reg[64];
     int64_t len = (int64_t)7200 * R, ph = (int64_t)3000 * R;

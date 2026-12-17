@@ -34,7 +34,8 @@ int  acache_is_full_track(double length_s, int window_s, int has_stems, int seek
  * reference jump points and 2 h of low-res audio on both decks. Larger
  * files play from the SD card ("disc play"). */
 long long acache_file_budget(long avail_mb, long long held_bytes, const AcacheSettings *s, int rate);
-/* Fit both decks into memory: *window_s_out is the window to use (the
+/* Fit the decks into memory (a deck with deck[k].window == 0 holds no long
+ * track and takes no share of the room): *window_s_out is the window to use (the
  * setting, or less). Never touches the jump points of a playing deck; an
  * idle deck's points may be dropped (deck[k].points = 0). Returns 0 when
  * nothing was trimmed, 1 trimmed, 2 does not fit even then. */

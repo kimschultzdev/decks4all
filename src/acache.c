@@ -30,11 +30,13 @@ static long long window_room(long avail_mb, long long held, const AcacheBytes de
     return room;
 }
 
-static int window_for(long long room, int rate) {
-    long long per = room / 2;
+static int window_for_n(long long room, int rate, int n) {
+    long long per = room / (n > 0 ? n : 1);
     int s = per > 0 ? (int)(per / ((long long)rate * 4)) : 0;
     return s / ACACHE_WINDOW_STEP * ACACHE_WINDOW_STEP;
 }
+
+static int window_for(long long room, int rate) { return window_for_n(room, rate, 2); }
 
 int acache_max_window_s(long avail_mb, long long held, const AcacheBytes deck[2], int rate) {
     int s = window_for(window_room(avail_mb, held, deck), rate);
@@ -55,13 +57,14 @@ long long acache_file_budget(long avail_mb, long long held, const AcacheSettings
 
 int acache_trim(const AcacheSettings *s, long avail_mb, long long held, int rate,
                 AcacheBytes deck[2], const int playing[2], int *window_s_out) {
-    int w = window_for(window_room(avail_mb, held, deck), rate);
+    int nd = (deck[0].window > 0) + (deck[1].window > 0);   /* decks holding a long track share the room */
+    int w = window_for_n(window_room(avail_mb, held, deck), rate, nd);
     if (w >= s->window_s) { *window_s_out = s->window_s; return 0; }
     int res = 1;
     if (w < ACACHE_WINDOW_MIN_S) {
         w = ACACHE_WINDOW_MIN_S;
         for (int k = 0; k < 2; k++) if (!playing[k]) deck[k].points = 0;   /* idle decks give up their points */
-        if (window_for(window_room(avail_mb, held, deck), rate) < ACACHE_WINDOW_MIN_S) res = 2;
+        if (window_for_n(window_room(avail_mb, held, deck), rate, nd) < ACACHE_WINDOW_MIN_S) res = 2;
     }
     *window_s_out = w;
     for (int k = 0; k < 2; k++) {

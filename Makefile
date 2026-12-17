@@ -216,6 +216,7 @@ checks: host tempo-test lowres-test acache-test track-valid-test
 	sh test/mixer_mode.sh
 	sh test/seek_test.sh
 	sh test/cache_long.sh
+	sh test/acache_settings.sh
 
 .PHONY: track-valid-test
 track-valid-test: build/track_valid_test

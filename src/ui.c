@@ -2271,7 +2271,7 @@ static void draw_pane_hints(int y0, int browser) {
     } else if (g_ui.settings && g_ui.sub == 3) {
         t1 = "@UP / @DOWN scroll";
         t2 = "@B back    @SELECT + @START quit";
-    } else if (g_ui.settings && (g_ui.sub == 2 || g_ui.sub == 4 || g_ui.sub == 5 || g_ui.sub == 6 || g_ui.sub == 7 || g_ui.sub == 8)) {
+    } else if (g_ui.settings && (g_ui.sub == 2 || g_ui.sub == 4 || g_ui.sub == 5 || g_ui.sub == 6 || g_ui.sub == 7 || g_ui.sub == 8 || g_ui.sub == 9)) {
         t1 = "@UP / @DOWN choose    @LEFT / @RIGHT change (applies at once)";
         t2 = "@B back (saves)    @SELECT + @START quit";
     } else if (g_ui.settings) {
@@ -3242,6 +3242,52 @@ static void draw_gain(void) {
     text_fit(F_SEMI, 15, 20, y + 50, SCREEN_W - 40, TEXT, b);
 }
 
+/* Settings > Audio cache: rows, then what two loaded decks need and what the device allows */
+static void draw_acache(void) {
+    char b[300];
+    backdrop();
+    surface(0, 0, SCREEN_W, 50);
+    text(F_BOLD, 24, 14, 10, TEXT, "AUDIO CACHE");
+    const int top = 56, row_h = 40, fs = 18;
+    for (int i = 0; i < NACACHEROWS; i++) {
+        int y = top + i * row_h, sel = i == g_ui.sub_sel;
+        if (sel) { selbar(0, y, SCREEN_W, row_h - 2); col(TEXT); fill(0, y, 4, row_h - 2); }
+        else { col(PANEL); fill(0, y + row_h - 2, SCREEN_W, 1); }
+        int ty = y + (row_h - 2 - fs - 4) / 2;
+        text(F_SEMI, fs, 22, ty, sel ? TEXT : DIM, acache_row_name(i));
+        acache_row_value(i, b, sizeof b);
+        float vx = SCREEN_W - 50, w = text_w(F_BOLD, fs - 2, b);
+        text(F_BOLD, fs - 2, (int)(vx - w), ty + 2, sel ? DECKC[0] : TEXT, b);
+        if (sel) { text(F_BOLD, fs, (int)(vx - w) - 22, ty, DIM, "<"); text(F_BOLD, fs, (int)vx + 14, ty, DIM, ">"); }
+    }
+    int y = top + NACACHEROWS * row_h + 6;
+    surface(8, y, SCREEN_W - 16, SCREEN_H - 44 - y - 6);
+    AcacheStatus st; acache_status(&st);
+    const double M = 1e6;
+    int ly = y + 8, lh = 22;
+    snprintf(b, sizeof b, "Two decks need up to  %.0f MB   (free: %ld MB)", 2 * st.need.total / M, st.free_mb);
+    text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, b); ly += lh;
+    const char *lab[4] = { "window", "jump points", "files", "low-res" };
+    long long val[4] = { st.need.window, st.need.points, st.need.files, st.need.lowres };
+    const char *note[4] = { "", "cue, hot cues, memory cues, loop, slip",
+                            st.reference ? "long tracks held in RAM; 2 h 128 kbps reference" : "long tracks held in RAM",
+                            st.reference ? "2 h reference" : "loaded tracks" };
+    for (int i = 0; i < 4; i++) {                       /* fixed columns: label, 2 x size, note */
+        text_fit(F_SEMI, 15, 40, ly, 150, DIM, lab[i]);
+        if (i == 3 && !val[i]) snprintf(b, sizeof b, "off");
+        else snprintf(b, sizeof b, "2 x %.0f MB", val[i] / M);
+        text_r(F_SEMI, 15, 290, ly, DIM, b);
+        if (note[i][0] && (i != 3 || val[i])) text_fit(F_SEMI, 15, 310, ly, SCREEN_W - 330, DIM, note[i]);
+        ly += lh;
+    }
+    snprintf(b, sizeof b, "Largest window this device allows: %d:%02d", st.max_window_s / 60, st.max_window_s % 60);
+    text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, b); ly += lh + 8;
+    col(LINE); fill(20, ly - 5, SCREEN_W - 40, 1);
+    text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, st.sd_line); ly += lh;
+    text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, "Jump to an uncached point"); ly += lh;
+    for (int i = 0; i < 3; i++) { text_fit(F_SEMI, 15, 40, ly, SCREEN_W - 60, st.jump_warn[i] ? DECKC[1] : DIM, st.jump_line[i]); ly += lh; }
+}
+
 int audio_row_height(void) {
     int avail=(SCREEN_H-44-8-100-56)/audio_row_count();
     return avail<36?36:avail>50?50:avail;
@@ -3461,6 +3507,7 @@ static void draw_settings(void) {
     if (g_ui.sub == 1) { draw_mapping(); return; }
     if (g_ui.sub == 2) { draw_audio(); return; }
     if (g_ui.sub == 4) { draw_gain(); return; }
+    if (g_ui.sub == 9) { draw_acache(); return; }
     if (g_ui.sub == 5) { draw_stems_page(); return; }
     if (g_ui.sub == 8) {
         const char *info[]={"Connect stereo line-level timecode to inputs 1 and 2. Turn direct monitoring off.",

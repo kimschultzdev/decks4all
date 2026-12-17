@@ -13,10 +13,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #define SPAN 8192
+
+static double secs(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; }
 
 static int16_t *read_all(Decoder *d, int64_t *frames) {
     size_t cap = 1 << 20, n = 0;
@@ -113,7 +116,13 @@ int main(int argc, char **argv) {
             Decoder *c3 = decoder_open_mem(data, size, path, rate); assert(c3);
             decoder_set_cancel(c3, &stop);
             char cf[1100]; snprintf(cf, sizeof cf, "%s.cancel.seek", path);
+            double tc0 = secs();
             if (decoder_seek(c3, total / 2) == 0) { fprintf(stderr, "%s: seek with a stop request did not fail\n", path); exit(1); }
+            double tcancel = secs() - tc0;
+            Decoder *c4 = decoder_open_mem(data, size, path, rate); assert(c4);
+            double tf0 = secs(); assert(decoder_seek(c4, total / 2) == 0); double tfull = secs() - tf0;
+            decoder_close(c4);
+            if (tcancel > tfull / 10) { fprintf(stderr, "%s: stopped scan took %.2f ms, a full one %.2f ms\n", path, tcancel * 1e3, tfull * 1e3); exit(1); }
             if (decoder_seek_table_save(c3, cf) == 0 || fopen(cf, "rb")) { fprintf(stderr, "%s: seek table saved although stopped\n", path); exit(1); }
             stop = 0;
             for (int i = 0; i < 10; i++) check(c3, lin, total, path, (int64_t)((double)rand() / RAND_MAX * (total - 1)), buf);

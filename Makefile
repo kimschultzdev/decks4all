@@ -204,7 +204,7 @@ android-tools:
 	sh platform/android/prepare.sh
 android:
 	sh platform/android/package.sh
-checks: host tempo-test
+checks: host tempo-test lowres-test
 	sh test/touch.sh
 	sh test/split_deck.sh
 	sh test/player_test.sh
@@ -216,6 +216,13 @@ checks: host tempo-test
 	sh test/mixer_mode.sh
 	sh test/seek_test.sh
 	sh test/cache_long.sh
+
+.PHONY: lowres-test
+lowres-test: build/lowres_test
+	./build/lowres_test
+build/lowres_test: test/lowres_test.c src/lowres.c src/lowres.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/lowres_test.c src/lowres.c -lm
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

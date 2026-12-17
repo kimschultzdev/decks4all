@@ -2113,6 +2113,9 @@ static int run_test(void) {
             Deck *d = &g_eng.deck[k];
             int jn = atomic_load(&d->join_n);
             if (jn != seen[k]) { seen[k] = jn; od2_log("join: target %.3f s landed at %.3f s, %.1f ms late", d->join_log_target, d->join_log_pos, d->join_log_late_ms); }
+            static int sseen[2];
+            int sn = atomic_load(&d->lr_starts);
+            if (sn != sseen[k]) { sseen[k] = sn; od2_log("lowres: start at frame %lld", (long long)d->lr_t0); }
             static int lseen[2];
             int ln = atomic_load(&d->lr_n);
             if (ln != lseen[k]) { lseen[k] = ln; od2_log("lowres: bridged %.1f ms", d->lr_log_ms); }

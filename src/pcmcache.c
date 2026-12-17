@@ -83,7 +83,15 @@ static int fill(PcmCache *c, int ci, int a, int b, int lo, int hi, int budget) {
     while (pos < end && !atomic_load(&c->stop)) {
         int n = end - pos < BLOCK ? end - pos : BLOCK;
         n = decoder_read(c->dec, buf, n);
-        if (n <= 0) { c->dec_pos = -1; break; }
+        if (n <= 0) {                                   /* the file ends before its header said: that is the end */
+            int64_t end_at = base + pos;
+            if (end_at < t->total_frames && !prepend) {
+                od2_log("acache: %s ends at %.1f s, not %.1f s", t->title, (double)end_at / t->rate, (double)t->total_frames / t->rate);
+                t->total_frames = end_at;
+                atomic_store_explicit(&t->frames_ready, end_at, memory_order_release);
+            }
+            c->dec_pos = -1; break;
+        }
         memcpy(ch + (size_t)pos * 2, buf, (size_t)n * 2 * sizeof *buf);
         pos += n; c->dec_pos += n; done += n;
         if (!prepend) track_publish(t, ci, empty ? a : lo, pos);       /* playable at once */
@@ -110,10 +118,11 @@ static int need(const Track *t, int ci, int64_t from, int64_t to, int *a, int *b
 static int next_work(PcmCache *c, const AcacheRegion *r, int n, int64_t ph, int *ci, int *a, int *b, int *lo, int *hi) {
     const Track *t = c->t;
     int64_t u = atomic_load(&c->urgent);
-    if (u >= 0) {                                       /* a jump: from its frame on, a few seconds */
+    if (u >= 0) {                                       /* a jump: from its frame on, a few seconds (inside the track) */
+        int64_t len = t->total_frames, e = u + 3 * (int64_t)t->rate < len ? u + 3 * (int64_t)t->rate : len;
         int k = (int)(u >> CHUNK_SHIFT);
-        if (need(t, k, u, u + 3 * (int64_t)t->rate, a, b, lo, hi)) { *ci = k; return 1; }
-        if (need(t, k + 1, u, u + 3 * (int64_t)t->rate, a, b, lo, hi)) { *ci = k + 1; return 1; }
+        if (u < e && k < MAX_CHUNKS && need(t, k, u, e, a, b, lo, hi)) { *ci = k; return 1; }
+        if (u < e && k + 1 < MAX_CHUNKS && need(t, k + 1, u, e, a, b, lo, hi)) { *ci = k + 1; return 1; }
         int64_t was = u;                                /* 3 s there: the library may go on */
         if (atomic_compare_exchange_strong(&c->urgent, &was, -1)) atomic_fetch_sub(&g_urgent, 1);
     }
@@ -159,7 +168,10 @@ static int cache_main(void *p) {
         }
         free_retired(c, 0);
         int ci, a, b, lo, hi;
-        if (next_work(c, r, n, h.playhead, &ci, &a, &b, &lo, &hi)) { fill(c, ci, a, b, lo, hi, WORK); continue; }
+        if (next_work(c, r, n, h.playhead, &ci, &a, &b, &lo, &hi)) {
+            if (fill(c, ci, a, b, lo, hi, WORK) <= 0) SDL_Delay(5);   /* no progress (seek failed, no memory): not a busy loop */
+            continue;
+        }
         SDL_Delay(5);
     }
     free(ev);

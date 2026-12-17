@@ -541,13 +541,15 @@ static void deck_render(Deck *d, float *o, int n) {
 
     if (t->windowed) {
         /* PLAY pressed before the audio there was decoded: start now that it is */
-        if (d->play_latch && resident_ahead(t, (int64_t)d->pos, 4096) == 4096) { d->play_latch = 0; d->playing = 1; d->declick = 0; atomic_fetch_add(&d->jumps, 1); }
+        int64_t need_pl = total - (int64_t)d->pos < 4096 ? total - (int64_t)d->pos : 4096;   /* less near the end */
+        if (d->play_latch && need_pl > 0 && resident_ahead(t, (int64_t)d->pos, need_pl) == need_pl) { d->play_latch = 0; d->playing = 1; d->declick = 0; atomic_fetch_add(&d->jumps, 1); }
         /* late join: land once a block of audio is decoded at target + elapsed */
         if (d->join_pending) {
             double sp = d->cur_speed != 0 ? d->cur_speed : 1.0;
             double want = d->join_target + (double)(g_eng.clock - d->join_t0) * sp;
             if (want < 0) want = 0;
-            if (want >= total || resident_ahead(t, (int64_t)want - 1, 4096) == 4096) {
+            int64_t need_j = total - (int64_t)want + 1 < 4096 ? total - (int64_t)want + 1 : 4096;
+            if (want >= total || resident_ahead(t, (int64_t)want - 1, need_j) == need_j) {
                 d->join_log_target = d->join_target / t->rate; d->join_log_pos = want / t->rate;
                 d->join_log_late_ms = (double)(g_eng.clock - d->join_t0) * 1000.0 / g_eng.rate;
                 atomic_fetch_add(&d->join_n, 1);
@@ -561,7 +563,8 @@ static void deck_render(Deck *d, float *o, int n) {
          * a jump, or if playback ever outran the decoding), play the low-res
          * copy at deck speed, then crossfade to full quality */
         if (t->lowres && d->playing && !d->lr_active && !d->join_pending && d->pos < total && !track_has(t, (int64_t)d->pos)) {
-            d->lr_active = 1; lowres_cursor_reset(&d->lr_cur); d->lr_t0 = g_eng.clock;
+            d->lr_active = 1; lowres_cursor_reset(&d->lr_cur); d->lr_t0 = g_eng.clock; d->declick = 0;
+            atomic_fetch_add(&d->lr_starts, 1);
             if (t->cache) pcmcache_urgent(t->cache, (int64_t)d->pos);
         }
         if (d->lr_active) {
@@ -575,13 +578,14 @@ static void deck_render(Deck *d, float *o, int n) {
                 for (int i = 0; i < x; i++) { lr[i] = t->lowres ? lowres_read(t->lowres, &d->lr_cur, (int64_t)p) : 0.f; p += sp; }
                 d->lr_log_ms = (double)(g_eng.clock - d->lr_t0) * 1000.0 / g_eng.rate;
                 atomic_fetch_add(&d->lr_n, 1);
-                d->lr_active = 0; d->declick = 1.f;
+                d->lr_active = 0;                          /* the fade-in, if still running, goes on */
                 deck_render(d, o, n);
                 for (int i = 0; i < x; i++) { float w = (float)i / x; o[2 * i] = lr[i] * (1 - w) + o[2 * i] * w; o[2 * i + 1] = lr[i] * (1 - w) + o[2 * i + 1] * w; }
                 return;
             }
             for (int i = 0; i < n; i++) {
                 float v = lowres_read(t->lowres, &d->lr_cur, (int64_t)d->pos);
+                if (d->declick < 1.f) { v *= d->declick; d->declick += 1.f / 96.f; if (d->declick > 1.f) d->declick = 1.f; }   /* fade in like every jump */
                 o[2 * i] = o[2 * i + 1] = v;
                 d->pos += sp;
                 if (d->pos < 0) d->pos = 0;
@@ -1518,6 +1522,7 @@ static void jump_to(Deck *d, double pos) {
             d->join_pending = 0;
             d->pos = pos; atomic_fetch_add(&d->jumps, 1); d->ws_active = 0; d->declick = 0;
             d->lr_active = 1; lowres_cursor_reset(&d->lr_cur); d->lr_t0 = g_eng.clock;
+            atomic_fetch_add(&d->lr_starts, 1);
             return;
         }
         if (d->playing) {                                 /* keep playing; deck_render lands when it is there */

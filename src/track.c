@@ -498,6 +498,7 @@ void track_release(Track *t) {
     if (!t) return;
     if (atomic_fetch_sub(&t->refs, 1) != 1) { atomic_store(&t->cancel, 1); return; }
     pcmcache_stop(t->cache);                            /* windowed: its thread writes the chunk table */
+    atomic_fetch_sub(&g_acache_spent, (long long)t->file_size + (long long)lowres_bytes(t->lowres));
     lowres_free(t->lowres);
     if (t->sync_rd) { decoder_close(((SyncRd *)t->sync_rd)->d); free(t->sync_rd); }
     free(t->file_data);
@@ -646,14 +647,15 @@ static int load_windowed(Track *t, int cached, double t0) {
     struct stat st;
     long long fbytes = stat(t->path, &st) == 0 ? (long long)st.st_size : 0;
     if (acache_is_discplay(fbytes, t->cached_dur > 0 ? t->cached_dur : 1e9)) t->disc = 1;   /* too big for RAM: from the SD card */
-    else if (!(data = read_file(t->path, &size))) return -1;
+    else if (!(data = read_file(t->path, &size))) t->disc = 1;   /* cannot hold it in RAM: from the SD card */
     Decoder *d = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate);
     int64_t len = d ? decoder_length(d) : -1;
     if (d) decoder_close(d);
-    if (len <= 0) { free(data); return -1; }
+    if (len <= 0) { free(data); t->disc = 0; return -1; }
     int64_t cap = (int64_t)MAX_CHUNKS << CHUNK_SHIFT;
     if (len > cap) { od2_log("load: %s is longer than %.0f min: cut there", t->title, cap / (60.0 * t->rate)); len = cap; }
     t->file_data = data; t->file_size = size; t->windowed = 1;
+    atomic_fetch_add(&g_acache_spent, (long long)size);
     t->total_frames = len;
     atomic_store_explicit(&t->frames_ready, len, memory_order_release);
     char sf[1200]; seek_file(g_cache_dir, t->path, sf, sizeof sf);
@@ -678,7 +680,7 @@ static int load_windowed(Track *t, int cached, double t0) {
     int want_lr = g_set.acache_lowres == ACACHE_LOWRES_ALL || (g_set.acache_lowres == ACACHE_LOWRES_DISC && t->disc);
     { Decoder *cd = t->disc ? decoder_open(t->path, t->rate) : decoder_open_mem(data, size, t->path, t->rate); if (cd) { want_lr |= decoder_caps(cd).needs_lowres; decoder_close(cd); } }
     Lowres *lr = want_lr ? lowres_load(lf, t->rate) : NULL;
-    if (lr) { engine_lock(); t->lowres = lr; engine_unlock(); want_lr = 0; }
+    if (lr) { engine_lock(); t->lowres = lr; engine_unlock(); want_lr = 0; atomic_fetch_add(&g_acache_spent, (long long)lowres_bytes(lr)); }
     if (cached && !want_lr) return 0;
     atomic_store(&t->lowres_busy, want_lr);
     /* one pass over the whole track, nothing kept: the analysis (when not
@@ -703,6 +705,7 @@ static int load_windowed(Track *t, int cached, double t0) {
     if (le) {
         if (at_end && lowres_enc_finish(le, lf) == 0 && (lr = lowres_load(lf, t->rate))) {
             engine_lock(); t->lowres = lr; engine_unlock();
+            atomic_fetch_add(&g_acache_spent, (long long)lowres_bytes(lr));
             od2_log("load: %s low-res backup audio %.1f MB", t->title, lowres_bytes(lr) / 1e6);
         } else if (!at_end) lowres_enc_free(le);
     }
@@ -819,6 +822,12 @@ static int loader_main(void *p) {
             int64_t fr = f + done;
             int ci = (int)(fr >> CHUNK_SHIFT);
             if (ci >= MAX_CHUNKS) break;
+            long avm = !t->chunk[ci] && (ci & 15) == 0 ? mem_available_mb() : -1;   /* every 16 chunks (24 s) */
+            if (avm >= 0 && avm < ACACHE_RESERVE_MB) {            /* full decode: never into the last free memory */
+                od2_log("load: %s cut at %.1f s: not enough memory", t->title, (double)fr / t->rate);
+                ui_toast_for(5000, "%s: cut at %d:%02d (not enough memory)", t->title, (int)(fr / t->rate) / 60, (int)(fr / t->rate) % 60);
+                break;
+            }
             if (!t->chunk[ci]) t->chunk[ci] = pcm_alloc();
             if (!t->chunk[ci]) break;
             int off = (int)(fr & CHUNK_MASK);

@@ -9,7 +9,7 @@ base=$(mktemp -d build/long-track.XXXXXX)
 mkdir "$base/music" "$base/data"
 song="$base/music/long mix.mp3"
 # 70 min: pink noise with a 125 BPM kick (0.48 s), mono 64 kbps
-ffmpeg -loglevel error -f lavfi -i "anoisesrc=d=4200:c=pink:r=44100:a=0.2" \
+ffmpeg -loglevel error -f lavfi -i "anoisesrc=d=4200:c=pink:r=44100:a=0.2:seed=42" \
   -f lavfi -i "sine=f=60:r=44100:d=4200,volume='if(lt(mod(t,0.48),0.06),1,0)':eval=frame" \
   -filter_complex amix=inputs=2 -ac 1 -b:a 64k "$song"
 cat >"$base/data/settings.conf" <<EOF
@@ -51,7 +51,7 @@ targets=$(sed -n 's/.*join: target \([0-9]*\)\.[0-9]* s landed.*/\1/p' "$log" | 
 sed -n 's/.*join: target \([0-9.]*\) s landed at \([0-9.]*\) s, \([0-9.]*\) ms late.*/\1 \2 \3/p' "$log" |
   awk '{ d = ($2 - $1) - $3 / 1000; if (d < -0.012 || d > 0.012) { print "join off by " d " s"; bad = 1 } } END { exit bad }' || fail "late join not at target + elapsed"
 grep -q 'library: paused for a jump' "$log" || fail "library did not pause for the jumps"
-grep -qE 't= 28\.0  A 4200\.00s [0-9.]+ BPM {6}' "$log" || { grep -E 't= 2[78]\.0' "$log"; fail "did not stop at the end"; }
+grep -qE 't= 28\.0  A 4200\.00s +[0-9.]+ BPM {6}' "$log" || { grep -E 't= 2[78]\.0' "$log"; fail "did not stop at the end"; }
 grep -qE 't= 30\.0  A 4200\.00s' "$log" || { grep -E 't= (29|30)\.0' "$log"; fail "a jump past the end did not clamp"; }
 grep -qE 't= 34\.0  A +10[1-3]\.[0-9]+s [0-9.]+ BPM PLAY' "$log" || { grep -E 't= 3[2-4]\.0' "$log"; fail "PLAY after a jump on a stopped deck"; }
 
@@ -104,6 +104,38 @@ b = open(sys.argv[1], 'rb').read()
 yellow = sum(1 for i in range(0, len(b), 3) if b[i] > 70 and b[i + 1] > 60 and b[i + 2] < 0.5 * b[i + 1])
 print('yellow pixels', yellow)
 sys.exit(0 if yellow > 10000 else 1)
+PY
+
+# review fixes ---------------------------------------------------------------
+# C1: a late join into the last 3 s, then PLAY from the cue: the window
+# behind the cue must refill (the cache manager must not stay stuck at the end)
+run endjump 30 "0:A.play,2:A.seek=4198,6:A.play,25:A.hc=8"
+grep -q 'test: [0-9]* playing blocks, 0 silent' "$base/endjump.log" || { grep -E 'test:|silent:' "$base/endjump.log" | head -3; fail "after a jump into the last 3 s: silent blocks"; }
+# M6: PLAY latched within 4096 frames of the end starts (and stops at the end)
+run latchend 6 "0:A.seek=4199.95,1:A.play"
+grep -qE 't=  [3-5]\.0  A 4200\.00s' "$base/latchend.log" || { grep -E 't=  [2-5]\.0' "$base/latchend.log"; fail "PLAY near the end never started"; }
+# I3: two decks, files in RAM are already spent: with 380 MB (fake) a 5:00
+# window fits without trimming (counting the files twice trimmed it)
+sed -i "s/^acache_window_s = .*/acache_window_s = 300/" "$base/data/settings.conf"
+SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data" OD2_MUSIC="$base/music" OD2_LOAD_A="$song" OD2_LOAD_B="$song" \
+  OD2_MEMAVAIL_MB=380 OD2_WAIT_ANALYSIS=1 OD2_PACE=5 OD2_SECONDS=20 OD2_SCRIPT="0:A.play,0:B.play" \
+  build/decks4all.host >"$base/fit.log" 2>&1
+if grep -q 'trimmed' "$base/fit.log"; then grep 'acache:' "$base/fit.log" | head -3; fail "guard trimmed although 5:00 windows fit"; fi
+sed -i "s/^acache_window_s = .*/acache_window_s = 120/" "$base/data/settings.conf"
+# I4: an on-time (low-res) jump fades in like every jump: no hard cut
+sed -i 's/^acache_lowres = .*/acache_lowres = 2/' "$base/data/settings.conf"
+SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data" OD2_MUSIC="$base/music" OD2_LOAD_A="$song" OD2_WAV="$base/lr.wav" \
+  OD2_WAIT_ANALYSIS=1 OD2_PACE=5 OD2_SECONDS=8 OD2_SCRIPT="0:A.play,2:A.seek=2000,5:A.seek=3500" build/decks4all.host >"$base/lrcut.log" 2>&1
+sed -i 's/^acache_lowres = .*/acache_lowres = 0/' "$base/data/settings.conf"
+starts=$(sed -n 's/.*lowres: start at frame \([0-9]*\).*/\1/p' "$base/lrcut.log" | tr '\n' ' ')
+[ -n "$starts" ] || fail "no low-res jump logged"
+python3 - "$base/lr.wav" $starts <<'PY' || fail "low-res jump is a hard cut"
+import sys, wave, array
+w = wave.open(sys.argv[1], 'rb'); d = array.array('h', w.readframes(w.getnframes()))
+for s in map(int, sys.argv[2:]):
+    first = max(abs(d[2 * (s + i)]) for i in range(3))
+    print('low-res jump at', s, 'first samples', first)
+    if first > 1000: sys.exit(1)
 PY
 
 # caching off (enough memory on this host): the whole track is decoded into RAM

@@ -513,8 +513,7 @@ void acache_tick(void) {
         if (!t || !t->windowed) continue;
         any = 1;
         PcmHint h; int np = engine_track_hint(t, &h) ? h.npoints : ACACHE_REF_POINTS;
-        d[k] = acache_need(&s, rate, np, t->disc ? 0 : (long long)t->file_size, 0, 0);
-        d[k].lowres = (long long)lowres_bytes(t->lowres);
+        d[k] = acache_need(&s, rate, np, 0, 0, 0);     /* its file and low-res audio are in RAM already: MemAvailable has them */
         for (int i = 0; i < MAX_CHUNKS; i++) if (t->chunk[i]) held += (long long)CHUNK_FRAMES * 4;
     }
     int w = 0;
@@ -524,12 +523,22 @@ void acache_tick(void) {
         if (r == 0) w = 0;
         if (r == 2) od2_log("acache: not even a %d:%02d window fits (%ld MB free)", w / 60, w % 60, avail);
     }
-    int was = atomic_load(&g_acache_trim);
-    if (w != was) {
-        atomic_store(&g_acache_trim, w);
-        if (w) { ui_toast_for(5000, "Audio cache trimmed to %d:%02d per deck (low memory)", w / 60, w % 60);
-                 od2_log("acache: Audio cache trimmed to %d:%02d per deck (low memory), %ld MB free", w / 60, w % 60, avail); }
-        else od2_log("acache: window back to %d:%02d", s.window_s / 60, s.window_s % 60);
+    /* hysteresis: shrink at once; grow back only by a minute or more (or to
+     * the setting), so small swings of free memory do not flap the window */
+    int was = atomic_load(&g_acache_trim), cur = was ? was : s.window_s, want = w ? w : s.window_s;
+    if (want < cur || want >= s.window_s || want >= cur + 60) {
+        if (want >= s.window_s) w = 0;
+        if (w != was) {
+            atomic_store(&g_acache_trim, w);
+            static int told;                               /* message: when trimming starts or drops by a minute */
+            if (w && (!was || w <= told - 60)) {
+                ui_toast_for(5000, "Audio cache trimmed to %d:%02d per deck (low memory)", w / 60, w % 60);
+                told = w;
+            }
+            if (!w) told = 0;
+            if (w) od2_log("acache: Audio cache trimmed to %d:%02d per deck (low memory), %ld MB free", w / 60, w % 60, avail);
+            else od2_log("acache: window back to %d:%02d", s.window_s / 60, s.window_s % 60);
+        }
     }
 }
 

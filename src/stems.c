@@ -32,6 +32,7 @@ const char *STEM_SHORT[NSTEMS] = { "VOC", "DRM", "BAS", "INS" };
 const char *STEM_LONG[NSTEMS]  = { "vocals", "drums", "bass", "other" };
 _Atomic long long g_pcm_bytes;
 _Atomic long long g_pcm_peak;
+_Atomic long long g_acache_spent;
 
 /* names a stem goes by (lower case), per stem */
 static const char *const SYN[NSTEMS][7] = {
@@ -127,7 +128,7 @@ int stems_find(const char *track_path, char out[NSTEMS][1024]) {
 
 long mem_available_mb(void) {
     const char *fake = getenv("OD2_MEMAVAIL_MB");      /* tests: a small device (minus the audio decoded so far) */
-    if (fake && *fake) return atol(fake) - (long)(atomic_load(&g_pcm_bytes) >> 20);
+    if (fake && *fake) return atol(fake) - (long)((atomic_load(&g_pcm_bytes) + atomic_load(&g_acache_spent)) >> 20);
 #if defined(__linux__)
     FILE *f = fopen("/proc/meminfo", "r");
     if (!f) return -1;

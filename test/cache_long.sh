@@ -7,7 +7,7 @@ set -eu
 base=$(mktemp -d build/cache-long.XXXXXX)
 mkdir "$base/music" "$base/data"
 # 55 min: longer than the old 50 min cap. Pink noise with a 125 BPM kick.
-ffmpeg -loglevel error -f lavfi -i "anoisesrc=d=3300:c=pink:r=44100:a=0.2" \
+ffmpeg -loglevel error -f lavfi -i "anoisesrc=d=3300:c=pink:r=44100:a=0.2:seed=42" \
   -f lavfi -i "sine=f=60:r=44100:d=3300,volume='if(lt(mod(t,0.48),0.06),1,0)':eval=frame" \
   -filter_complex amix=inputs=2 -ac 1 -b:a 64k "$base/music/long mix.mp3"
 run() {

@@ -216,6 +216,7 @@ int     stems_is_folder(const char *name);
 long    mem_available_mb(void);                 /* -1 where the system does not say */
 extern _Atomic long long g_pcm_bytes;           /* decoded audio held by all tracks */
 extern _Atomic long long g_pcm_peak;            /* the most g_pcm_bytes has been */
+extern _Atomic long long g_acache_spent;        /* long tracks' files and low-res audio held in RAM */
 #define STEM_MEM_MAX_MB 700                     /* every device is treated as a 1 GB one */
 #define STEM_MEM_RESERVE_MB 150                 /* never leave the system less than this */
 int     stems_offset(const char *track_path, char stem_paths[NSTEMS][1024], int mask, int rate, int *offset);
@@ -446,6 +447,7 @@ typedef struct Deck {
     LowresCursor lr_cur;
     int64_t lr_t0;                /* g_eng.clock when it started */
     _Atomic int lr_n; double lr_log_ms;
+    _Atomic int lr_starts;        /* low-res episodes started (the test log reads lr_t0) */
     double  join_log_target, join_log_pos, join_log_late_ms;
     double  cur_speed;            /* source frames per output frame, 0 when still */
 

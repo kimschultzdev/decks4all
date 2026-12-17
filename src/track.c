@@ -450,7 +450,7 @@ static int pcm_budget(long long bytes) {
 void track_release(Track *t) {
     if (!t) return;
     if (atomic_fetch_sub(&t->refs, 1) != 1) { atomic_store(&t->cancel, 1); return; }
-    for (int i = 0; i < MAX_CHUNKS && t->chunk[i]; i++) pcm_free(t->chunk[i]);
+    for (int i = 0; i < MAX_CHUNKS; i++) if (t->chunk[i]) pcm_free(t->chunk[i]);   /* sparse for windowed tracks */
     stems_free(t);
     free(t->swave);
     free(t->wave);
@@ -644,6 +644,7 @@ static int loader_main(void *p) {
             int off = (int)(fr & CHUNK_MASK);
             int take = CHUNK_FRAMES - off; if (take > n - done) take = (int)(n - done);
             memcpy(t->chunk[ci] + off * 2, buf + done * 2, (size_t)take * 2 * sizeof(int16_t));
+            track_publish(t, ci, 0, off + take);
             done += take;
         }
         if (an) analyzer_feed(an, buf, (int)done);

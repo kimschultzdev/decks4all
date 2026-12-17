@@ -204,7 +204,7 @@ android-tools:
 	sh platform/android/prepare.sh
 android:
 	sh platform/android/package.sh
-checks: host tempo-test lowres-test acache-test
+checks: host tempo-test lowres-test acache-test track-valid-test
 	sh test/touch.sh
 	sh test/split_deck.sh
 	sh test/player_test.sh
@@ -216,6 +216,13 @@ checks: host tempo-test lowres-test acache-test
 	sh test/mixer_mode.sh
 	sh test/seek_test.sh
 	sh test/cache_long.sh
+
+.PHONY: track-valid-test
+track-valid-test: build/track_valid_test
+	./build/track_valid_test
+build/track_valid_test: test/track_valid_test.c src/od2.h
+	mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -o $@ test/track_valid_test.c
 
 .PHONY: acache-test
 acache-test: build/acache_test

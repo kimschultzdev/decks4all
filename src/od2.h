@@ -92,13 +92,16 @@ int  screen_text_pct(int level);    /* how much bigger a Text size level draws h
 #define CHUNK_SHIFT   16
 #define CHUNK_FRAMES  (1 << CHUNK_SHIFT)          /* 65536 frames */
 #define CHUNK_MASK    (CHUNK_FRAMES - 1)
-#define MAX_CHUNKS    2048                         /* ~50 min @ 44.1 kHz */
+#define MAX_CHUNKS    10000                        /* 4:07:40 @ 44.1 kHz; long tracks keep only some chunks
+                                                      decoded ("windowed", see track.c), the rest stay NULL */
 
 /* ---- analysis ---------------------------------------------------------- */
 #define WAVE_CPS      150.0   /* waveform columns per second */
 #define ENV_RATE      100.0   /* onset envelope rate, Hz */
 #define FINE_RATE     1000.0  /* fine low-band envelope, Hz (beat refine) */
-#define MAX_WAVE_COLS ((int)(WAVE_CPS * 60 * 50))
+/* as long as MAX_CHUNKS at 44.1 kHz; the column buffers are calloc'd, so
+ * only the columns a track really has take memory */
+#define MAX_WAVE_COLS ((int)(WAVE_CPS * ((double)MAX_CHUNKS * CHUNK_FRAMES / 44100.0)))
 
 enum { BAND_LOW, BAND_MID, BAND_HIGH, NBANDS };
 
@@ -120,7 +123,12 @@ typedef struct Track {
 
     int      rate;                      /* == engine output rate */
     int16_t *chunk[MAX_CHUNKS];
-    _Atomic int64_t frames_ready;       /* decoded, readable */
+    /* which frames of each chunk hold decoded audio: lo | hi << 32 (frames
+     * within the chunk, [lo, hi)). Written after the chunk pointer (release),
+     * read with track_run() / track_has() (acquire). A full track's chunks
+     * fill from 0 upwards; a windowed track's come and go. */
+    _Atomic uint64_t valid[MAX_CHUNKS];
+    _Atomic int64_t frames_ready;       /* addressable: decoded so far for a full track, the length for a windowed one */
     _Atomic int     decode_state;       /* 0 running, 1 done, -1 failed */
     int64_t  total_frames;              /* valid once decode_state == 1 */
 
@@ -250,11 +258,27 @@ unsigned track_next_serial(void);
 void     track_retain(Track *t);
 void     track_release(Track *t);
 
+/* decoded frames readable from frame f on, within its chunk (at most max); 0 none */
+static inline int track_run(const Track *t, int64_t f, int max) {
+    if (f < 0 || (f >> CHUNK_SHIFT) >= MAX_CHUNKS) return 0;
+    uint64_t v = atomic_load_explicit(&((Track *)t)->valid[f >> CHUNK_SHIFT], memory_order_acquire);
+    int lo = (int)(v & 0xffffffffu), hi = (int)(v >> 32), o = (int)(f & CHUNK_MASK);
+    if (o < lo || o >= hi) return 0;
+    return hi - o < max ? hi - o : max;
+}
+static inline int track_has(const Track *t, int64_t f) { return track_run(t, f, 1); }
+/* decode thread only: chunk ci holds frames [lo, hi) (set the pointer first) */
+static inline void track_publish(Track *t, int ci, int lo, int hi) {
+    atomic_store_explicit(&t->valid[ci], (uint64_t)(uint32_t)lo | (uint64_t)(uint32_t)hi << 32, memory_order_release);
+}
+
 static inline float track_sample(const Track *t, int64_t frame, int ch) {
     if (frame < 0) return 0.f;
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
-    if (frame >= ready) return 0.f;
-    if (t->stem) return stems_mix_sample(t, frame, ch);
+    if (t->stem) {
+        int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
+        return frame < ready ? stems_mix_sample(t, frame, ch) : 0.f;
+    }
+    if (!track_has(t, frame)) return 0.f;
     const int16_t *c = t->chunk[frame >> CHUNK_SHIFT];
     return c[((frame & CHUNK_MASK) << 1) + ch] * (1.0f / 32768.0f);
 }

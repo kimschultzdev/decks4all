@@ -359,15 +359,13 @@ static void stem_read(const Track *t, int64_t start, int n, float *out, int mode
  * frames read as silence, exactly like track_sample(). */
 static void read_mono(const Track *t, int64_t start, int n, float *out) {
     if (t->stem) { stem_read(t, start, n, out, 0, 0); return; }
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 0.5f / 32768.f;
     int i = 0;
     while (i < n) {
         int64_t f = start + i;
-        if (f < 0 || f >= ready) { out[i++] = 0.f; continue; }
-        int off = (int)(f & CHUNK_MASK), run = CHUNK_FRAMES - off;
-        if (run > n - i) run = n - i;
-        if (f + run > ready) run = (int)(ready - f);
+        int run = track_run(t, f, n - i);
+        if (!run) { out[i++] = 0.f; continue; }
+        int off = (int)(f & CHUNK_MASK);
         const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * off;
         for (int j = 0; j < run; j++) out[i + j] = (float)(c[2 * j] + c[2 * j + 1]) * k;
         i += run;
@@ -375,15 +373,13 @@ static void read_mono(const Track *t, int64_t start, int n, float *out) {
 }
 static void read_stereo_f(const Track *t, int64_t start, int n, float *out) {
     if (t->stem) { stem_read(t, start, n, out, 1, 0); return; }
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 1.f / 32768.f;
     int i = 0;
     while (i < n) {
         int64_t f = start + i;
-        if (f < 0 || f >= ready) { out[2 * i] = out[2 * i + 1] = 0.f; i++; continue; }
-        int off = (int)(f & CHUNK_MASK), run = CHUNK_FRAMES - off;
-        if (run > n - i) run = n - i;
-        if (f + run > ready) run = (int)(ready - f);
+        int run = track_run(t, f, n - i);
+        if (!run) { out[2 * i] = out[2 * i + 1] = 0.f; i++; continue; }
+        int off = (int)(f & CHUNK_MASK);
         const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * off;
         for (int j = 0; j < 2 * run; j++) out[2 * i + j] = (float)c[j] * k;
         i += run;
@@ -393,11 +389,10 @@ static void read_stereo_f(const Track *t, int64_t start, int n, float *out) {
 /* mono, but only every 4th frame (the correlation template) */
 static void read_mono4(const Track *t, int64_t start, int n, float *out) {
     if (t->stem) { stem_read(t, start, n, out, 2, 0); return; }
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 0.5f / 32768.f;
     for (int i = 0; i < n; i++) {
         int64_t f = start + 4 * (int64_t)i;
-        if (f < 0 || f >= ready) { out[i] = 0.f; continue; }
+        if (!track_has(t, f)) { out[i] = 0.f; continue; }
         const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * (f & CHUNK_MASK);
         out[i] = (float)(c[0] + c[1]) * k;
     }
@@ -405,15 +400,13 @@ static void read_mono4(const Track *t, int64_t start, int n, float *out) {
 /* mono span written straight into its four sample phases: out[ph][j] = frame 4j+ph */
 static void read_mono_split4(const Track *t, int64_t start, int n, float *out, int stride) {
     if (t->stem) { stem_read(t, start, n, out, 3, stride); return; }
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 0.5f / 32768.f;
     int i = 0;
     while (i < n) {
         int64_t f = start + i;
-        if (f < 0 || f >= ready) { out[(i & 3) * stride + (i >> 2)] = 0.f; i++; continue; }
-        int off = (int)(f & CHUNK_MASK), run = CHUNK_FRAMES - off;
-        if (run > n - i) run = n - i;
-        if (f + run > ready) run = (int)(ready - f);
+        int run = track_run(t, f, n - i);
+        if (!run) { out[(i & 3) * stride + (i >> 2)] = 0.f; i++; continue; }
+        int off = (int)(f & CHUNK_MASK);
         const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * off;
         for (int j = 0; j < run; j++) { int q = i + j; out[(q & 3) * stride + (q >> 2)] = (float)(c[2 * j] + c[2 * j + 1]) * k; }
         i += run;
@@ -648,7 +641,7 @@ static void deck_render(Deck *d, float *o, int n) {
                 }
                 goto advance;
             }
-            if (ip >= 1 && ip + 2 < ready && ((ip - 1) >> CHUNK_SHIFT) == ((ip + 2) >> CHUNK_SHIFT)) {
+            if (track_run(t, ip - 1, 4) == 4) {             /* ip-1 .. ip+2 decoded, in one chunk */
                 const int16_t *c = t->chunk[ip >> CHUNK_SHIFT] + (((ip - 1) & CHUNK_MASK) << 1);
                 const float sc = 1.0f / 32768.0f;
                 for (int ch = 0; ch < 2; ch++) {

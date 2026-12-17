@@ -21,6 +21,7 @@
 #define OD2_H
 
 #include "acache.h"
+#include "lowres.h"
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -171,6 +172,8 @@ typedef struct Track {
     unsigned char *file_data;           /* the compressed file (windowed tracks) */
     size_t   file_size;
     void    *sync_rd;                   /* track_read_sync()'s decoder and buffer (UI thread) */
+    Lowres  *lowres;                    /* low-res backup audio (set under engine_lock), NULL none */
+    _Atomic int lowres_busy;            /* being made or loaded */
 
     _Atomic int cancel;
     SDL_Thread *thread;
@@ -438,6 +441,11 @@ typedef struct Deck {
     int64_t join_t0;              /* g_eng.clock at the jump */
     int     play_latch;           /* PLAY pressed before the position was decoded */
     _Atomic int join_n;           /* landings so far (the log reads the last one) */
+    /* low-res backup audio playing while full quality is not decoded */
+    int     lr_active;
+    LowresCursor lr_cur;
+    int64_t lr_t0;                /* g_eng.clock when it started */
+    _Atomic int lr_n; double lr_log_ms;
     double  join_log_target, join_log_pos, join_log_late_ms;
     double  cur_speed;            /* source frames per output frame, 0 when still */
 

@@ -59,6 +59,17 @@ grep -qE 't= 34\.0  A +10[1-3]\.[0-9]+s [0-9.]+ BPM PLAY' "$log" || { grep -E 't
 run again 1 ""
 grep -qE "2 tracks \([12] already analysed\)" "$base/again.log" || { grep 'library:' "$base/again.log"; fail "analysis not cached"; }
 if grep -q 'analysis: long mix' "$base/again.log"; then fail "deck analysed again"; fi
+# low-res backup audio for all long tracks: the same jumps land on time
+# (low-res first, then full quality), no late joins, no silent block
+sed -i 's/^acache_lowres = .*/acache_lowres = 2/' "$base/data/settings.conf"
+run lowres 24 "0:A.play,2:A.seek=2000,6:A.seek=3500,6:A.seek=500,10:A.seek=1200,14:A.seek=3000,18:A.seek=4195"
+log="$base/lowres.log"
+grep -q 'test: [0-9]* playing blocks, 0 silent' "$log" || { grep -E 'test:|silent:' "$log" | head; fail "low-res: silent blocks"; }
+if grep -q 'join: target' "$log"; then grep 'join:' "$log"; fail "low-res: jumps joined late"; fi
+[ "$(grep -c 'lowres: bridged' "$log")" -ge 4 ] || { grep -E 'lowres' "$log"; fail "low-res audio did not bridge the jumps"; }
+grep -qE 't=  3\.0  A 2001\.0[0-9]s' "$log" || { grep 't=  3\.0' "$log"; fail "low-res: jump not on time"; }
+sed -i 's/^acache_lowres = .*/acache_lowres = 0/' "$base/data/settings.conf"
+
 # caching off (enough memory on this host): the whole track is decoded into RAM
 printf 'acache_off = 1\n' >>"$base/data/settings.conf"
 run full 3 "0:A.play"

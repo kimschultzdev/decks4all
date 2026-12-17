@@ -196,6 +196,12 @@ static void seek_file(const char *dir, const char *path, char *out, size_t n) {
     if (l > 4 && !strcmp(out + l - 4, ".od2")) snprintf(out + l - 4, n - (l - 4), ".seek");
 }
 
+static void lowres_file(const char *dir, const char *path, char *out, size_t n) {
+    cache_file(dir, path, out, n);
+    size_t l = strlen(out);
+    if (l > 4 && !strcmp(out + l - 4, ".od2")) snprintf(out + l - 4, n - (l - 4), ".lowres");
+}
+
 static void grid_file(const char *dir, const char *path, char *out, size_t n) {
     cache_file(dir, path, out, n);
     size_t l = strlen(out);
@@ -492,6 +498,7 @@ void track_release(Track *t) {
     if (!t) return;
     if (atomic_fetch_sub(&t->refs, 1) != 1) { atomic_store(&t->cancel, 1); return; }
     pcmcache_stop(t->cache);                            /* windowed: its thread writes the chunk table */
+    lowres_free(t->lowres);
     if (t->sync_rd) { decoder_close(((SyncRd *)t->sync_rd)->d); free(t->sync_rd); }
     free(t->file_data);
     for (int i = 0; i < MAX_CHUNKS; i++) if (t->chunk[i]) pcm_free(t->chunk[i]);   /* sparse for windowed tracks */
@@ -659,23 +666,42 @@ static int load_windowed(Track *t, int cached, double t0) {
         SDL_Delay(10);
     }
     atomic_store_explicit(&t->decode_state, 1, memory_order_release);
-    if (cached) return 0;
-    /* the analysis: one pass over the whole track, nothing kept */
+
+    /* low-res backup audio: wanted for every long track, for disc play, or
+     * because this format needs long pre-roll after a seek */
+    char lf[1200]; lowres_file(g_cache_dir, t->path, lf, sizeof lf);
+    int want_lr = g_set.acache_lowres == ACACHE_LOWRES_ALL || (g_set.acache_lowres == ACACHE_LOWRES_DISC && t->disc);
+    { Decoder *cd = decoder_open_mem(data, size, t->path, t->rate); if (cd) { want_lr |= decoder_caps(cd).needs_lowres; decoder_close(cd); } }
+    Lowres *lr = want_lr ? lowres_load(lf, t->rate) : NULL;
+    if (lr) { engine_lock(); t->lowres = lr; engine_unlock(); want_lr = 0; }
+    if (cached && !want_lr) return 0;
+    atomic_store(&t->lowres_busy, want_lr);
+    /* one pass over the whole track, nothing kept: the analysis (when not
+     * cached) and the low-res backup audio (when wanted and not made yet) */
     Decoder *ad = decoder_open_mem(data, size, t->path, t->rate);
-    if (!ad) return 0;
-    Analyzer *an = analyzer_new(t->rate, t);
+    if (!ad) { atomic_store(&t->lowres_busy, 0); return 0; }
+    Analyzer *an = cached ? NULL : analyzer_new(t->rate, t);
+    LowresEnc *le = want_lr ? lowres_enc_new(t->rate) : NULL;
     int16_t buf[4096 * 2];
     int64_t f = 0; int at_end = 0;
     while (!atomic_load(&t->cancel)) {
         int n = decoder_read(ad, buf, 4096);
         if (n <= 0) { at_end = 1; break; }
-        analyzer_feed(an, buf, n);
+        if (an) analyzer_feed(an, buf, n);
+        if (le) lowres_enc_feed(le, buf, n);
         f += n;
     }
-    if (at_end) library_set_damaged(t->path, decoder_damaged(ad));
+    if (at_end && an) library_set_damaged(t->path, decoder_damaged(ad));
     decoder_close(ad);
-    od2_log("load: %s analysed %.1f s in %.2f s", t->title, (double)f / t->rate, now_seconds() - t0);
+    od2_log("load: %s %s %.1f s in %.2f s", t->title, an ? "analysed" : "made low-res audio for", (double)f / t->rate, now_seconds() - t0);
     finish_analysis(t, an, atomic_load(&t->cancel));
+    if (le) {
+        if (at_end && lowres_enc_finish(le, lf) == 0 && (lr = lowres_load(lf, t->rate))) {
+            engine_lock(); t->lowres = lr; engine_unlock();
+            od2_log("load: %s low-res backup audio %.1f MB", t->title, lowres_bytes(lr) / 1e6);
+        } else if (!at_end) lowres_enc_free(le);
+    }
+    atomic_store(&t->lowres_busy, 0);
     return 0;
 }
 

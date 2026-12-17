@@ -2059,7 +2059,7 @@ static int run_test(void) {
     if (envi("OD2_WAIT_ANALYSIS", 0))                  /* screenshots of finished decks: wait for BPM / grid / waveform (2 min at most) */
         for (int i = 0; i < 6000; i++) {
             int busy = 0;
-            for (int k = 0; k < 2; k++) { Track *t = g_eng.deck[k].track; if (t && atomic_load(&t->decode_state) >= 0 && !atomic_load(&t->analysed)) busy = 1; }
+            for (int k = 0; k < 2; k++) { Track *t = g_eng.deck[k].track; if (t && atomic_load(&t->decode_state) >= 0 && (!atomic_load(&t->analysed) || atomic_load(&t->lowres_busy))) busy = 1; }
             if (!busy) break;
             SDL_Delay(20);
         }
@@ -2105,6 +2105,9 @@ static int run_test(void) {
             Deck *d = &g_eng.deck[k];
             int jn = atomic_load(&d->join_n);
             if (jn != seen[k]) { seen[k] = jn; od2_log("join: target %.3f s landed at %.3f s, %.1f ms late", d->join_log_target, d->join_log_pos, d->join_log_late_ms); }
+            static int lseen[2];
+            int ln = atomic_load(&d->lr_n);
+            if (ln != lseen[k]) { lseen[k] = ln; od2_log("lowres: bridged %.1f ms", d->lr_log_ms); }
         }
         if (g_eng.deck[0].playing || g_eng.deck[1].playing) {
             playing_blocks++;

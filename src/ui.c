@@ -3299,7 +3299,7 @@ static void draw_acache(void) {
         if (note[i][0] && (i != 3 || val[i])) text_fit(F_SEMI, 15, 310, ly, SCREEN_W - 330, DIM, note[i]);
         ly += lh;
     }
-    snprintf(b, sizeof b, "Largest window this device allows: %d:%02d", st.max_window_s / 60, st.max_window_s % 60);
+    snprintf(b, sizeof b, "Largest window this device allows: %d:%02d min", st.max_window_s / 60, st.max_window_s % 60);
     text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, b); ly += lh + 8;
     col(LINE); fill(20, ly - 5, SCREEN_W - 40, 1);
     text_fit(F_SEMI, 15, 20, ly, SCREEN_W - 40, TEXT, st.sd_line); ly += lh;

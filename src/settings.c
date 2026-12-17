@@ -441,7 +441,7 @@ int acache_max_window(void) {
 void acache_row_value(int i, char *b, size_t n) {
     switch (i) {
     case 0: snprintf(b, n, "\xC2\xB1 %d s", g_set.acache_pre_s); break;
-    case 1: snprintf(b, n, "%d:%02d", g_set.acache_window_s / 60, g_set.acache_window_s % 60); break;
+    case 1: snprintf(b, n, "%d:%02d min", g_set.acache_window_s / 60, g_set.acache_window_s % 60); break;
     case 2: snprintf(b, n, "%s", ACACHE_LOWRES_NAMES[clampi(g_set.acache_lowres, 0, 2)]); break;
     case 3: snprintf(b, n, "%s", g_set.acache_off ? "OFF (decode in full)" : "ON"); break;
     default: b[0] = 0;
@@ -454,7 +454,7 @@ void acache_row_change(int i, int dir) {
     case 1: {
         int max = acache_max_window();
         int w = g_set.acache_window_s + dir * ACACHE_WINDOW_STEP;
-        if (dir > 0 && w > max) { ui_toast("Largest window this device allows: %d:%02d", max / 60, max % 60); w = g_set.acache_window_s > max ? g_set.acache_window_s : max; }
+        if (dir > 0 && w > max) { ui_toast("Largest window this device allows: %d:%02d min", max / 60, max % 60); w = g_set.acache_window_s > max ? g_set.acache_window_s : max; }
         g_set.acache_window_s = clampi(w, ACACHE_WINDOW_MIN_S, 4 * 3600);
         break;
     }

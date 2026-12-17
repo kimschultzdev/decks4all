@@ -284,6 +284,11 @@ int      decoder_seek_table_load(Decoder *d, const char *file);
 /* while *flag is set, a scan of the whole file (MP3 frame count and seek
  * table) stops at once and the seek fails; nothing half-built is kept */
 void     decoder_set_cancel(Decoder *d, _Atomic int *flag);
+/* a track's length in seconds without decoding it, from its header (MP3:
+ * Xing/Info/VBRI frame count or the first frame's bitrate; FLAC: STREAMINFO;
+ * M4A: its sample table) or, for WAV/AIFF, its size as 16-bit stereo at
+ * 44.1 kHz; -1 when unknown. For the browser before the analysis. */
+double   decoder_estimate_seconds(const char *path, long long file_bytes);
 /* Reads up to max frames of stereo int16 at out_rate. Returns frames read,
  * 0 at end, -1 on error. */
 int      decoder_read(Decoder *d, int16_t *out, int max);

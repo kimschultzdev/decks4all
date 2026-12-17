@@ -95,6 +95,11 @@ int main(int argc, char **argv) {
         assert(total > 10 * rate);
 
         size_t size; unsigned char *data = slurp(path, &size);
+        {   /* length from the file's header / size, without decoding (browser, before the analysis) */
+            double est = decoder_estimate_seconds(path, (long long)size), real = (double)total / rate;
+            printf("seek_test: %s estimated %.2f s, real %.2f s\n", path, est, real);
+            if (!(fabs(est - real) < real * 0.05)) { fprintf(stderr, "%s: length estimate %.2f s, real %.2f s\n", path, est, real); exit(1); }
+        }
         Decoder *s = decoder_open_mem(data, size, path, rate); assert(s);
         int64_t len = decoder_length(s);
         if (len >= 0 && llabs(len - total) > 2) {

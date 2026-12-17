@@ -42,6 +42,8 @@ struct Decoder {
     drmp3_read_proc mp3_read;      /* dr_mp3's own reader and its data, wrapped while cancel is set */
     drmp3_seek_proc mp3_seekp;
     void   *mp3_user;
+    const unsigned char *mem;      /* MP3 from memory: read through mem_read (so a stop flag can end a scan) */
+    size_t   mem_size, mem_pos;
     int64_t  length;               /* output frames, 0 = not asked yet, -1 unknown */
     char     path[1024];           /* the file (named at the end of a saved seek table) */
 };
@@ -61,6 +63,24 @@ int is_audio_file(const char *name) {
            !strcasecmp(e, "aif") || !strcasecmp(e, "aiff") || !strcasecmp(e, "m4a");
 }
 
+/* MP3 from memory through callbacks: dr_mp3's own memory mode reads the
+ * buffer directly, so a scan of the whole file could not be stopped */
+static size_t mem_read(void *u, void *out, size_t n) {
+    Decoder *d = u;
+    size_t left = d->mem_size - d->mem_pos;
+    if (n > left) n = left;
+    memcpy(out, d->mem + d->mem_pos, n); d->mem_pos += n;
+    return n;
+}
+static drmp3_bool32 mem_seek(void *u, int off, drmp3_seek_origin o) {
+    Decoder *d = u;
+    long long p = o == DRMP3_SEEK_SET ? off : o == DRMP3_SEEK_CUR ? (long long)d->mem_pos + off : (long long)d->mem_size + off;
+    if (p < 0 || p > (long long)d->mem_size) return DRMP3_FALSE;
+    d->mem_pos = (size_t)p;
+    return DRMP3_TRUE;
+}
+static drmp3_bool32 mem_tell(void *u, drmp3_int64 *pos) { *pos = (drmp3_int64)((Decoder *)u)->mem_pos; return DRMP3_TRUE; }
+
 /* data != NULL: open from memory, else from the file at path */
 static Decoder *open_any(const char *path, const void *data, size_t size, int out_rate) {
     Decoder *d = calloc(1, sizeof *d);
@@ -68,7 +88,8 @@ static Decoder *open_any(const char *path, const void *data, size_t size, int ou
     snprintf(d->path, sizeof d->path, "%s", path);
     const char *e = ext_of(path);
     if (!strcasecmp(e, "mp3")) {
-        if (!(data ? drmp3_init_memory(&d->mp3, data, size, NULL) : drmp3_init_file(&d->mp3, path, NULL))) goto fail;
+        if (data) { d->mem = data; d->mem_size = size; d->mem_pos = 0; }
+        if (!(data ? drmp3_init(&d->mp3, mem_read, mem_seek, mem_tell, NULL, d, NULL) : drmp3_init_file(&d->mp3, path, NULL))) goto fail;
         d->type = DEC_MP3; d->ch = d->mp3.channels; d->in_rate = d->mp3.sampleRate;
     } else if (!strcasecmp(e, "flac")) {
         d->flac = data ? drflac_open_memory(data, size, NULL) : drflac_open_file(path, NULL);
@@ -293,6 +314,62 @@ int decoder_seek_table_load(Decoder *d, const char *file) {
     if (!ok || !drmp3_bind_seek_table(&d->mp3, n, p)) { free(p); return -1; }
     free(d->seek); d->seek = p; d->nseek = n;
     return 0;
+}
+
+/* ---- length estimate (no decoding) ------------------------------------------ */
+
+static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+
+static double mp3_estimate(FILE *f, long long fsize) {
+    unsigned char b[4096];
+    long off = 0;
+    if (fread(b, 1, 10, f) == 10 && !memcmp(b, "ID3", 3))           /* ID3v2 tag: skip it */
+        off = 10 + ((b[6] & 0x7f) << 21 | (b[7] & 0x7f) << 14 | (b[8] & 0x7f) << 7 | (b[9] & 0x7f)) + (b[5] & 0x10 ? 10 : 0);
+    static const int BR1[16] = { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0 };   /* MPEG-1 layer III */
+    static const int BR2[16] = { 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0 };      /* MPEG-2/2.5 layer III */
+    static const int SR[4] = { 44100, 48000, 32000, 0 };
+    for (long scan = 0; scan < 65536; scan += 4096 - 4) {             /* the first frame header */
+        if (fseek(f, off + scan, SEEK_SET) || fread(b, 1, sizeof b, f) < 64) return -1;
+        for (int i = 0; i + 4 <= (int)sizeof b - 64; i++) {
+            if (b[i] != 0xff || (b[i + 1] & 0xe0) != 0xe0) continue;
+            int ver = b[i + 1] >> 3 & 3, layer = b[i + 1] >> 1 & 3, bri = b[i + 2] >> 4, sri = b[i + 2] >> 2 & 3, mono = (b[i + 3] >> 6) == 3;
+            if (ver == 1 || layer != 1 || bri == 0 || bri == 15 || sri == 3) continue;   /* layer III only */
+            int mpeg1 = ver == 3, rate = SR[sri] >> (ver == 3 ? 0 : ver == 2 ? 1 : 2);
+            int kbps = mpeg1 ? BR1[bri] : BR2[bri], spf = mpeg1 ? 1152 : 576;
+            const unsigned char *x = b + i + 4 + (mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+            if ((!memcmp(x, "Xing", 4) || !memcmp(x, "Info", 4)) && (x[7] & 1)) return (double)be32(x + 8) * spf / rate;
+            const unsigned char *v = b + i + 4 + 32;
+            if (!memcmp(v, "VBRI", 4)) return (double)be32(v + 14) * spf / rate;
+            return (double)(fsize - off - scan - i) * 8 / (kbps * 1000.0);   /* constant bitrate */
+        }
+    }
+    return -1;
+}
+
+static double flac_estimate(FILE *f) {
+    unsigned char b[42];
+    if (fread(b, 1, sizeof b, f) != sizeof b || memcmp(b, "fLaC", 4) || (b[4] & 0x7f) != 0) return -1;   /* STREAMINFO first */
+    const unsigned char *s = b + 8;
+    uint32_t rate = (uint32_t)s[10] << 12 | (uint32_t)s[11] << 4 | s[12] >> 4;
+    uint64_t n = (uint64_t)(s[13] & 0x0f) << 32 | be32(s + 14);
+    return rate && n ? (double)n / rate : -1;
+}
+
+double decoder_estimate_seconds(const char *path, long long fsize) {
+    const char *e = ext_of(path);
+    if (!strcasecmp(e, "wav") || !strcasecmp(e, "aif") || !strcasecmp(e, "aiff")) return fsize / 176400.0;   /* by size only */
+    if (!strcasecmp(e, "m4a")) {
+        M4aDec *m = m4a_open(path);
+        if (!m) return -1;
+        int64_t n = m4a_length(m); int r = m4a_rate(m);
+        m4a_close(m);
+        return n > 0 && r > 0 ? (double)n / r : -1;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    double s = !strcasecmp(e, "mp3") ? mp3_estimate(f, fsize) : !strcasecmp(e, "flac") ? flac_estimate(f) : -1;
+    fclose(f);
+    return s;
 }
 
 void decoder_close(Decoder *d) {

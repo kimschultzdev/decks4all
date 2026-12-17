@@ -123,5 +123,18 @@ sed -i 's/^acache_window_s = .*/acache_window_s = 300/' "$base/data/settings.con
 run win5 1 "" OD2_LOAD_A="$song" OD2_MEMAVAIL_MB=250
 grep -q 'load: long mix windowed: .*disc play' "$base/win5.log" || { grep 'load:' "$base/win5.log"; fail "5:00 window, 250 MB: not disc play"; }
 
+# ... and the browser shows it at once: raising the window in Settings >
+# Audio cache turns the long track's row yellow ("large file: disc play only")
+printf 'acache_pre_s = 5\nacache_window_s = 120\nacache_lowres = 0\nacache_lowres_bg = 0\n' >"$base/data/settings.conf"
+rights=$(awk 'BEGIN { for (i = 0; i < 8; i++) printf ",%.2f:press=RIGHT,%.2f:release=RIGHT", 2.1 + i * 0.05, 2.12 + i * 0.05 }')
+run rows 6 "0:waitlib,0.5:browser=1,1:shot=$base/before.png,1.5:browser=0,2:settings=1,2:sub=9,2:subsel=1$rights,4.2:settings=0,4.4:browser=1,5.5:shot=$base/after.png" OD2_MEMAVAIL_MB=250
+grep -q '^acache_window_s = 165$' "$base/data/settings.conf" || { grep acache_window "$base/data/settings.conf"; fail "window not raised to 2:45, the most 250 MB allow (test setup)"; }
+yellow() {
+  ffmpeg -loglevel error -i "$1" -f rawvideo -pix_fmt rgb24 -y "$1.rgb"
+  python3 -c "import sys; b = open(sys.argv[1], 'rb').read(); print(sum(1 for i in range(0, len(b), 3) if b[i] > 70 and b[i + 1] > 60 and b[i + 2] < 0.5 * b[i + 1]))" "$1.rgb"
+}
+[ "$(yellow "$base/before.png")" -lt 1000 ] || fail "yellow disc-play row with a 2:00 window"
+[ "$(yellow "$base/after.png")" -gt 10000 ] || fail "no yellow disc-play row after raising the window"
+
 echo "lowres_bg: ok"
 rm -rf "$base"

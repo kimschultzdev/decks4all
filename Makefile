@@ -221,6 +221,7 @@ checks: host tempo-test lowres-test acache-test track-valid-test
 	sh test/sdtest.sh
 	sh test/short_decode.sh
 	sh test/lowres_bg.sh
+	sh test/remote_discplay.sh
 
 .PHONY: track-valid-test
 track-valid-test: build/track_valid_test

@@ -98,7 +98,9 @@ static void serve_cache(const Control *to,int owner) {
             r.key=htonl((uint32_t)(key<0?-1:key));
             r.dur=htonl(e->duration>0?(uint32_t)e->duration:0);
             r.flags=htonl((fav_is(e->path)?RL_FAV:0)|(e->stems?RL_STEMS:0)|(e->user_grid?RL_GRID:0)|
-                          (e->damaged>0?RL_DAMAGED:0)|((uint32_t)(library_played(e->path)&0xfff)<<8));
+                          (e->damaged>0?RL_DAMAGED:0)|
+                          (e->damaged<=0&&acache_is_discplay(e->fsize,e->duration>0?e->duration:e->est_dur)?RL_DISCPLAY:0)|   /* as the host's own browser shows it */
+                          ((uint32_t)(library_played(e->path)&0xfff)<<8));
         } else {
             r.key=htonl(0xffffffffu);
             if (!strcmp(e->path,VROOT_NEW)) r.flags=htonl(RL_NEW);

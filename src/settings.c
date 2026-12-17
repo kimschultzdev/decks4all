@@ -557,7 +557,10 @@ void acache_tick(void) {
 
 /* the loaded tracks' caches follow (track.c); the file budget (which files
  * play from the SD card) is worked out again from the new window at once */
-void acache_apply(void) { atomic_store(&g_acache_file_budget, -1); }
+void acache_apply(void) {
+    atomic_store(&g_acache_file_budget, -1);
+    library_revision++;                                 /* controllers fetch the rows again (disc-play flags) */
+}
 
 void acache_status(AcacheStatus *st) {
     int rate = g_eng.rate ? g_eng.rate : 44100;

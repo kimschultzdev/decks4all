@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0
+
+- **Client headphone cue for library sharing.** The host remains the only
+  master-audio renderer. When a controller loads a track, the host transfers a
+  temporary source copy to the client so its headphone cue can be rendered
+  locally without duplicating the master output.
+- **Local grid preview.** In two-device single-deck mode, the controller opens
+  the temporary copy in its own grid editor preview. Host deck transport and
+  grid ownership remain authoritative.
+- Added loopback coverage for temporary transfer, cue-only output, and local
+  grid preview.
+
 ## 1.5.9
 
 - **Fixed two-device library sharing.** In single-deck multiplayer with

@@ -351,10 +351,10 @@ static void action_down(int a) {
          * actions target the one assigned deck (no flag). */
         int dm = layout_double_multiplayer();
         int b_flag = 0x100;
-        if (a == ACT_A_PLAY) { link_remote_command(LINK_CMD_PLAY,0); return; }
-        if (a == ACT_B_PLAY) { link_remote_command(dm?LINK_CMD_PLAY|b_flag:LINK_CMD_PLAY,0); return; }
-        if (a == ACT_A_CUE) { link_remote_command(LINK_CMD_CUE_DOWN,0); return; }
-        if (a == ACT_B_CUE) { link_remote_command(dm?LINK_CMD_CUE_DOWN|b_flag:LINK_CMD_CUE_DOWN,0); return; }
+        if (a == ACT_A_PLAY) { if (g_set.single==2 && B->track) deck_play(B); link_remote_command(LINK_CMD_PLAY,0); return; }
+        if (a == ACT_B_PLAY) { if (g_set.single==2 && B->track) deck_play(B); link_remote_command(dm?LINK_CMD_PLAY|b_flag:LINK_CMD_PLAY,0); return; }
+        if (a == ACT_A_CUE) { if (g_set.single==2 && B->track) deck_cue_down(B); link_remote_command(LINK_CMD_CUE_DOWN,0); return; }
+        if (a == ACT_B_CUE) { if (g_set.single==2 && B->track) deck_cue_down(B); link_remote_command(dm?LINK_CMD_CUE_DOWN|b_flag:LINK_CMD_CUE_DOWN,0); return; }
         if (a>=ACT_HOT1 && a<=ACT_HOT8) {
             link_remote_command(LINK_CMD_HOT,a-ACT_HOT1); return;
         }
@@ -367,8 +367,8 @@ static void action_down(int a) {
         case ACT_B_TEMPO0: link_remote_command(dm?LINK_CMD_RESET|b_flag:LINK_CMD_RESET,0); return;
         case ACT_A_SYNC: link_remote_command(LINK_CMD_SYNC,0); return;
         case ACT_B_SYNC: link_remote_command(dm?LINK_CMD_SYNC|b_flag:LINK_CMD_SYNC,0); return;
-        case ACT_A_PFL: link_remote_command(LINK_CMD_PFL,0); return;
-        case ACT_B_PFL: link_remote_command(dm?LINK_CMD_PFL|b_flag:LINK_CMD_PFL,0); return;
+        case ACT_A_PFL: if (g_set.single==2) g_eng.pfl[1]=!g_eng.pfl[1]; link_remote_command(LINK_CMD_PFL,0); return;
+        case ACT_B_PFL: if (g_set.single==2) g_eng.pfl[1]=!g_eng.pfl[1]; link_remote_command(dm?LINK_CMD_PFL|b_flag:LINK_CMD_PFL,0); return;
         case ACT_A_KEYLOCK: link_remote_command(LINK_CMD_MT,0); return;
         case ACT_B_KEYLOCK: link_remote_command(dm?LINK_CMD_MT|b_flag:LINK_CMD_MT,0); return;
         case ACT_A_HPF: link_remote_command(LINK_CMD_HPF,0); return;
@@ -453,6 +453,7 @@ static void action_down(int a) {
 
 static void action_up(int a) {
     if (remote_library_client() && (a == ACT_A_CUE || a == ACT_B_CUE)) {
+        if (g_set.single==2 && g_eng.deck[1].track) deck_cue_up(&g_eng.deck[1]);
         int cmd = LINK_CMD_CUE_UP;
         if (layout_double_multiplayer() && a == ACT_B_CUE) cmd |= 0x100;
         link_remote_command(cmd, 0);

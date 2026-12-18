@@ -99,6 +99,8 @@ int g_touch = 1;
 int g_touch;
 #endif
 static int g_pad_native;                   /* raw joystick indices (ROCKNIX map / pad.conf) */
+static int local_grid_preview;
+int editor_local_preview_active(void) { return local_grid_preview; }
 static int pad_native(void) {
     const char *p = getenv("OD2_PAD");
     if (p && !strcmp(p, "native")) return 1;
@@ -222,7 +224,19 @@ static void load_to(int k) {
     ui_toast("DECK %c: %s", 'A' + k, e->title);
 }
 static void service_remote_library_request(void) {
-    if (g_set.sharing != 3 || remote_library_client()) return;
+    if (g_set.sharing != 3) return;
+    if (remote_library_client()) {
+        char path[1024]; int dk=-1;
+        if(remote_copy_take(path,sizeof path,&dk) && dk>=0 && dk<2) {
+            Track *t=track_load(path,g_eng.rate,g_cache,1);
+            if (t) {
+                deck_load(&g_eng.deck[dk],t);
+                g_pending_cue[dk]=1;
+                ui_toast("CUE COPY: %s",path);
+            }
+        }
+        return;
+    }
     /* tab changes are now handled directly in receive_controls via
      * client_lib_tab, so link_take_tab_request is no longer polled here. */
     int ix=link_remote_library_take_request(); if (ix<0) return;
@@ -741,8 +755,14 @@ static void browser_press(int b) {
         else if (b == B_R1) g_ui.sel+=ui_browser_rows();
         else if (b == B_L2 && g_ui.sel>=0 && g_ui.sel<n &&
                  link_remote_library_entry(g_ui.sel)->kind==LIB_TRACK) {
-            link_remote_command(LINK_CMD_GRID_OPEN,(float)g_ui.sel);
-            ui_toast("OPENING HOST GRID EDITOR");
+            if (g_set.single==2 && g_eng.deck[1].track) {
+                editor_open(g_eng.deck[1].track->path,g_lib.cache);
+                local_grid_preview = g_ed.open;
+                ui_toast("OPENING LOCAL CUE GRID PREVIEW");
+            } else {
+                link_remote_command(LINK_CMD_GRID_OPEN,(float)g_ui.sel);
+                ui_toast("OPENING HOST GRID EDITOR");
+            }
         }
         else if (b==B_LEFT && n && link_remote_library_entry(0)->kind==LIB_UP)
             link_remote_library_request(0,assigned_deck_b());
@@ -1026,7 +1046,6 @@ static void settings_press(int b) {
 
 /* ---- grid editor input ---------------------------------------------------- */
 static const float ED_ZOOMS[] = { 1, 2, 4, 8, 16 };
-
 static void editor_bpm_step(double d) {
     Track *t = g_ed.t; if (!t) return;
     double b = t->bpm > 0 && atomic_load(&t->analysed) == 1 ? t->bpm : 120;
@@ -1034,7 +1053,7 @@ static void editor_bpm_step(double d) {
 }
 
 static void editor_press(int b) {
-    if (remote_library_client()) {
+    if (remote_library_client() && !local_grid_preview) {
         if (g_held[B_START] && b != B_START) {
             int slot=mapping_hotcue_slot(LAYER_START,b);
             if (slot>=0) {
@@ -1090,7 +1109,7 @@ static void editor_press(int b) {
     }
     switch (b) {
     case B_START: editor_toggle_play(); break;
-    case B_B:     editor_close(); break;
+    case B_B:     editor_close(); local_grid_preview=0; break;
     case B_A:     editor_set_downbeat(); ui_toast("BEAT 1 HERE"); break;
     case B_Y:     editor_beat_here(); ui_toast("BEAT ON THE PLAYHEAD"); break;
     case B_X:     g_eng.ed_metro = !g_eng.ed_metro; ui_toast("METRONOME %s", g_eng.ed_metro ? "ON" : "OFF"); break;
@@ -1116,7 +1135,7 @@ void remote_grid_button(int encoded) {
 
 /* held buttons repeat, getting faster; sticks scrub */
 static void editor_continuous(float dt, const float *st) {
-    if (remote_library_client()) {
+    if (remote_library_client() && !local_grid_preview) {
         Uint32 now=SDL_GetTicks();
         for(int b=B_UP;b<=B_RIGHT;b++)
             if(g_held[b] && now-g_down_at[b]>300 && now-g_repeat_at[b]>90) {
@@ -1318,7 +1337,7 @@ static void release(int b) {
     g_held[b] = 0; g_ui.pad_held[b] = 0;
     if (g_hc_btn[b]) { g_hc_btn[b] = 0; return; }
     if (g_ed.open && b != B_START && g_editor_hot_pending[b]) {
-        if (remote_library_client()) link_remote_command(
+        if (remote_library_client() && !local_grid_preview) link_remote_command(
             SDL_GetTicks()-g_down_at[b]>=650 ? LINK_CMD_GRID_HOT_DELETE:LINK_CMD_GRID_HOT_SET,
             (float)g_editor_hot_slot[b]);
         else if (!g_editor_hot_deleted[b]) editor_hotcue(g_editor_hot_slot[b]);
@@ -1340,7 +1359,7 @@ static void release(int b) {
         g_ui.start_held = 0;
         if (!g_start_used && !g_ui.settings && (!g_ui.browser || g_ed.open)) {   /* the editor opens over the browser */
             if (g_ed.open) {
-                if(remote_library_client()) link_remote_command(LINK_CMD_GRID_BUTTON,B_START);
+                if(remote_library_client() && !local_grid_preview) link_remote_command(LINK_CMD_GRID_BUTTON,B_START);
                 else editor_toggle_play();
             }
             else mapping_pad_press(B_START, LAYER_PLAIN), mapping_pad_release(B_START);

@@ -13,7 +13,7 @@ typedef struct {
 _Static_assert(sizeof(CachePacket)<sizeof(AudioPacket) && sizeof(CachePacket)!=4*WORDS,"cache packet size");
 _Static_assert(sizeof(View)<=CHUNK*NBANDS && sizeof(RemoteLibEntry)<=CHUNK*NBANDS,"payload size");
 static CachePacket incoming[DEPTH];
-static unsigned head,cache_tail,folder,stamp[3],served[2],served_id[2];
+static unsigned head,cache_tail,stamp[3],served[2],served_id[2];
 static int total=-1;
 static double updated[3];
 static Track mirrors[3];
@@ -263,7 +263,7 @@ static void accept_cache(CachePacket *p,double now) {
         d->tempo=fmin(3,fmax(.25,ntohl(v.speed)*.000001))-1;
         d->cur_speed=fmin(20,fmax(-20,(int32_t)ntohl(v.motion)*.000001));
         unsigned flags=ntohl(v.playing);
-        if(k==2) {
+        if(k==2 && !editor_local_preview_active()) {
             g_ed.t=t; g_ed.open=1; g_ed.zoom=g_ed.zoom>0?g_ed.zoom:4;
             /* The host owns playback for this mirrored editor. Mark the
              * client view parked so editor_poll cannot snap it back to the
@@ -278,7 +278,7 @@ static void accept_cache(CachePacket *p,double now) {
         d->loop_start=ntohl(v.loop_start); d->loop_end=ntohl(v.loop_end);
         d->cues.mask=ntohl(v.mask)&255;
         for(int i=0;i<8;i++) d->cues.hot[i]=ntohl(v.hot[i])*.001;
-        if(k==2) g_ed.cues=d->cues;
+        if(k==2 && !editor_local_preview_active()) g_ed.cues=d->cues;
         d->sync=!!(flags&2); d->keylock=!!(flags&4); d->loop_on=!!(flags&32);
         d->hpf_lock=!!(flags&128);
         if(k<2 && (layout_double_multiplayer() || k==assigned_deck_b())) {

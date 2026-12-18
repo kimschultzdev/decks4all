@@ -57,6 +57,28 @@ static void controller(int side) {
     tap(HIT_ROW,1,side);
     Deck *d=&remote_decks[side];
     WAIT_FOR(!g_ui.browser && deck_ready(d) && d->track->wave_cols>0);
+    if (g_set.single==2) {
+        WAIT_FOR(g_eng.deck[1].track);
+        assert(strstr(g_eng.deck[1].track->path,"/remote/") != NULL);
+        g_eng.pfl[1]=1;
+        deck_play(&g_eng.deck[1]);
+        float master[480*2];
+        engine_render(master,480);
+        const float *cue=engine_cue_buffer();
+        double master_level=0, cue_level=0;
+        for (int i=0;i<480*2;i++) { master_level+=fabs(master[i]); cue_level+=fabs(cue[i]); }
+        assert(master_level < 0.001 && cue_level > 0.001);
+        g_ui.browser=1; g_ui.sel=1; browser_press(B_L2);
+        assert(g_ed.open && !g_ed.remote && g_ed.t);
+        editor_toggle_play();
+        float preview_out[480*2];
+        engine_render(preview_out,480);
+        cue=engine_cue_buffer(); cue_level=0; master_level=0;
+        for (int i=0;i<480*2;i++) { master_level+=fabs(preview_out[i]); cue_level+=fabs(cue[i]); }
+        assert(master_level < 0.001 && cue_level > 0.001);
+        editor_toggle_play();
+        editor_close(); local_grid_preview=0; g_ui.browser=0;
+    }
     assert(!remote_decks[!side].track);
     screenshot("wave.png");
     int y=0, slot=layout_single_deck()?0:side;

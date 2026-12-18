@@ -897,6 +897,7 @@ void engine_render(float *out, int frames) {
     /* A connected dual controller has no local audio owner. Skip duplicate
      * DSP but keep publishing the display clock below. */
     int controller=layout_double_multiplayer() && remote_library_client() && link_connected();
+    int local_cue=remote_library_client() && g_set.sharing==3 && g_eng.deck[1].track;
     float db[SUB * 2];
     /* the fader is smoothed (~12 ms) and its gains ramped per sample, so
      * D-pad steps and fast cuts glide instead of stepping */
@@ -938,7 +939,7 @@ void engine_render(float *out, int frames) {
         for (int k = 0; k < 2; k++) phs[k] = deck_has_grid(&g_eng.deck[k]) ? deck_beat_phase(&g_eng.deck[k]) : -1e9;
         for (int k = 0; k < 2; k++) {
             Deck *d = &g_eng.deck[k];
-            if (k && layout_single_deck() && !serves_library()) break;
+            if (k && layout_single_deck() && !serves_library() && !local_cue) break;
             double ph0 = phs[k];
             if (d->play_wait && !d->playing) {
                 double f = quant_start_frames(d, &g_eng.deck[!k], phs[k], phs[!k]);
@@ -1036,7 +1037,10 @@ void engine_render(float *out, int frames) {
             else if (g_set.wifi_topology == 3) suppress_local = 1;
             else if (g_set.wifi_topology == 0 && g_set.role == 1) suppress_local = 1;
         }
-        if (suppress_local) { memset(o, 0, sizeof(float) * 2 * n); memset(q, 0, sizeof(float) * 2 * n); }
+        if (suppress_local) {
+            memset(o, 0, sizeof(float) * 2 * n);
+            if (!local_cue) memset(q, 0, sizeof(float) * 2 * n);
+        }
         if (split) {
             /* No shared loudness detector: gain on one deck must never
              * pump the other deck. Limit each sample independently. */

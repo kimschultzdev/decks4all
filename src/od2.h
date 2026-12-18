@@ -23,9 +23,10 @@
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include <stdatomic.h>
+struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.5.8"
+#define OD2_VERSION "1.6.0"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -569,7 +570,14 @@ enum { LINK_CMD_PLAY=1, LINK_CMD_CUE_DOWN, LINK_CMD_CUE_UP, LINK_CMD_JUMP,
        LINK_CMD_GRID_SEEK, LINK_CMD_GRID_HOT_SET, LINK_CMD_GRID_HOT_DELETE,
        LINK_CMD_SEEK, LINK_CMD_TAB };
 void remote_grid_open(const char *path);
+int editor_local_preview_active(void);
 void remote_grid_button(int encoded);
+void remote_copy_start(int host);
+void remote_copy_stop(void);
+void remote_copy_set_cache(const char *cache);
+void remote_copy_request(const struct sockaddr_in *peer,int slot,int index,unsigned revision,int deck);
+int  remote_copy_take(char *path,size_t n,int *deck);
+const char *link_remote_copy_path(int slot,int index,unsigned revision);
 /* per-client library for multiplayer host */
 void client_lib_navigate(int j, const char *path);
 void client_lib_tab(int j, int tab);

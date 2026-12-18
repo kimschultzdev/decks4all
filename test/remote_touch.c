@@ -121,9 +121,22 @@ int main(int argc,char **argv) {
     g_ui.browser=1;
     link_change(3,1);
     assert(link_active());
-    int status=0;
+    int status=0, host_deck_b_loaded=0;
     if (!pid) controller(side);
-    else while(waitpid(pid,&status,WNOHANG)==0) pump();
+    else {
+        while(waitpid(pid,&status,WNOHANG)==0) {
+            pump();
+            if (layout==2 && g_eng.deck[1].track) host_deck_b_loaded=1;
+        }
+        if (layout==2) {
+            /* The host must retain the loaded Deck B locally: its UI preview
+             * cannot use peer_guide because the controller sends library rows
+             * in that packet slot. */
+            assert(host_deck_b_loaded || g_eng.deck[1].track);
+            g_ui.browser=0;
+            screenshot("host-deck-b.png");
+        }
+    }
     link_stop();
     library_close();
     engine_close();

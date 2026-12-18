@@ -3722,6 +3722,15 @@ static void draw_guide(int y,int h,int other) {
             bpm=deck_bpm(d); phase=(pos-d->track->first_beat)*d->track->bpm/60;
             title=d->track->title;
         }
+    } else if (serves_library() && g_set.single==2 && g_eng.deck[other].track) {
+        /* The two-device library host owns Deck B locally. Its controller
+         * packet is occupied by the shared-library cache, so peer_guide is
+         * intentionally unavailable; draw the host's real Deck B instead. */
+        Deck *d=&g_eng.deck[other];
+        wave=d->track->wave; cols=atomic_load(&d->track->wave_cols);
+        speed=deck_view_speed(d); pos=g_disp[other]; bpm=deck_bpm(d);
+        phase=(pos-d->track->first_beat)*d->track->bpm/60;
+        title=d->track->title;
     } else if (layout_single_multiplayer() && peer_guide.valid) {
         remote=1; title=peer_guide.title; bpm=peer_guide.bpm;
         age=peer_guide.playing?fmax(0,now-peer_guide.when):0;
@@ -3830,7 +3839,7 @@ static void track_header(int side,int role,int height) {
      * share the remaining half, including in paired play. */
     int x=side*SCREEN_W/4,end=(side+1)*SCREEN_W/4;
     int local=side==role, badge=height*2/5, square=height-12;
-    const Deck *deck=remote_library_client()?&remote_decks[side]:local?&g_eng.deck[screen_index]:g_set.dual==1?&g_eng.deck[side]:NULL;
+    const Deck *deck=remote_library_client()?&remote_decks[side]:local?&g_eng.deck[screen_index]:(serves_library() && g_set.single==2)?&g_eng.deck[side]:g_set.dual==1?&g_eng.deck[side]:NULL;
     const Track *track=deck?deck->track:NULL;
     const CoverArt *art=NULL;
     const char *title="No track",*artist="Open BROWSE";

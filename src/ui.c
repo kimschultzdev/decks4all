@@ -3485,17 +3485,21 @@ static void draw_settings(void) {
     text_r(F_SEMI, 13, SCREEN_W - 14, 12, DIM, "decks4all " OD2_VERSION);
     /* Browser-style category tabs. They stay on one compact strip on handhelds
      * and gain generous spacing on desktop resolutions. */
-    int tabs_y = 48, tabs_w = SCREEN_W / settings_tab_count();
+    int tab_cols = SCREEN_W >= 1100 ? settings_tab_count() : 7;
+    int tab_rows = (settings_tab_count() + tab_cols - 1) / tab_cols;
+    int tabs_y = 42, tabs_h = 28, tabs_w = SCREEN_W / tab_cols;
     for (int t = 0; t < settings_tab_count(); t++) {
-        int x = t * tabs_w, w = t == settings_tab_count() - 1 ? SCREEN_W - x : tabs_w;
-        int active = t == g_ui.set_tab;
-        if (active) { col(LOOPC); fill(x + 4, tabs_y + 42, w - 8, 3); }
-        text_c(F_BOLD, SCREEN_W >= 900 ? 16 : SCREEN_W >= 640 ? 13 : 10,
-               x + w / 2, tabs_y + 12, active ? TEXT : DIM, settings_tab_name(t));
+        int tr = t / tab_cols, tc = t % tab_cols;
+        int x = tc * tabs_w, w = tc == tab_cols - 1 ? SCREEN_W - x : tabs_w;
+        int y = tabs_y + tr * tabs_h, active = t == g_ui.set_tab;
+        if (active) { col(LOOPC); fill(x + 4, y + tabs_h - 3, w - 8, 3); }
+        text_c(F_BOLD, SCREEN_W >= 1100 ? 14 : 10,
+               x + w / 2, y + 5, active ? TEXT : DIM, settings_tab_name(t));
     }
     /* A scrolling list: the visible row count comes from the screen height,
      * so other resolutions only change how many rows show at once. */
-    const int top = 102, row_h = SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40, hint_y = SCREEN_H - 44, bottom = hint_y - 22;
+    const int top = 42 + tab_rows * 28 + 8, row_h = SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40, hint_y = SCREEN_H - 44;
+    const int help_h = SCREEN_H >= 600 ? 104 : 76, help_y = hint_y - help_h, bottom = help_y - 8;
     int nsettings = settings_visible_count();
     int rows = (bottom - top) / row_h; if (rows < 1) rows = 1; if (rows > nsettings) rows = nsettings;
     if (g_ui.set_sel < g_ui.set_scroll) g_ui.set_scroll = g_ui.set_sel;
@@ -3543,6 +3547,26 @@ static void draw_settings(void) {
     }
     snprintf(b, sizeof b, "%d / %d   \xC2\xB7   saved to data/settings.conf", g_ui.set_sel + 1, nsettings);
     text_c(F_SEMI, 13, SCREEN_W / 2, bottom + 3, FAINT, b);
+    surface(8, help_y, SCREEN_W - 16, help_h);
+    col(LOOPC); fill(8, help_y, SCREEN_W - 16, 3);
+    const char *help = "Choose a setting with UP / DOWN. LEFT / RIGHT changes it immediately.";
+    switch (g_ui.set_tab) {
+    case 0: help = "Appearance controls the skin, colours, waveform, background and readable text sizing."; break;
+    case 1: help = "Decks controls the deck mode, screen arrangement and per-deck display options."; break;
+    case 2: help = "Playback controls beat grids, quantization, pitch range, key lock and sync behavior."; break;
+    case 3: help = "Cue & Headphones controls cue buttons, cue mix, level, and master-in-headphones behavior."; break;
+    case 4: help = "Audio Outputs selects the output mode and the master / cue devices."; break;
+    case 5: help = "Gain & Safety controls auto-gain, manual trim, the leveler and the soft limiter."; break;
+    case 6: help = "Wi-Fi association happens in the handheld OS. Choose role, session, sharing and peer link here."; break;
+    case 7: help = "Controls includes pad / MIDI mapping and the FX actions for each deck."; break;
+    case 8: help = "Library controls played marks, key display source and the BPM analysis range for this folder."; break;
+    case 9: help = "Stems settings apply when a track has a Stems folder or sibling stem files."; break;
+    case 10: help = "DVS decodes line-level timecode. Connect inputs, disable direct monitoring, then enable capture."; break;
+    case 11: help = "Advanced settings affect DSP locks, master trim, crossfader behavior and diagnostics."; break;
+    case 12: help = "decks4all 1.6.0 · Kim Schultz · @kimschultz.jpg · kimschultz.com.br"; break;
+    }
+    text(F_SEMI, 15, 20, help_y + 14, TEXT, help);
+    text(F_SEMI, 13, 20, help_y + 39, DIM, "A / RIGHT changes the selected row · B backs out and saves · L1 / R1 changes tab");
     draw_hints(hint_y);
 }
 
@@ -3600,7 +3624,10 @@ static void draw_single_mixer_status(int x, int y, int w, int h, const Deck *d, 
 }
 
 int ui_settings_row_at(int y) {
-    const int top = 102, row_h = SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40, hint_y = SCREEN_H - 44, bottom = hint_y - 22;
+    int tab_cols = SCREEN_W >= 1100 ? settings_tab_count() : 7;
+    int tab_rows = (settings_tab_count() + tab_cols - 1) / tab_cols;
+    const int top = 42 + tab_rows * 28 + 8, row_h = SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40, hint_y = SCREEN_H - 44;
+    const int help_h = SCREEN_H >= 600 ? 104 : 76, bottom = hint_y - help_h - 8;
     int rows = (bottom - top) / row_h;
     if (rows < 1) rows = 1;
     if (rows > settings_visible_count()) rows = settings_visible_count();

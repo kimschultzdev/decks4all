@@ -2528,9 +2528,13 @@ int main(int argc, char **argv) {
                     int x=e.button.x,y=e.button.y,down=e.type==SDL_MOUSEBUTTONDOWN;
                     if (!second && g_ui.settings && down) {
                         int sub=g_ui.sub;
-                        if (y<48) settings_press(B_B);
-                        else if (y>=48 && y<96 && !g_ui.sub) {
-                            g_ui.set_tab = (x * settings_tab_count()) / SCREEN_W;
+                        int tab_cols = SCREEN_W >= 1100 ? settings_tab_count() : 7;
+                        int tab_rows = (settings_tab_count() + tab_cols - 1) / tab_cols;
+                        if (y<42) settings_press(B_B);
+                        else if (y >= 42 && y < 42 + tab_rows * 28 && !g_ui.sub) {
+                            int tc = x * tab_cols / SCREEN_W;
+                            int tr = (y - 42) / 28;
+                            g_ui.set_tab = tr * tab_cols + tc;
                             if (g_ui.set_tab >= settings_tab_count()) g_ui.set_tab = settings_tab_count() - 1;
                             g_ui.set_sel = g_ui.set_scroll = 0;
                         }

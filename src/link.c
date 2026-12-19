@@ -972,7 +972,7 @@ void link_tick(double now) {
 }
 
 const char *link_name(int i) {
-    static const char *names[]={"Role / device","Session ID","Sharing mode","Network connection","Peer status","Audio ownership","Beat master","Beat source","Network drops"};
+    static const char *names[]={"Device role","Session ID","Library sharing","Network connection","Peer status","Audio ownership","Beat master","Beat source","Network drops"};
     return names[i];
 }
 void link_value(int i,char *b,size_t n) {

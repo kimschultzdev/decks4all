@@ -503,7 +503,7 @@ void gain_row_change(int i, int dir) {
  * Devices come from SDL (PulseAudio / PipeWire sinks on ROCKNIX): the built-in
  * output, a USB DAC or DJ interface on the OTG port, Bluetooth, ... */
 static const char *AUD_NAMES[NAUDIO] = {
-    "Output mode",    "Master output device", "Cue output device", "Deck A cue",
+    "Output mode",    "Master output device", "Client cue output device", "Deck A cue",
     "Deck B cue", "Cue mix", "Cue level", "Master channel",
     "Monitor master when no cue is active", "Master–cue timing offset", "Library client cue output",
 };
@@ -537,7 +537,7 @@ void audio_row_value(int i, char *b, size_t n) {
     switch (i) {
     case 0: snprintf(b, n, "%s", OUT_MODE_NAMES[g_set.out_mode]); break;
     case 1: dev_label(g_set.out_dev, b, n); break;
-    case 2: if (g_set.out_mode != OUT_TWO) snprintf(b, n, "(used in TWO DEVICES mode)"); else dev_label(g_set.cue_dev, b, n); break;
+    case 2: if (g_set.out_mode != OUT_TWO && !(remote_library_client() && g_set.sharing == 3)) snprintf(b, n, "SELECT CLIENT CUE MODE"); else dev_label(g_set.cue_dev, b, n); break;
     case 3: case 4: snprintf(b, n, "%s", g_eng.pfl[i - 3] ? "ON" : "OFF"); break;
     case 5: snprintf(b, n, g_set.cue_mix == 0 ? "CUE ONLY" : g_set.cue_mix == 100 ? "MASTER ONLY" : "%d %% master", g_set.cue_mix); break;
     case 6: snprintf(b, n, "%d %%", g_set.cue_level); break;
@@ -567,7 +567,11 @@ void audio_apply_routing(void) {
     /* A control-only WiFi host keeps its controllers while changing outputs.
      * The decoded sample rate stays fixed across device changes. */
     if (!library_host() || (!split_decks(g_set.out_mode) && !split_decks(g_eng.out_mode))) link_stop();
-    if (g_set.out_mode==OUT_DECK_TWO) engine_routing_apply(g_set.deck_dev[0],g_set.deck_dev[1]);
+    if (g_set.client_cue_output && remote_library_client() && g_set.sharing == 3)
+        /* The client has no local master: its selected cue device is the
+         * physical output for the temporary cue copy. */
+        engine_routing_apply(g_set.cue_dev, NULL);
+    else if (g_set.out_mode==OUT_DECK_TWO) engine_routing_apply(g_set.deck_dev[0],g_set.deck_dev[1]);
     else if (g_set.out_mode==OUT_DECK_QUAD) engine_routing_apply(g_set.quad_dev,NULL);
     else engine_routing_apply(g_set.out_dev, g_set.cue_dev);
 }
@@ -591,7 +595,7 @@ void audio_row_change(int i, int dir) {
     switch (i) {
     case 0: g_set.out_mode = (g_set.out_mode + dir + NOUTMODES) % NOUTMODES; audio_apply_routing(); break;
     case 1: cycle_device(g_set.out_dev, sizeof g_set.out_dev, dir); audio_apply_routing(); break;
-    case 2: if (g_set.out_mode == OUT_TWO) { cycle_device(g_set.cue_dev, sizeof g_set.cue_dev, dir); audio_apply_routing(); } break;
+    case 2: if (g_set.out_mode == OUT_TWO || (remote_library_client() && g_set.sharing == 3)) { cycle_device(g_set.cue_dev, sizeof g_set.cue_dev, dir); audio_apply_routing(); } break;
     case 3: case 4: g_eng.pfl[i - 3] = !g_eng.pfl[i - 3]; break;
     case 5: g_set.cue_mix += dir * 10; if (g_set.cue_mix < 0) g_set.cue_mix = 0; if (g_set.cue_mix > 100) g_set.cue_mix = 100; g_eng.cue_mix = g_set.cue_mix / 100.f; break;
     case 6: g_set.cue_level += dir * 5; if (g_set.cue_level < 0) g_set.cue_level = 0; if (g_set.cue_level > 100) g_set.cue_level = 100; g_eng.cue_level = g_set.cue_level / 100.f; break;

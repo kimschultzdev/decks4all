@@ -897,7 +897,10 @@ void engine_render(float *out, int frames) {
     /* A connected dual controller has no local audio owner. Skip duplicate
      * DSP but keep publishing the display clock below. */
     int controller=layout_double_multiplayer() && remote_library_client() && link_connected();
-    int local_cue=remote_library_client() && g_set.sharing==3 && g_eng.deck[1].track;
+    /* The legacy two-device path can assign either controller side while the
+     * temporary copy is still parked on its requested deck. */
+    int local_cue=remote_library_client() && g_set.sharing==3 &&
+                  (g_eng.deck[0].track || g_eng.deck[1].track);
     float db[SUB * 2];
     /* the fader is smoothed (~12 ms) and its gains ramped per sample, so
      * D-pad steps and fast cuts glide instead of stepping */
@@ -1070,7 +1073,7 @@ void engine_render(float *out, int frames) {
          * is nevertheless rendered into q for the headphone cue path.  In the
          * normal stereo device mode, make that cue bus the device output; the
          * host remains the only master renderer. */
-        if (local_cue && suppress_local && g_eng.out_mode == OUT_STEREO)
+        if (local_cue && suppress_local && g_set.client_cue_output && g_eng.out_mode == OUT_STEREO)
             memcpy(o, q, sizeof(float) * 2 * n);
 
         /* cue output = cue bus blended with the master, at the headphone level.
@@ -1319,6 +1322,10 @@ void engine_routing_apply(const char *master, const char *cue) {
     if (g_eng.dev) { SDL_CloseAudioDevice(g_eng.dev); g_eng.dev = 0; }
     if (g_eng.cue_dev) { SDL_CloseAudioDevice(g_eng.cue_dev); g_eng.cue_dev = 0; }
     g_eng.out_mode=g_set.out_mode;
+    /* A library-sharing client has no master bus of its own.  Its explicit
+     * client-cue setting sends the temporary cue copy to the selected master
+     * device (system default or out_dev), while the host remains authoritative. */
+    if (remote_library_client() && g_set.client_cue_output) g_eng.out_mode=OUT_STEREO;
     g_eng.pair_swap=g_set.pair_swap;
     engine_set_sync(g_set.hp_sync);                  /* off outside TWO DEVICES */
     g_eng.dev_name[0]=g_eng.cue_name[0]=0;

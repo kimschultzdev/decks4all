@@ -888,6 +888,7 @@ typedef struct {
     int bcols;                    /* browser columns, BC_* bits */
     int list_sort;                /* sort inside playlists / PREPARE / HISTORY: 0 list order, else SORT_* + 1 */
     int prep_autoremove;          /* a played track leaves PREPARE */
+    int client_cue_output;        /* library-sharing client sends the temporary cue to its selected physical output */
 } Settings;
 enum { BC_ARTIST = 1, BC_BPM = 2, BC_KEY = 4, BC_TIME = 8, BC_ALBUM = 16, BC_GENRE = 32, BC_LUFS = 64, BC_TAGS = 128, BC_FILE = 256 };
 #define BC_DEFAULT (BC_ARTIST | BC_BPM | BC_KEY | BC_TIME | BC_ALBUM | BC_GENRE | BC_TAGS)
@@ -1048,7 +1049,7 @@ void        gain_row_value(int i, char *buf, size_t n);
 void        gain_row_change(int i, int dir);
 void        gain_apply(void);
 /* audio routing submenu rows (settings.c) */
-#define NAUDIO 10
+#define NAUDIO 11
 int audio_row_count(void);
 int audio_row_height(void);
 const char *audio_row_name(int i);

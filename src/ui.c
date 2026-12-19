@@ -3100,8 +3100,10 @@ static void draw_editor(void) {
     text_c(F_SEMI, 15, SCREEN_W / 2, 612 + dy, DIM, tip);
     snprintf(b, sizeof b, "Saved by itself for this track only. Other tracks are not touched.");
     text_c(F_SEMI, 13, SCREEN_W / 2, 640 + dy, FAINT, b);
-    if (g_ui.start_held || g_desktop) draw_editor_hotcue_row(SCREEN_H - 58, 56);
-    else draw_hints(SCREEN_H - 44);
+    /* START is an editor transport modifier, not the deck performance panel.
+     * Keep the entire editor play area available while START is held; the
+     * input path still commits START alone on release and maps START+hotcue. */
+    draw_hints(SCREEN_H - 44);
 }
 
 /* little plot of a crossfader curve: deck A and deck B gain across the travel */
@@ -3551,21 +3553,21 @@ static void draw_settings(void) {
     col(LOOPC); fill(8, help_y, SCREEN_W - 16, 3);
     const char *help = "Choose a setting with UP / DOWN. LEFT / RIGHT changes it immediately.";
     switch (g_ui.set_tab) {
-    case 0: help = "Appearance controls the skin, colours, waveform, background and readable text sizing."; break;
-    case 1: help = "Decks controls the deck mode, screen arrangement and per-deck display options."; break;
-    case 2: help = "Playback controls beat grids, quantization, pitch range, key lock and sync behavior."; break;
-    case 3: help = "Cue & Headphones controls cue buttons, cue mix, level, and master-in-headphones behavior."; break;
-    case 4: help = "Audio Outputs selects the output mode and the master / cue devices."; break;
-    case 5: help = "Gain & Safety controls auto-gain, manual trim, the leveler and the soft limiter."; break;
-    case 6: help = "Wi-Fi association happens in the handheld OS. Choose role, session, sharing and peer link here."; break;
-    case 7: help = "Controls includes pad / MIDI mapping and the FX actions for each deck."; break;
-    case 8: help = "Library controls played marks, key display source and the BPM analysis range for this folder."; break;
-    case 9: help = "Stems settings apply when a track has a Stems folder or sibling stem files."; break;
-    case 10: help = "DVS decodes line-level timecode. Connect inputs, disable direct monitoring, then enable capture."; break;
-    case 11: help = "Advanced settings affect DSP locks, master trim, crossfader behavior and diagnostics."; break;
+    case 0: help = "Multiplayer controls role, session, sharing and peer status. Wi-Fi association stays in the handheld OS; client cue copies play through the selected physical output."; break;
+    case 1: help = "Audio Outputs selects the physical master device, output mode, cue devices, and the library-client cue output."; break;
+    case 2: help = "Cue & Headphones controls cue buttons, cue mix, level, and master-in-headphones behavior."; break;
+    case 3: help = "Gain & Safety controls auto-gain, manual trim, the leveler and the soft limiter."; break;
+    case 4: help = "Decks controls the deck mode, screen arrangement and per-deck display options."; break;
+    case 5: help = "Playback controls beat grids, quantization, pitch range, key lock and sync behavior."; break;
+    case 6: help = "Controls includes pad / MIDI mapping and the FX actions for each deck."; break;
+    case 7: help = "Library controls played marks, key display source and the BPM analysis range for this folder."; break;
+    case 8: help = "Stems settings apply when a track has a Stems folder or sibling stem files."; break;
+    case 9: help = "DVS decodes line-level timecode. Connect inputs, disable direct monitoring, then enable capture."; break;
+    case 10: help = "Advanced settings affect DSP locks, master trim, crossfader behavior and diagnostics."; break;
+    case 11: help = "Appearance controls the skin, colours, waveform, background and readable text sizing."; break;
     case 12: help = "decks4all 1.6.0 · Kim Schultz · @kimschultz.jpg · kimschultz.com.br"; break;
     }
-    text(F_SEMI, 15, 20, help_y + 14, TEXT, help);
+    text_fit(F_SEMI, 15, 20, help_y + 14, SCREEN_W - 40, TEXT, help);
     text(F_SEMI, 13, 20, help_y + 39, DIM, "A / RIGHT changes the selected row · B backs out and saves · L1 / R1 changes tab");
     draw_hints(hint_y);
 }

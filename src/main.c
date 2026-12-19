@@ -1314,7 +1314,7 @@ static void press(int b) {
          * toggle preview on START-down: wait until release so a held START can
          * expose and edit the hotcue layer. */
         if (b == B_START && !g_held[B_SELECT]) {
-            g_start_armed = 1; g_start_used = 0; g_ui.start_held = 1; return;
+            g_start_armed = 1; g_start_used = 0; return;
         }
         editor_press(b); return;
     }

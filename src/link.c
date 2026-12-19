@@ -972,7 +972,7 @@ void link_tick(double now) {
 }
 
 const char *link_name(int i) {
-    static const char *names[]={"Player","Session","Mixer sharing","Connection","Status","Audio routing","Beat master","Beat source","Audio gaps / drops"};
+    static const char *names[]={"Role / device","Session ID","Sharing mode","Network connection","Peer status","Audio ownership","Beat master","Beat source","Network drops"};
     return names[i];
 }
 void link_value(int i,char *b,size_t n) {
@@ -1006,10 +1006,10 @@ void link_value(int i,char *b,size_t n) {
     }
     if (i==5) {
         if (g_set.sharing == 3) {
-            if (g_set.wifi_topology == 1) snprintf(b,n,"AUDIO FROM HOST");
-            else if (g_set.wifi_topology == 2) snprintf(b,n,"HOST AUDIO / DECK A FALLBACK");
-            else if (g_set.wifi_topology == 3) snprintf(b,n,"HOST AUDIO (DECK B)");
-            else snprintf(b,n,"AUDIO FROM DEVICE A");
+            if (g_set.wifi_topology == 1) snprintf(b,n,"HOST MASTER / CLIENT CUE COPIES");
+            else if (g_set.wifi_topology == 2) snprintf(b,n,"HOST MASTER / DECK A CUE");
+            else if (g_set.wifi_topology == 3) snprintf(b,n,"HOST MASTER / DECK B LOCAL CUE");
+            else snprintf(b,n,"DEVICE A MASTER / CLIENT CUE");
         }
         else snprintf(b,n,"LOCAL OUTPUTS");
     }

@@ -3469,12 +3469,13 @@ static void draw_settings(void) {
         draw_rows_page("DVS DECODER",DVS_ROWS,dvs_name,dvs_value,info,3); return;
     }
     if (g_ui.sub == 7) {
-        const char *info[] = {"Use the same WiFi network and session on every device.",
-            g_set.single>=3 ? "Choose HOST on the computer, DECK A and DECK B on the controllers." :
-                "Choose different players and matching mixer settings.",
-            g_set.single>=3 ? "Select CONNECT on the host and each controller. The host plays both decks." :
-                "Select CONNECT on both players."};
-        draw_rows_page("SYNC OVER WIFI",LINK_ROWS,link_name,link_value,info,3); return;
+        const char *info[] = {
+            "NETWORK: Wi-Fi SSID is managed by the handheld OS, not decks4all. Put every device on the same SSID / network first.",
+            "SESSION: choose the same Session ID on every device, then choose the correct role / device.",
+            "LIBRARY SHARING: the host owns the master. A client downloads a temporary track copy for CUE and grid preview; load the track, wait for CUE COPY, then press CUE B.",
+            "CONNECTION: CONNECT starts the decks4all link. Peer status and Network drops show whether the link is usable."
+        };
+        draw_rows_page("SYNC OVER WIFI",LINK_ROWS,link_name,link_value,info,4); return;
     }
     if (g_ui.sub == 6) { draw_layout_page(); return; }
     if (g_ui.sub == 3) { draw_credits(); return; }

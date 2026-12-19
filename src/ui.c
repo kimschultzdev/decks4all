@@ -3546,7 +3546,7 @@ static void draw_settings(void) {
         col(DIM); fill(SCREEN_W - 6, by, 4, bh);
     }
     snprintf(b, sizeof b, "%d / %d   \xC2\xB7   saved to data/settings.conf", g_ui.set_sel + 1, nsettings);
-    text_c(F_SEMI, 13, SCREEN_W / 2, bottom + 3, FAINT, b);
+    text_c(F_SEMI, 13, SCREEN_W / 2, bottom - 10, FAINT, b);
     surface(8, help_y, SCREEN_W - 16, help_h);
     col(LOOPC); fill(8, help_y, SCREEN_W - 16, 3);
     const char *help = "Choose a setting with UP / DOWN. LEFT / RIGHT changes it immediately.";

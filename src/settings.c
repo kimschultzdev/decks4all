@@ -29,8 +29,9 @@ static char g_path[1100];
 enum { PAGE_GAIN = 1000, PAGE_AUDIO = 1100, PAGE_CUE = 1200, PAGE_LINK = 1300, PAGE_MAPPING = 1400,
        PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800 };
 static const int SETTINGS_ORDER[] = {
-    SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP, PAGE_LAYOUT + 8, PAGE_LAYOUT + 9, PAGE_LAYOUT + 10, PAGE_LAYOUT + 11, PAGE_LAYOUT + 12,
-    PAGE_LAYOUT + 0, PAGE_LAYOUT + 1, PAGE_LAYOUT + 2, PAGE_LAYOUT + 3, PAGE_LAYOUT + 13,
+    SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP,
+    PAGE_LAYOUT + 12,
+    PAGE_LAYOUT + 0, PAGE_LAYOUT + 1, PAGE_LAYOUT + 2, PAGE_LAYOUT + 3, PAGE_LAYOUT + 4, PAGE_LAYOUT + 5, PAGE_LAYOUT + 6, PAGE_LAYOUT + 7, PAGE_LAYOUT + 13,
     SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_QUANT_DIV, SET_PLAY_QUANT, SET_SYNC_LOCK,
     PAGE_CUE + 3, PAGE_CUE + 4, PAGE_CUE + 5, PAGE_CUE + 6, PAGE_CUE + 7, PAGE_CUE + 8, PAGE_CUE + 9,
     PAGE_AUDIO + 0, PAGE_AUDIO + 1, PAGE_AUDIO + 2,
@@ -51,7 +52,7 @@ static const char *const SETTINGS_TABS[NSETTABS] = {
 const char *settings_tab_name(int tab) { return tab >= 0 && tab < NSETTABS ? SETTINGS_TABS[tab] : SETTINGS_TABS[0]; }
 int settings_tab_count(void) { return NSETTABS; }
 int settings_tab_of(int s) {
-    if (s >= PAGE_LAYOUT && s < PAGE_LAYOUT + NLAYOUTROWS) return (s - PAGE_LAYOUT) < 8 ? 0 : 1;
+    if (s >= PAGE_LAYOUT && s < PAGE_LAYOUT + NLAYOUTROWS) return (s - PAGE_LAYOUT) < 8 ? 1 : 0;
     if (s >= PAGE_CUE + 3 && s <= PAGE_CUE + 9) return 3;
     if (s >= PAGE_AUDIO && s < PAGE_AUDIO + 3) return 4;
     if (s >= PAGE_GAIN && s < PAGE_GAIN + NGAINROWS) return 5;

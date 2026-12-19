@@ -24,14 +24,34 @@ Settings g_set = { 0, 60, 600, 0, 1, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_
 const char *STEM_FADE_NAMES[NSTEMFADE] = { "QUICK (15 ms)", "1/4 BEAT", "1/2 BEAT", "1 BEAT", "2 BEATS" };
 static char g_path[1100];
 
-/* Main settings view order. Theme colour controls live under Layout, so they
- * remain valid settings keys but are intentionally omitted from this list. */
+/* Settings are grouped like the browser tabs. The order inside each tab is
+ * deliberately stable so the same controls remain easy to find on handhelds. */
 static const int SETTINGS_ORDER[] = {
-    SET_LINK, SET_LAYOUT, SET_MAPPING, SET_AUDIO, SET_GAIN, SET_STEMS, SET_DVS, SET_CREDITS,
-    SET_FPS, SET_HPF, SET_MASTER_GAIN, SET_KEYLOCK, SET_RANGE, SET_QUANTIZE,
-    SET_QUANT_DIV, SET_STATS, SET_ZOOM, SET_XCURVE, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,
-    SET_PLAY_QUANT, SET_SYNC_LOCK, SET_PLAYED, SET_KEYSRC, SET_BPM_RANGE
+    SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP, SET_FPS, SET_STATS, SET_ZOOM,
+    SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_QUANT_DIV, SET_PLAY_QUANT, SET_SYNC_LOCK, SET_KEYSRC, SET_BPM_RANGE,
+    SET_AUDIO, SET_GAIN, SET_HPF, SET_MASTER_GAIN, SET_XCURVE,
+    SET_LINK,
+    SET_MAPPING, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,
+    SET_PLAYED,
+    SET_LAYOUT, SET_STEMS, SET_DVS, SET_CREDITS
 };
+#define NSETTABS 7
+static const char *const SETTINGS_TABS[NSETTABS] = {
+    "LOOK", "PLAYBACK", "AUDIO & CUE", "MULTIPLAYER", "CONTROLS", "LIBRARY", "ADVANCED"
+};
+const char *settings_tab_name(int tab) { return tab >= 0 && tab < NSETTABS ? SETTINGS_TABS[tab] : SETTINGS_TABS[0]; }
+int settings_tab_count(void) { return NSETTABS; }
+int settings_tab_of(int setting) {
+    switch (setting) {
+    case SET_SKIN: case SET_PALETTE: case SET_WAVE: case SET_BACKDROP: case SET_FPS: case SET_STATS: case SET_ZOOM: return 0;
+    case SET_KEYLOCK: case SET_RANGE: case SET_QUANTIZE: case SET_QUANT_DIV: case SET_PLAY_QUANT: case SET_SYNC_LOCK: case SET_KEYSRC: case SET_BPM_RANGE: return 1;
+    case SET_AUDIO: case SET_GAIN: case SET_HPF: case SET_MASTER_GAIN: case SET_XCURVE: return 2;
+    case SET_LINK: return 3;
+    case SET_MAPPING: case SET_FX_AU: case SET_FX_AD: case SET_FX_BU: case SET_FX_BD: return 4;
+    case SET_PLAYED: return 5;
+    default: return 6;
+    }
+}
 static int fx_row_hidden(int setting) {
     if (!layout_single_deck()) return 0;
     if (setting < SET_FX_AU || setting > SET_FX_BD) return 0;
@@ -40,13 +60,13 @@ static int fx_row_hidden(int setting) {
 int settings_visible_count(void) {
     int n = 0;
     for (int i = 0; i < (int)(sizeof SETTINGS_ORDER / sizeof SETTINGS_ORDER[0]); i++)
-        if (!fx_row_hidden(SETTINGS_ORDER[i])) n++;
+        if (settings_tab_of(SETTINGS_ORDER[i]) == g_ui.set_tab && !fx_row_hidden(SETTINGS_ORDER[i])) n++;
     return n;
 }
 int settings_row_at(int row) {
     int n = 0;
     for (int i = 0; i < (int)(sizeof SETTINGS_ORDER / sizeof SETTINGS_ORDER[0]); i++) {
-        if (fx_row_hidden(SETTINGS_ORDER[i])) continue;
+        if (settings_tab_of(SETTINGS_ORDER[i]) != g_ui.set_tab || fx_row_hidden(SETTINGS_ORDER[i])) continue;
         if (n == row) return SETTINGS_ORDER[i];
         n++;
     }

@@ -788,6 +788,7 @@ typedef struct {
     int   settings;               /* settings page open (from the browser) */
     int   set_sel;
     int   set_scroll;             /* first visible settings row */
+    int   set_tab;                /* browser-style settings category tab */
     int   mixer_open, hot_open, bank, mix_sel;
     int   mixmode;                /* double deck: mixer mode (shoulders pick, sticks set) */
     int   mixmode_sel[2];         /* each deck's selected strip control, see mixmode_control() */
@@ -1029,6 +1030,9 @@ enum { MIXC_HI, MIXC_MID, MIXC_LOW, MIXC_VOC, MIXC_DRM, MIXC_BAS, MIXC_INS, MIXC
 int         mixmode_count(int k);      /* deck k's controls: HI MID LOW (or its stems), then VOL */
 int         mixmode_control(int k, int i);   /* the i-th (clamped), MIXC_* */
 const char *settings_name(int i);
+const char *settings_tab_name(int tab);
+int         settings_tab_count(void);
+int         settings_tab_of(int setting);
 int         settings_visible_count(void);
 int         settings_row_at(int row);
 void        settings_value(int i, char *buf, size_t n);

@@ -2275,7 +2275,7 @@ static void draw_pane_hints(int y0, int browser) {
         t1 = "@UP / @DOWN choose    @LEFT / @RIGHT change (applies at once)";
         t2 = "@B back (saves)    @SELECT + @START quit";
     } else if (g_ui.settings) {
-        t1 = "@DPAD @UP / @DOWN choose    @LEFT / @RIGHT change (applies live)";
+        t1 = "@L1 / @R1 switch tab    @UP / @DOWN choose    @LEFT / @RIGHT change (applies live)";
         t2 = "@B or @R2 back to BROWSE (saves)    @SELECT + @START quit";
     } else if (browser && g_bd.open == BD_KEYS) {
         if (g_ui.kb_hints) { t1 = "type    BACKSPACE delete"; t2 = "ENTER done    ESC cancel"; }
@@ -3479,12 +3479,22 @@ static void draw_settings(void) {
     if (g_ui.sub == 6) { draw_layout_page(); return; }
     if (g_ui.sub == 3) { draw_credits(); return; }
     backdrop();
-    surface(0, 0, SCREEN_W, 50);
-    text(F_BOLD, 24, 14, 10, TEXT, "SETTINGS");
-    text_r(F_SEMI, 15, SCREEN_W - 14, 16, DIM, "decks4all " OD2_VERSION);
+    surface(0, 0, SCREEN_W, 96);
+    text(F_BOLD, SCREEN_W >= 900 ? 24 : 20, 14, 8, TEXT, "SETTINGS");
+    text_r(F_SEMI, 13, SCREEN_W - 14, 12, DIM, "decks4all " OD2_VERSION);
+    /* Browser-style category tabs. They stay on one compact strip on handhelds
+     * and gain generous spacing on desktop resolutions. */
+    int tabs_y = 48, tabs_w = SCREEN_W / settings_tab_count();
+    for (int t = 0; t < settings_tab_count(); t++) {
+        int x = t * tabs_w, w = t == settings_tab_count() - 1 ? SCREEN_W - x : tabs_w;
+        int active = t == g_ui.set_tab;
+        if (active) { col(LOOPC); fill(x + 4, tabs_y + 42, w - 8, 3); }
+        text_c(F_BOLD, SCREEN_W >= 900 ? 16 : SCREEN_W >= 640 ? 13 : 10,
+               x + w / 2, tabs_y + 12, active ? TEXT : DIM, settings_tab_name(t));
+    }
     /* A scrolling list: the visible row count comes from the screen height,
      * so other resolutions only change how many rows show at once. */
-    const int top = 56, row_h = 52, hint_y = SCREEN_H - 44, bottom = hint_y - 22;
+    const int top = 102, row_h = SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40, hint_y = SCREEN_H - 44, bottom = hint_y - 22;
     int nsettings = settings_visible_count();
     int rows = (bottom - top) / row_h; if (rows < 1) rows = 1; if (rows > nsettings) rows = nsettings;
     if (g_ui.set_sel < g_ui.set_scroll) g_ui.set_scroll = g_ui.set_sel;
@@ -3589,7 +3599,7 @@ static void draw_single_mixer_status(int x, int y, int w, int h, const Deck *d, 
 }
 
 int ui_settings_row_at(int y) {
-    const int top = 56, row_h = 52, hint_y = SCREEN_H - 44, bottom = hint_y - 22;
+    const int top = 102, row_h = SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40, hint_y = SCREEN_H - 44, bottom = hint_y - 22;
     int rows = (bottom - top) / row_h;
     if (rows < 1) rows = 1;
     if (rows > settings_visible_count()) rows = settings_visible_count();

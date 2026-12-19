@@ -1036,6 +1036,12 @@ static void settings_press(int b) {
         return;
     }
     switch (b) {
+    case B_L1:
+        g_ui.set_tab = (g_ui.set_tab + settings_tab_count() - 1) % settings_tab_count();
+        g_ui.set_sel = g_ui.set_scroll = 0; break;
+    case B_R1:
+        g_ui.set_tab = (g_ui.set_tab + 1) % settings_tab_count();
+        g_ui.set_sel = g_ui.set_scroll = 0; break;
     case B_UP:    g_ui.set_sel = (g_ui.set_sel + settings_visible_count() - 1) % settings_visible_count(); break;
     case B_DOWN:  g_ui.set_sel = (g_ui.set_sel + 1) % settings_visible_count(); break;
     case B_LEFT:  settings_change(settings_row_at(g_ui.set_sel), -1); break;
@@ -2522,7 +2528,12 @@ int main(int argc, char **argv) {
                     int x=e.button.x,y=e.button.y,down=e.type==SDL_MOUSEBUTTONDOWN;
                     if (!second && g_ui.settings && down) {
                         int sub=g_ui.sub;
-                        if (y<54) settings_press(B_B);
+                        if (y<48) settings_press(B_B);
+                        else if (y>=48 && y<96 && !g_ui.sub) {
+                            g_ui.set_tab = (x * settings_tab_count()) / SCREEN_W;
+                            if (g_ui.set_tab >= settings_tab_count()) g_ui.set_tab = settings_tab_count() - 1;
+                            g_ui.set_sel = g_ui.set_scroll = 0;
+                        }
                         else if (y>SCREEN_H-48) settings_press(x<SCREEN_W/2?B_UP:B_DOWN);
                         else if (!sub) {
                             int i=ui_settings_row_at(y);

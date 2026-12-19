@@ -40,6 +40,9 @@
 #    include <CoreMIDI/CoreMIDI.h>
 #  endif
 #  include <unistd.h>
+#elif defined(__SWITCH__)
+#  include <fcntl.h>
+#  include <unistd.h>
 #else
 #  include <fcntl.h>
 #  include <glob.h>

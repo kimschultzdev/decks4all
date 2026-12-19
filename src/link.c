@@ -5,6 +5,15 @@
 #include <winsock2.h>
 typedef SOCKET Socket;
 #define CLOSED INVALID_SOCKET
+#elif defined(__SWITCH__)
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+typedef int Socket;
+#define CLOSED (-1)
+#define closesocket close
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>

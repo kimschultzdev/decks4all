@@ -5,9 +5,19 @@
  */
 #ifdef _WIN32
 #include <winsock2.h>
+#include <sys/stat.h>
 typedef SOCKET CopySocket;
 #define COPY_CLOSED INVALID_SOCKET
 #define copy_close closesocket
+#elif defined(__SWITCH__)
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+typedef int CopySocket;
+#define COPY_CLOSED (-1)
+#define copy_close close
 #else
 #include <arpa/inet.h>
 #include <errno.h>
@@ -85,7 +95,7 @@ static CopySocket tcp_connect(const struct sockaddr_in *peer) {
         if(s==COPY_CLOSED) return COPY_CLOSED;
         struct sockaddr_in a=*peer; a.sin_port=htons(COPY_PORT);
         if(connect(s,(struct sockaddr *)&a,sizeof a)==0) {
-            struct timeval tv={2,0}; setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
+            struct timeval tv={2,0}; setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(const char *)&tv,sizeof tv);
             return s;
         }
         copy_close(s);
@@ -192,7 +202,12 @@ static int copy_client(void *unused) {
     return 0;
 }
 void remote_copy_start(int host) {
+#ifdef _WIN32
+    static int winsock_ready;
+    if (!winsock_ready) { WSADATA w; winsock_ready = WSAStartup(MAKEWORD(2,2), &w) == 0; }
+#else
     signal(SIGPIPE,SIG_IGN);
+#endif
     copy_host=host; copy_ready[0]=0; copy_ready_deck=0;
     copy_lock=SDL_CreateMutex(); atomic_store(&copy_stop,0);
     if(!copy_lock) return;

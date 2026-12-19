@@ -15,8 +15,8 @@
 #   make macos      run ON A MAC:     build/mac/decks4all.app + build/mac/decks4all-1.43-macOS-<arch>.zip
 #   make source     source archives   dist/decks4all-1.43-source.zip / .tar.gz, and the Mac build kit
 #                                     dist/decks4all-1.43-macOS.zip (source + "Build on Mac.command")
-#   make dist       port + linux + windows + source
-#   make clean
+#   make dist       port + linux + windows + source + switch
+#   make switch     Nintendo Switch homebrew .NRO (Docker + devkitPro)
 
 VERSION = 1.6.0
 SRC = src/main.c src/engine.c src/track.c src/analysis.c src/library.c src/ui.c \
@@ -54,7 +54,7 @@ endif
 MUSIC   ?= $(HOME)/Music
 NAME    = decks4all-$(VERSION)
 
-.PHONY: host drawcount aarch64 port linux windows macos source dist test clean fetch-sdl-windows print-src sd
+.PHONY: host drawcount aarch64 port linux windows macos source switch dist test clean fetch-sdl-windows print-src sd
 
 print-src:                     # used by platform/macos/build_macos.sh
 	@echo $(SRC)
@@ -179,6 +179,10 @@ windows: build/win/decks4all.exe
 macos:
 	bash ./platform/macos/build_macos.sh
 
+# ---- Nintendo Switch homebrew ------------------------------------------------------
+switch:
+	bash platform/switch/build_switch.sh
+
 # ---- source archives + the Mac build kit ----------------------------------------
 # Everything needed to build, without build output or downloaded SDL2 for Windows.
 source:
@@ -188,7 +192,7 @@ source:
 	git archive --prefix=$(NAME)/ -o dist/$(NAME)-source.zip refs/tags/$(VERSION)
 	git archive --prefix=$(NAME)-macOS/ -o dist/$(NAME)-macOS.zip refs/tags/$(VERSION)
 
-dist: port linux windows source
+dist: port linux windows source switch
 
 clean:
 	rm -rf build dist

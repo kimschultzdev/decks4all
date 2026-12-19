@@ -755,8 +755,9 @@ static void browser_press(int b) {
         else if (b == B_R1) g_ui.sel+=ui_browser_rows();
         else if (b == B_L2 && g_ui.sel>=0 && g_ui.sel<n &&
                  link_remote_library_entry(g_ui.sel)->kind==LIB_TRACK) {
-            if (g_set.single==2 && g_eng.deck[1].track) {
-                editor_open(g_eng.deck[1].track->path,g_lib.cache);
+            int local_deck=assigned_deck_b();
+            if (layout_single_multiplayer() && assigned_deck_b() && g_eng.deck[local_deck].track) {
+                editor_open(g_eng.deck[local_deck].track->path,g_lib.cache);
                 local_grid_preview = g_ed.open;
                 ui_toast("OPENING LOCAL CUE GRID PREVIEW");
             } else {

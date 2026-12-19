@@ -1,4 +1,4 @@
-# decks4all — 1.6.0
+# decks4all — 1.6.1
 
 One or two decks with WiFi control/library sync. Runs on PortMaster handhelds
 and on Windows, macOS and Linux computers (see *On a computer*).

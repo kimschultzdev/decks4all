@@ -57,11 +57,12 @@ static void controller(int side) {
     tap(HIT_ROW,1,side);
     Deck *d=&remote_decks[side];
     WAIT_FOR(!g_ui.browser && deck_ready(d) && d->track->wave_cols>0);
-    if (g_set.single==2) {
-        WAIT_FOR(g_eng.deck[1].track);
-        assert(strstr(g_eng.deck[1].track->path,"/remote/") != NULL);
-        g_eng.pfl[1]=1;
-        deck_play(&g_eng.deck[1]);
+    if (g_set.single==2 || (g_set.single==3 && side==1)) {
+        int local_deck=assigned_deck_b();
+        WAIT_FOR(g_eng.deck[local_deck].track);
+        assert(strstr(g_eng.deck[local_deck].track->path,"/remote/") != NULL);
+        g_eng.pfl[local_deck]=1;
+        deck_play(&g_eng.deck[local_deck]);
         float master[480*2];
         engine_render(master,480);
         const float *cue=engine_cue_buffer();
@@ -71,8 +72,10 @@ static void controller(int side) {
          * local headphone cue bus; the host remains the master renderer. */
         assert(master_level > 0.001 && cue_level > 0.001);
         g_ui.browser=1; g_ui.sel=1; browser_press(B_L2);
-        assert(g_ed.open && !g_ed.remote && g_ed.t);
-        editor_toggle_play();
+        assert(g_ed.open && !g_ed.remote && g_ed.t && local_grid_preview);
+        int editor_was_playing=g_eng.ed_playing;
+        press(B_START); release(B_START);
+        assert(g_ed.open && !g_ed.remote && g_eng.ed_playing != editor_was_playing);
         float preview_out[480*2];
         engine_render(preview_out,480);
         cue=engine_cue_buffer(); cue_level=0; master_level=0;

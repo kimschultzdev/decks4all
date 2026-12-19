@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.1
+
+- Fixed the Deck B client grid editor in single-deck library sharing. The client now opens the temporary local track copy instead of forwarding the editor to the host.
+- Restored local editor controls on that client, including START tap-to-play and the START-plus-hotcue hold behavior.
+- Added an offline regression covering the Deck B client topology and local editor playback.
+
 ## 1.6.0
 
 - **Client headphone cue for library sharing.** The host remains the only

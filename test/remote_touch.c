@@ -67,7 +67,9 @@ static void controller(int side) {
         const float *cue=engine_cue_buffer();
         double master_level=0, cue_level=0;
         for (int i=0;i<480*2;i++) { master_level+=fabs(master[i]); cue_level+=fabs(cue[i]); }
-        assert(master_level < 0.001 && cue_level > 0.001);
+        /* On the library-sharing client, the stereo device output is the
+         * local headphone cue bus; the host remains the master renderer. */
+        assert(master_level > 0.001 && cue_level > 0.001);
         g_ui.browser=1; g_ui.sel=1; browser_press(B_L2);
         assert(g_ed.open && !g_ed.remote && g_ed.t);
         editor_toggle_play();
@@ -75,7 +77,7 @@ static void controller(int side) {
         engine_render(preview_out,480);
         cue=engine_cue_buffer(); cue_level=0; master_level=0;
         for (int i=0;i<480*2;i++) { master_level+=fabs(preview_out[i]); cue_level+=fabs(cue[i]); }
-        assert(master_level < 0.001 && cue_level > 0.001);
+        assert(master_level > 0.001 && cue_level > 0.001);
         editor_toggle_play();
         editor_close(); local_grid_preview=0; g_ui.browser=0;
     }

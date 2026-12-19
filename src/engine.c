@@ -1066,6 +1066,13 @@ void engine_render(float *out, int frames) {
             if (ax > mpk) mpk = ax;
         }
         if (mpk > g_eng.master_vu) g_eng.master_vu = mpk;
+        /* The library-sharing client has no local master.  Its temporary copy
+         * is nevertheless rendered into q for the headphone cue path.  In the
+         * normal stereo device mode, make that cue bus the device output; the
+         * host remains the only master renderer. */
+        if (local_cue && suppress_local && g_eng.out_mode == OUT_STEREO)
+            memcpy(o, q, sizeof(float) * 2 * n);
+
         /* cue output = cue bus blended with the master, at the headphone level.
          * With no deck cue on, the headphones simply play the master; pressing
          * any deck's cue switches to cue listening (blended by the cue / master

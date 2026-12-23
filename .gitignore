@@ -1,7 +1,8 @@
 # build output
 build/
 dist/
-# downloaded by `make fetch-sdl-windows`
+# downloaded by `make fetch-sdl-windows` and `make fetch-bt-debs` (make port)
+cross/bt-debs/
 cross/windows/
 # created by `make aarch64`
 cross/lib/libSDL2.so

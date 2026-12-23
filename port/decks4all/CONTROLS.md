@@ -219,6 +219,32 @@ will not open, or that hold frames the decoder could not read (they play
 with clicks or gaps). Tracks analysed before this check are checked once
 in the background. MP3s are only marked when they will not open.
 
+**Large files** that are too big to hold in memory beside the decoding
+windows (long FLAC, ALAC or WAV mixes) are shown on a yellow row marked
+**large file: disc play only**: they play straight from the SD card.
+
+**Long tracks (DJ mixes up to about 4 hours):** a track longer than the
+decoding window is not decoded into memory as a whole. Only the part around
+the playhead and a few seconds around every cue point, hot cue, memory cue,
+loop and slip position are decoded, so jumping to those is instant. A jump
+anywhere else keeps playing until the audio there is ready (a few
+milliseconds) and then lands where it would have been, in time. Settings >
+ADVANCED > Audio cache sets it up:
+
+- **Jump point pre-decode** (+-1..30 s): how much is kept around each jump point.
+- **Decoding window** (2:00 up to what the memory allows, 15 s steps):
+  tracks shorter than this are decoded in full, as always.
+- **Low-res backup audio** (OFF / DISC PLAY ONLY / ALL LONG TRACKS): a small
+  low-quality copy of the track lets jumps to undecoded points happen on
+  time; full quality fades in a moment later.
+- **Caching (long tracks)**: OFF decodes every track in full, for
+  computers with plenty of memory (needs 3 GB free).
+
+The page also shows what two loaded decks need, the largest window your
+device allows, the SD card's speed (measured a few seconds after start) and
+how long a jump to an undecoded point takes. When memory runs short, the
+window is made smaller for a while and a message says so.
+
 **Analysis:** new tracks in the folder you are in are analysed (BPM, beat
 grid, key, loudness) in the background once — ~10 s each — then cached.
 Tempos from 60 to 260 BPM are found (house and techno through hardstyle,

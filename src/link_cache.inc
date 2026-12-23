@@ -115,6 +115,26 @@ void client_lib_clear_all(void) {
         memset(&client_libs[j], 0, sizeof client_libs[j]);
     }
 }
+/* The host's decoding window changed: which rows are disc play may have too.
+ * Done from link_tick once the window has been still for a moment (a held
+ * button steps it many times a second, and this looks at every file). */
+static double discplay_due;
+void client_lib_refresh_discplay(void) { discplay_due = now_seconds() + .3; }
+static void client_lib_discplay_tick(double now) {
+    if (discplay_due <= 0 || now < discplay_due) return;
+    discplay_due = 0;
+    for (int j = 0; j < 2; j++) {
+        ClientLib *cl = &client_libs[j];
+        int changed = 0;
+        for (int i = 0; i < cl->count; i++) {
+            RemoteLibEntry *r = &cl->entries[i];
+            if (r->kind != LIB_TRACK || (r->flags & RL_DAMAGED)) continue;
+            uint32_t f = (r->flags & ~(uint32_t)RL_DISCPLAY) | (library_row_discplay(cl->paths[i], (int)r->dur) ? RL_DISCPLAY : 0);
+            if (f != r->flags) { r->flags = f; changed = 1; }
+        }
+        if (changed) cl->revision++;                    /* the controller fetches the rows again */
+    }
+}
 int client_lib_count(int j)                       { return (j>=0&&j<2) ? client_libs[j].count : 0; }
 unsigned client_lib_revision(int j)                { return (j>=0&&j<2) ? client_libs[j].revision : 0; }
 const RemoteLibEntry *client_lib_entry(int j,int i){ return (j>=0&&j<2&&i>=0&&i<client_libs[j].count) ? &client_libs[j].entries[i] : NULL; }

@@ -13,8 +13,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define SPAN 8192
+
+static double secs(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; }
 
 static int16_t *read_all(Decoder *d, int64_t *frames) {
     size_t cap = 1 << 20, n = 0;
@@ -90,6 +95,11 @@ int main(int argc, char **argv) {
         assert(total > 10 * rate);
 
         size_t size; unsigned char *data = slurp(path, &size);
+        {   /* length from the file's header / size, without decoding (browser, before the analysis) */
+            double est = decoder_estimate_seconds(path, (long long)size), real = (double)total / rate;
+            printf("seek_test: %s estimated %.2f s, real %.2f s\n", path, est, real);
+            if (!(fabs(est - real) < real * 0.05)) { fprintf(stderr, "%s: length estimate %.2f s, real %.2f s\n", path, est, real); exit(1); }
+        }
         Decoder *s = decoder_open_mem(data, size, path, rate); assert(s);
         int64_t len = decoder_length(s);
         if (len >= 0 && llabs(len - total) > 2) {
@@ -103,10 +113,34 @@ int main(int argc, char **argv) {
         DecoderCaps c = decoder_caps(s);
         assert(c.seekable);
 
+        /* MP3: a stop request ends the seek table scan at once: the seek
+         * fails, nothing is saved, and once the flag is clear the table is
+         * built in full (no half table left behind) */
+        if (strstr(path, ".mp3")) {
+            _Atomic int stop = 1;
+            Decoder *c3 = decoder_open_mem(data, size, path, rate); assert(c3);
+            decoder_set_cancel(c3, &stop);
+            char cf[1100]; snprintf(cf, sizeof cf, "%s.cancel.seek", path);
+            double tc0 = secs();
+            if (decoder_seek(c3, total / 2) == 0) { fprintf(stderr, "%s: seek with a stop request did not fail\n", path); exit(1); }
+            double tcancel = secs() - tc0;
+            Decoder *c4 = decoder_open_mem(data, size, path, rate); assert(c4);
+            double tf0 = secs(); assert(decoder_seek(c4, total / 2) == 0); double tfull = secs() - tf0;
+            decoder_close(c4);
+            if (tcancel > tfull / 10) { fprintf(stderr, "%s: stopped scan took %.2f ms, a full one %.2f ms\n", path, tcancel * 1e3, tfull * 1e3); exit(1); }
+            if (decoder_seek_table_save(c3, cf) == 0 || fopen(cf, "rb")) { fprintf(stderr, "%s: seek table saved although stopped\n", path); exit(1); }
+            stop = 0;
+            for (int i = 0; i < 10; i++) check(c3, lin, total, path, (int64_t)((double)rand() / RAND_MAX * (total - 1)), buf);
+            decoder_close(c3);
+        }
         /* MP3: a saved seek table gives the same results in a fresh decoder */
         if (strstr(path, ".mp3")) {
             char tf[1100]; snprintf(tf, sizeof tf, "%s.seek", path);
-            assert(decoder_seek_table_save(s, tf) == 0);
+            char shared[1200]; snprintf(shared, sizeof shared, "%s.tmp", tf);
+            assert(mkdir(shared, 0755) == 0);             /* in the way under the old shared temporary name */
+            int sv = decoder_seek_table_save(s, tf);
+            rmdir(shared);
+            if (sv) { fprintf(stderr, "%s: seek table save blocked by another writer's %s\n", path, shared); exit(1); }
             Decoder *s2 = decoder_open_mem(data, size, path, rate); assert(s2);
             assert(decoder_seek_table_load(s2, tf) == 0);
             for (int i = 0; i < 20; i++) check(s2, lin, total, path, (int64_t)((double)rand() / RAND_MAX * (total - 1)), buf);

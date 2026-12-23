@@ -359,15 +359,13 @@ static void stem_read(const Track *t, int64_t start, int n, float *out, int mode
  * frames read as silence, exactly like track_sample(). */
 static void read_mono(const Track *t, int64_t start, int n, float *out) {
     if (t->stem) { stem_read(t, start, n, out, 0, 0); return; }
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 0.5f / 32768.f;
     int i = 0;
     while (i < n) {
         int64_t f = start + i;
-        if (f < 0 || f >= ready) { out[i++] = 0.f; continue; }
-        int off = (int)(f & CHUNK_MASK), run = CHUNK_FRAMES - off;
-        if (run > n - i) run = n - i;
-        if (f + run > ready) run = (int)(ready - f);
+        int run = track_run(t, f, n - i);
+        if (!run) { out[i++] = 0.f; continue; }
+        int off = (int)(f & CHUNK_MASK);
         const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * off;
         for (int j = 0; j < run; j++) out[i + j] = (float)(c[2 * j] + c[2 * j + 1]) * k;
         i += run;
@@ -375,15 +373,13 @@ static void read_mono(const Track *t, int64_t start, int n, float *out) {
 }
 static void read_stereo_f(const Track *t, int64_t start, int n, float *out) {
     if (t->stem) { stem_read(t, start, n, out, 1, 0); return; }
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 1.f / 32768.f;
     int i = 0;
     while (i < n) {
         int64_t f = start + i;
-        if (f < 0 || f >= ready) { out[2 * i] = out[2 * i + 1] = 0.f; i++; continue; }
-        int off = (int)(f & CHUNK_MASK), run = CHUNK_FRAMES - off;
-        if (run > n - i) run = n - i;
-        if (f + run > ready) run = (int)(ready - f);
+        int run = track_run(t, f, n - i);
+        if (!run) { out[2 * i] = out[2 * i + 1] = 0.f; i++; continue; }
+        int off = (int)(f & CHUNK_MASK);
         const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * off;
         for (int j = 0; j < 2 * run; j++) out[2 * i + j] = (float)c[j] * k;
         i += run;
@@ -393,11 +389,10 @@ static void read_stereo_f(const Track *t, int64_t start, int n, float *out) {
 /* mono, but only every 4th frame (the correlation template) */
 static void read_mono4(const Track *t, int64_t start, int n, float *out) {
     if (t->stem) { stem_read(t, start, n, out, 2, 0); return; }
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 0.5f / 32768.f;
     for (int i = 0; i < n; i++) {
         int64_t f = start + 4 * (int64_t)i;
-        if (f < 0 || f >= ready) { out[i] = 0.f; continue; }
+        if (!track_has(t, f)) { out[i] = 0.f; continue; }
         const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * (f & CHUNK_MASK);
         out[i] = (float)(c[0] + c[1]) * k;
     }
@@ -405,15 +400,13 @@ static void read_mono4(const Track *t, int64_t start, int n, float *out) {
 /* mono span written straight into its four sample phases: out[ph][j] = frame 4j+ph */
 static void read_mono_split4(const Track *t, int64_t start, int n, float *out, int stride) {
     if (t->stem) { stem_read(t, start, n, out, 3, stride); return; }
-    int64_t ready = atomic_load_explicit(&((Track *)t)->frames_ready, memory_order_acquire);
     const float k = 0.5f / 32768.f;
     int i = 0;
     while (i < n) {
         int64_t f = start + i;
-        if (f < 0 || f >= ready) { out[(i & 3) * stride + (i >> 2)] = 0.f; i++; continue; }
-        int off = (int)(f & CHUNK_MASK), run = CHUNK_FRAMES - off;
-        if (run > n - i) run = n - i;
-        if (f + run > ready) run = (int)(ready - f);
+        int run = track_run(t, f, n - i);
+        if (!run) { out[(i & 3) * stride + (i >> 2)] = 0.f; i++; continue; }
+        int off = (int)(f & CHUNK_MASK);
         const int16_t *c = t->chunk[f >> CHUNK_SHIFT] + 2 * off;
         for (int j = 0; j < run; j++) { int q = i + j; out[(q & 3) * stride + (q >> 2)] = (float)(c[2 * j] + c[2 * j + 1]) * k; }
         i += run;
@@ -538,12 +531,79 @@ static void shift_render(Deck *d,float *out,int n,double stretch,double ratio) {
 
 static void slip_start(Deck *,int);
 static void slip_end(Deck *,int);
+static int64_t resident_ahead(const Track *t, int64_t f, int64_t need);
 static void deck_render(Deck *d, float *o, int n) {
     memset(o, 0, sizeof(float) * 2 * n);
     Track *t = d->track;
     if (!t || atomic_load_explicit(&t->frames_ready, memory_order_acquire) == 0) return;
     int64_t total = total_frames(t);
     int done = atomic_load_explicit(&t->decode_state, memory_order_acquire) == 1;
+
+    if (t->windowed) {
+        /* PLAY pressed before the audio there was decoded: start now that it is */
+        int64_t need_pl = total - (int64_t)d->pos < 4096 ? total - (int64_t)d->pos : 4096;   /* less near the end */
+        if (d->play_latch && need_pl > 0 && resident_ahead(t, (int64_t)d->pos, need_pl) == need_pl) { d->play_latch = 0; d->playing = 1; d->declick = 0; atomic_fetch_add(&d->jumps, 1); }
+        /* late join: land once a block of audio is decoded at target + elapsed */
+        if (d->join_pending) {
+            double sp = d->cur_speed != 0 ? d->cur_speed : 1.0;
+            double want = d->join_target + (double)(g_eng.clock - d->join_t0) * sp;
+            if (want < 0) want = 0;
+            int64_t need_j = total - (int64_t)want + 1 < 4096 ? total - (int64_t)want + 1 : 4096;
+            d->join_speed = sp;
+            /* the landing point moves on while the decoder gets there (a slow
+             * first seek: ~10 s for a 2 h MP3's seek table on a handheld): ask
+             * again for where it is now, a quarter second ahead, every 0.5 s */
+            if (t->cache && g_eng.clock - d->join_ask >= g_eng.rate / 2) {
+                d->join_ask = g_eng.clock;
+                double ahead = want + 0.25 * t->rate * sp;
+                pcmcache_urgent(t->cache, (int64_t)(ahead < 0 ? 0 : ahead < total ? ahead : total - 1));
+            }
+            if (want >= total || resident_ahead(t, (int64_t)want - 1, need_j) == need_j) {
+                d->join_log_target = d->join_target / t->rate; d->join_log_pos = want / t->rate;
+                d->join_log_late_ms = (double)(g_eng.clock - d->join_t0) * 1000.0 / g_eng.rate;
+                atomic_fetch_add(&d->join_n, 1);
+                d->join_pending = 0;
+                d->pos = want < total ? want : (double)total;
+                d->ws_active = 0; d->declick = 0;
+                atomic_fetch_add(&d->jumps, 1);
+            }
+        }
+        /* low-res backup audio: while full quality is not decoded here (after
+         * a jump, or if playback ever outran the decoding), play the low-res
+         * copy at deck speed, then crossfade to full quality */
+        if (t->lowres && d->playing && !d->lr_active && !d->join_pending && d->pos < total && !track_has(t, (int64_t)d->pos)) {
+            d->lr_active = 1; lowres_cursor_reset(&d->lr_cur); d->lr_t0 = g_eng.clock; d->declick = 0;
+            atomic_fetch_add(&d->lr_starts, 1);
+            if (t->cache) pcmcache_urgent(t->cache, (int64_t)d->pos);
+        }
+        if (d->lr_active) {
+            double sp = (1 + d->tempo) * d->pll; if (d->reverse) sp = -sp;
+            int64_t span = (int64_t)(fabs(sp) * n) + 8;
+            int64_t from = sp >= 0 ? (int64_t)d->pos - 1 : (int64_t)(d->pos + sp * n) - 4;
+            if (!t->lowres || !d->playing || resident_ahead(t, from < 0 ? 0 : from, span) >= span) {
+                enum { XF = 256 };                         /* full quality is there: crossfade into it */
+                float lr[XF]; int x = n < XF ? n : XF;
+                double p = d->pos;
+                for (int i = 0; i < x; i++) { lr[i] = t->lowres ? lowres_read(t->lowres, &d->lr_cur, (int64_t)p) : 0.f; p += sp; }
+                d->lr_log_ms = (double)(g_eng.clock - d->lr_t0) * 1000.0 / g_eng.rate;
+                atomic_fetch_add(&d->lr_n, 1);
+                d->lr_active = 0;                          /* the fade-in, if still running, goes on */
+                deck_render(d, o, n);
+                for (int i = 0; i < x; i++) { float w = (float)i / x; o[2 * i] = lr[i] * (1 - w) + o[2 * i] * w; o[2 * i + 1] = lr[i] * (1 - w) + o[2 * i + 1] * w; }
+                return;
+            }
+            for (int i = 0; i < n; i++) {
+                float v = lowres_read(t->lowres, &d->lr_cur, (int64_t)d->pos);
+                if (d->declick < 1.f) { v *= d->declick; d->declick += 1.f / 96.f; if (d->declick > 1.f) d->declick = 1.f; }   /* fade in like every jump */
+                o[2 * i] = o[2 * i + 1] = v;
+                d->pos += sp;
+                if (d->pos < 0) d->pos = 0;
+                if (d->pos >= total) { d->pos = (double)total; d->playing = 0; d->lr_active = 0; break; }
+            }
+            d->cur_speed = sp;
+            return;
+        }
+    }
 
     /* backspin: the platter is flicked backwards (0.06 s), then slows to a
      * stop with friction (1.4 s in all) and the deck pauses there */
@@ -648,7 +708,7 @@ static void deck_render(Deck *d, float *o, int n) {
                 }
                 goto advance;
             }
-            if (ip >= 1 && ip + 2 < ready && ((ip - 1) >> CHUNK_SHIFT) == ((ip + 2) >> CHUNK_SHIFT)) {
+            if (track_run(t, ip - 1, 4) == 4) {             /* ip-1 .. ip+2 decoded, in one chunk */
                 const int16_t *c = t->chunk[ip >> CHUNK_SHIFT] + (((ip - 1) & CHUNK_MASK) << 1);
                 const float sc = 1.0f / 32768.0f;
                 for (int ch = 0; ch < 2; ch++) {
@@ -1095,6 +1155,7 @@ void engine_render(float *out, int frames) {
             g_eng.hp_mix = m;
         }
     }
+    g_eng.clock += frames;
     double dt = (double)(SDL_GetPerformanceCounter() - t0) / SDL_GetPerformanceFrequency();
     double blk = (double)frames / g_eng.rate;
     g_eng.cb_load = g_eng.cb_load * 0.95 + 0.05 * (dt / blk);
@@ -1450,11 +1511,68 @@ void engine_close(void) {
     for (int k = 0; k < 2; k++) { track_release(g_eng.deck[k].track); g_eng.deck[k].track = NULL; }
 }
 
+/* where a deck plays a track and can jump to (the cache manager of a long
+ * track asks this from its own thread; the fields are plain reads) */
+int engine_track_hint(const Track *t, PcmHint *h) {
+    memset(h, 0, sizeof *h);
+    h->slip = -1;
+    for (int k = 0; k < 2; k++) {
+        const Deck *d = &g_eng.deck[k];
+        if (d->track != t) continue;
+        double r = t->rate;
+        int n = 0;
+#define PT(f) do { if (n < (int)(sizeof h->points / sizeof h->points[0])) h->points[n++] = (int64_t)(f); } while (0)
+        h->playhead = (int64_t)d->pos; h->playing = d->playing;
+        if (d->slipping) h->slip = (int64_t)d->slip_pos;
+        if (d->join_pending) {                         /* a late join waits for it: keep where it lands now */
+            double sp = d->join_speed != 0 ? d->join_speed : 1.0;
+            double w = d->join_target + (double)(g_eng.clock - d->join_t0) * sp;
+            PT(w < 0 ? 0 : w);
+        }
+        PT(d->cue);
+        if (d->manual_in || d->loop_end > d->loop_start) PT(d->loop_start);   /* LOOP IN set (OUT jumps back there) or a loop to re-enter */
+        for (int i = 0; i < NHOTCUES; i++) if (d->hotcue[i] >= 0) PT(d->hotcue[i] * r);
+        for (int i = 0; i < 8; i++) if (d->cues.mask >> i & 1) { PT(d->cues.hot[i] * r); if (d->cues.end[i] > d->cues.hot[i]) PT(d->cues.end[i] * r); }
+        for (int i = 0; i < d->cues.count && i < 10; i++) { PT(d->cues.memory[i] * r); if (d->cues.out[i] > d->cues.memory[i]) PT(d->cues.out[i] * r); }
+#undef PT
+        h->npoints = n;
+        if (d->loop_on && d->loop_end > d->loop_start) { h->loop_in = (int64_t)d->loop_start; h->loop_out = (int64_t)d->loop_end; }
+        return 1;
+    }
+    if (g_eng.ed_track == t) { h->playhead = (int64_t)g_eng.ed_pos; h->playing = g_eng.ed_playing; return 1; }
+    return 0;
+}
+
 /* ---- commands (UI thread) ---------------------------------------------- */
 
+/* decoded frames from f on, up to need, across chunks */
+static int64_t resident_ahead(const Track *t, int64_t f, int64_t need) {
+    int64_t got = 0;
+    while (got < need) { int r = track_run(t, f + got, (int)(need - got > CHUNK_FRAMES ? CHUNK_FRAMES : need - got)); if (!r) break; got += r; }
+    return got;
+}
+
 static void jump_to(Deck *d, double pos) {
+    Track *t = d->track;
+    if (pos < 0) pos = 0;
+    if (t && t->windowed && t->total_frames > 0 && pos > t->total_frames) pos = (double)t->total_frames;
+    if (t && t->windowed && t->cache && pos < t->total_frames && !track_has(t, (int64_t)pos)) {
+        pcmcache_urgent(t->cache, (int64_t)pos);          /* decode there first */
+        if (d->playing && t->lowres) {                    /* low-res backup audio: jump on time */
+            d->join_pending = 0;
+            d->pos = pos; atomic_fetch_add(&d->jumps, 1); d->ws_active = 0; d->declick = 0;
+            d->lr_active = 1; lowres_cursor_reset(&d->lr_cur); d->lr_t0 = g_eng.clock;
+            atomic_fetch_add(&d->lr_starts, 1);
+            return;
+        }
+        if (d->playing) {                                 /* keep playing; deck_render lands when it is there */
+            d->join_pending = 1; d->join_target = pos; d->join_t0 = g_eng.clock; d->join_ask = g_eng.clock; d->join_speed = 0;
+            return;
+        }
+    }
+    d->join_pending = 0;
     atomic_fetch_add(&d->jumps, 1);
-    d->pos = pos < 0 ? 0 : pos;
+    d->pos = pos;
     d->ws_active = 0;
     d->declick = 0;
 }
@@ -1475,6 +1593,7 @@ void deck_load(Deck *d, Track *t) {
     d->pos = 0; d->cue = 0; d->playing = 0; d->cue_preview = 0;
     memcpy(d->hotcue, hc, sizeof hc);
     d->loop_on = 0; d->ws_active = 0; d->pll = 1; d->declick = 0; d->play_wait = 0;
+    d->join_pending = 0; d->play_latch = 0; d->lr_active = 0;
     if (g_eng.ag_trim_mode != TRIM_STAYS) { d->trim_db = g; d->trim_cur = g; }
     for (int q = 0; q < NSTEMS; q++) {                 /* stems: all back on, unless they stay (Settings > Stems) */
         if (!g_set.stem_keep) { d->stem_vol[q] = 1.f; d->stem_mute[q] = 0; }
@@ -1494,10 +1613,15 @@ void deck_play(Deck *d) {
         const Deck *lead = &g_eng.deck[!d->id];
         if (!d->playing && g_eng.play_quant && d->sync && analysed(d->track) && (layout_single_deck() ? g_eng.peer_playing && g_eng.peer_bpm>0 : lead->playing && analysed(lead->track))) {
             d->play_wait = 1;                           /* starts on the lead's matching beat */
+        } else if (!d->playing && d->track->windowed && !d->track->lowres && !track_has(d->track, (int64_t)d->pos) && d->pos < d->track->total_frames) {
+            d->play_latch = !d->play_latch;                 /* starts once the audio there is decoded */
+            if (d->track->cache) pcmcache_urgent(d->track->cache, (int64_t)d->pos);
         } else {
             d->playing = !d->playing;
+            d->play_latch = 0;
             atomic_fetch_add(&d->jumps, 1);
             if (d->playing) d->declick = 0;
+            else d->join_pending = 0;
         }
     }
     engine_unlock();

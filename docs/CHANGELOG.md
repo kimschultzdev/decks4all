@@ -2,9 +2,25 @@
 
 ## Unreleased
 
-- **Exact seeking** for every decoder (`decoder_seek`), the base for playing
-  long tracks without decoding them whole; nothing calls it yet. FAAD2 seeds
-  its PNS noise per access unit (THIRD_PARTY.md).
+- **Long tracks:** DJ mixes up to about 4 hours play on a 1 GB device.
+  Tracks longer than the decoding window keep the compressed file in
+  memory and decode only around the playhead and the jump points
+  (`src/pcmcache.c`); jumps elsewhere join late without a gap, or on time
+  with low-res backup audio; files too big for memory play from the SD
+  card (yellow browser rows). New page Settings >
+  ADVANCED > Audio cache, with a
+  memory guard and an SD card speed test. Caching can be switched off on
+  platforms with plenty of memory. The library makes low-res backup audio
+  in the background (*Low-res in background*, default ON); old copies and
+  seek tables are cleaned up. The decoding window defaults to 5:00, so a typical
+  two-hour MP3 stays in RAM on a 1 GB device; a larger window sends larger
+  files to disc play. Tracks not analysed yet are flagged for disc play
+  from the length in their header (or their size, for WAV and AIFF). Controllers
+  show the host's disc-play rows.
+- **Exact seeking** for every decoder (`decoder_seek`); FAAD2 seeds its PNS
+  noise per access unit (THIRD_PARTY.md).
+- **Fix:** an integer overflow in the kick phase search crashed the analysis
+  of tracks over 69.9 minutes.
 
 ## 1.6.1
 

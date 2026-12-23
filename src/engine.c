@@ -1550,6 +1550,7 @@ void deck_cue_up(Deck *d) {
  * quantize keeps its place in the beat, so a jump never knocks the mix off
  * the grid. */
 void deck_hotcue(Deck *d, int i) {
+    sticklight_hot();
     if (i < 0 || i >= NHOTCUES || !deck_ready(d)) return;
     if (d->hotcue[i] < 0) {
         engine_lock();
@@ -1711,6 +1712,7 @@ static void store_cues(Deck *d) {
     cues_save(track_cache_dir(),d->track->path,&d->cues,0);
 }
 void deck_hot(Deck *d,int slot) {
+    sticklight_hot();                  /* the stick lights flash */
     if (!deck_ready(d) || slot<0 || slot>=8) return;
     CueBank *c=&d->cues;
     int exists=c->mask&(1u<<slot);

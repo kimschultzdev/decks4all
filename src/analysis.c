@@ -452,7 +452,7 @@ static double kick_phase(const float *low, int n, double period, double fallback
     for (int i = 2; i < fn-1; ++i) {
         double jump = fine[i+1]-fine[i-2];
         if (jump < 0.8 || fine[i+1] < -10) continue;
-        int b = (int)lround(i*SIZE/p) % SIZE;
+        int b = (int)(llround((double)i*SIZE/p) % SIZE);     /* double: i*SIZE overflows int past ~70 min */
         edges[b] += fmin(6,jump);
     }
     double high = 0, at = fallback, mean = 0;

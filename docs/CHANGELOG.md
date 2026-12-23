@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Exact seeking** for every decoder (`decoder_seek`), the base for playing
+  long tracks without decoding them whole; nothing calls it yet. FAAD2 seeds
+  its PNS noise per access unit (THIRD_PARTY.md).
+
 ## 1.6.1
 
 - Fixed the Deck B client grid editor in single-deck library sharing. The client now opens the temporary local track copy instead of forwarding the editor to the host.

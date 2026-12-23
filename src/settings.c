@@ -71,6 +71,7 @@ static int fx_row_hidden(int setting) {
     if (setting < SET_FX_AU || setting > SET_FX_BD) return 0;
     return (setting - SET_FX_AU) / 2 != assigned_deck_b();
 }
+int settings_is_cue_level(int s) { return s == PAGE_CUE + 6; }
 int settings_visible_count(void) {
     int n = 0;
     for (int i = 0; i < (int)(sizeof SETTINGS_ORDER / sizeof SETTINGS_ORDER[0]); i++)
@@ -598,7 +599,7 @@ void audio_row_change(int i, int dir) {
     case 2: if (g_set.out_mode == OUT_TWO || (remote_library_client() && g_set.sharing == 3)) { cycle_device(g_set.cue_dev, sizeof g_set.cue_dev, dir); audio_apply_routing(); } break;
     case 3: case 4: g_eng.pfl[i - 3] = !g_eng.pfl[i - 3]; break;
     case 5: g_set.cue_mix += dir * 10; if (g_set.cue_mix < 0) g_set.cue_mix = 0; if (g_set.cue_mix > 100) g_set.cue_mix = 100; g_eng.cue_mix = g_set.cue_mix / 100.f; break;
-    case 6: g_set.cue_level += dir * 5; if (g_set.cue_level < 0) g_set.cue_level = 0; if (g_set.cue_level > 100) g_set.cue_level = 100; g_eng.cue_level = g_set.cue_level / 100.f; break;
+    case 6: g_set.cue_level += dir;      /* 1 % steps; held: main.c repeats them */ if (g_set.cue_level < 0) g_set.cue_level = 0; if (g_set.cue_level > 100) g_set.cue_level = 100; g_eng.cue_level = g_set.cue_level / 100.f; break;
     case 7: g_set.master_mono = !g_set.master_mono; g_eng.master_mono = g_set.master_mono; break;
     case 8: g_set.hp_auto = !g_set.hp_auto; g_eng.hp_auto = g_set.hp_auto; break;
     case 9: if (g_set.out_mode == OUT_TWO) { g_set.hp_sync = clampi(g_set.hp_sync + dir * 2, -150, 150); engine_set_sync(g_set.hp_sync); } break;

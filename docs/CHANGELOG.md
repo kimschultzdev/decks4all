@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Cue level** (Settings > CUE & HEADPHONES) in 1 % steps instead of 5;
+  held LEFT/RIGHT keeps going after 500 ms, one step every 100 ms
+  (`test/cue_level.sh`).
+
 ## 1.6.1
 
 - Fixed the Deck B client grid editor in single-deck library sharing. The client now opens the temporary local track copy instead of forwarding the editor to the host.

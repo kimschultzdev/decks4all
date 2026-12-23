@@ -9,6 +9,7 @@
  * "key = value" lines: unknown keys are skipped, missing ones keep their
  * default, so old and new versions can share one file. */
 #include "od2.h"
+#include "btout.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -338,7 +339,7 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "cue_mix")) g_set.cue_mix = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "cue_level")) g_set.cue_level = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "hp_auto_master")) g_set.hp_auto = v != 0;
-            else if (!strcmp(k, "hp_sync_ms")) g_set.hp_sync = v < -150 ? -150 : v > 150 ? 150 : v;
+            else if (!strcmp(k, "hp_sync_ms")) g_set.hp_sync = v < -HP_SYNC_MAX_MS ? -HP_SYNC_MAX_MS : v > HP_SYNC_MAX_MS ? HP_SYNC_MAX_MS : v;
             else if (!strcmp(k, "cue_buffer_ms")) g_set.cue_margin = v < 0 ? 0 : v > 50 ? 50 : v;
             else if (!strcmp(k, "client_cue_output")) g_set.client_cue_output = !!v;
             else if (!strcmp(k, "autogain")) g_set.ag_on = v != 0;
@@ -505,7 +506,7 @@ void gain_row_change(int i, int dir) {
 static const char *AUD_NAMES[NAUDIO] = {
     "Output mode",    "Master output device", "Client cue output device", "Deck A cue",
     "Deck B cue", "Cue mix", "Cue level", "Master channel",
-    "Monitor master when no cue is active", "Master–cue timing offset", "Library client cue output",
+    "Monitor master when no cue is active", "Master / cue timing offset", "Library client cue output",
 };
 int audio_row_count(void) {
     return g_set.out_mode==OUT_DECK_QUAD?4:g_set.out_mode==OUT_DECK_TWO?3:NAUDIO;
@@ -551,23 +552,29 @@ void audio_row_value(int i, char *b, size_t n) {
     }
 }
 
-/* step through "system default" and every output SDL can see */
-static void cycle_device(char *cur, size_t sz, int dir) {
-    int n = SDL_GetNumAudioDevices(0), at = -1;
-    for (int k = 0; k < n; k++) { const char *nm = SDL_GetAudioDeviceName(k, 0); if (nm && !strcmp(nm, cur)) at = k; }
+/* step through "system default", every output SDL can see and, on Linux with
+ * bluez-alsa, BLUETOOTH (SDL does not list it; stereo, so not for 4 channels) */
+static void cycle_device(char *cur, size_t sz, int dir, int allow_bt) {
+    int sdl = SDL_GetNumAudioDevices(0), at = -1;
+    if (sdl < 0) sdl = 0;                              /* audio not initialised (test mode) */
+    int n = sdl + (allow_bt && bt_available() ? 1 : 0);
+    for (int k = 0; k < sdl; k++) { const char *nm = SDL_GetAudioDeviceName(k, 0); if (nm && !strcmp(nm, cur)) at = k; }
+    if (n > sdl && bt_is(cur)) at = sdl;
     at += dir;
     if (at < -1) at = n - 1;
     if (at >= n) at = -1;
-    const char *nm = at >= 0 ? SDL_GetAudioDeviceName(at, 0) : NULL;
+    const char *nm = at >= 0 ? (at < sdl ? SDL_GetAudioDeviceName(at, 0) : BT_DEV_NAME) : NULL;
     snprintf(cur, sz, "%s", nm ? nm : "");
 }
+
+int client_cue_routed(void) { return g_set.client_cue_output && remote_library_client(); }
 
 void audio_apply_routing(void) {
     dvs_stop();
     /* A control-only WiFi host keeps its controllers while changing outputs.
      * The decoded sample rate stays fixed across device changes. */
     if (!library_host() || (!split_decks(g_set.out_mode) && !split_decks(g_eng.out_mode))) link_stop();
-    if (g_set.client_cue_output && remote_library_client() && g_set.sharing == 3)
+    if (client_cue_routed())
         /* The client has no local master: its selected cue device is the
          * physical output for the temporary cue copy. */
         engine_routing_apply(g_set.cue_dev, NULL);
@@ -579,7 +586,7 @@ void audio_apply_routing(void) {
 void audio_row_change(int i, int dir) {
     if (i<0 || i>=audio_row_count()) return;
     if (i && g_set.out_mode==OUT_DECK_QUAD) {
-        if (i==1) { cycle_device(g_set.quad_dev,sizeof g_set.quad_dev,dir); audio_apply_routing(); }
+        if (i==1) { cycle_device(g_set.quad_dev,sizeof g_set.quad_dev,dir,0); audio_apply_routing(); }
         else {
             /* Swap together so the two decks can never share a pair. */
             engine_lock();
@@ -589,19 +596,19 @@ void audio_row_change(int i, int dir) {
         return;
     }
     if (i && g_set.out_mode==OUT_DECK_TWO) {
-        cycle_device(g_set.deck_dev[i-1],sizeof g_set.deck_dev[0],dir);
+        cycle_device(g_set.deck_dev[i-1],sizeof g_set.deck_dev[0],dir,1);
         audio_apply_routing(); return;
     }
     switch (i) {
     case 0: g_set.out_mode = (g_set.out_mode + dir + NOUTMODES) % NOUTMODES; audio_apply_routing(); break;
-    case 1: cycle_device(g_set.out_dev, sizeof g_set.out_dev, dir); audio_apply_routing(); break;
-    case 2: if (g_set.out_mode == OUT_TWO || (remote_library_client() && g_set.sharing == 3)) { cycle_device(g_set.cue_dev, sizeof g_set.cue_dev, dir); audio_apply_routing(); } break;
+    case 1: cycle_device(g_set.out_dev, sizeof g_set.out_dev, dir, 1); audio_apply_routing(); break;
+    case 2: if (g_set.out_mode == OUT_TWO || (remote_library_client() && g_set.sharing == 3)) { cycle_device(g_set.cue_dev, sizeof g_set.cue_dev, dir, 1); audio_apply_routing(); } break;
     case 3: case 4: g_eng.pfl[i - 3] = !g_eng.pfl[i - 3]; break;
     case 5: g_set.cue_mix += dir * 10; if (g_set.cue_mix < 0) g_set.cue_mix = 0; if (g_set.cue_mix > 100) g_set.cue_mix = 100; g_eng.cue_mix = g_set.cue_mix / 100.f; break;
     case 6: g_set.cue_level += dir * 5; if (g_set.cue_level < 0) g_set.cue_level = 0; if (g_set.cue_level > 100) g_set.cue_level = 100; g_eng.cue_level = g_set.cue_level / 100.f; break;
     case 7: g_set.master_mono = !g_set.master_mono; g_eng.master_mono = g_set.master_mono; break;
     case 8: g_set.hp_auto = !g_set.hp_auto; g_eng.hp_auto = g_set.hp_auto; break;
-    case 9: if (g_set.out_mode == OUT_TWO) { g_set.hp_sync = clampi(g_set.hp_sync + dir * 2, -150, 150); engine_set_sync(g_set.hp_sync); } break;
+    case 9: if (g_set.out_mode == OUT_TWO) { g_set.hp_sync = clampi(g_set.hp_sync + dir * 2, -HP_SYNC_MAX_MS, HP_SYNC_MAX_MS); engine_set_sync(g_set.hp_sync); } break;
     case 10: g_set.client_cue_output = !g_set.client_cue_output; audio_apply_routing(); break;
     }
 }

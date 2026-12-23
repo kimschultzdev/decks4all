@@ -31,6 +31,8 @@
  */
 #include "od2.h"
 #include "cuering.h"
+#include "btout.h"
+#include "audiodev.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -1234,11 +1236,16 @@ static void to_device(Uint8 *stream, const float *src, int samples, int is_float
  * then shrinks too -- on the R36 Ultra the KM_B2 goes from 52 ms at 940 frames
  * to 19 ms at 256, which more than makes up for the ring. */
 #define CUE_BLOCK 256
+/* Bluetooth is the exception: the bluealsa plugin runs dry on a short buffer
+ * and every restart is a gap. Measured on the R36 Ultra with aplay (15 s):
+ * a 20 ms buffer restarted 62-69 times, 40-60 ms about 10, 90 ms and more
+ * none -- so 2048-frame periods, two of them (93 ms at 44.1 kHz). */
+#define BT_BLOCK 2048
 
 void engine_set_sync(int ms) {
     if (g_eng.out_mode != OUT_TWO) ms = 0;     /* the setting is for TWO DEVICES (deck outputs stay undelayed) */
-    if (ms > 150) ms = 150;
-    if (ms < -150) ms = -150;
+    if (ms > HP_SYNC_MAX_MS) ms = HP_SYNC_MAX_MS;
+    if (ms < -HP_SYNC_MAX_MS) ms = -HP_SYNC_MAX_MS;
     g_eng.master_delay_ms = ms > 0 ? ms : 0;
     cuering_set_extra(ms < 0 ? (float)-ms : 0.f);
 }
@@ -1303,17 +1310,36 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
     if ((g_eng.out_mode == OUT_TWO || g_eng.out_mode==OUT_DECK_TWO) && g_eng.cue_dev) cuering_push(g_cue, frames);
 }
 
+/* the saved name as SDL lists the device now: plugged back in, it can come
+ * back renumbered ("KM-HIFI-384KHZ, USB Audio (3)" for a saved "... (2)") */
+static const char *out_name_now(const char *name) {
+    static char now[256];
+    if (!name || !*name || bt_is(name)) return name;
+    const char *v[64];
+    int n = SDL_GetNumAudioDevices(0);
+    if (n > 64) n = 64;
+    for (int i = 0; i < n; i++) v[i] = SDL_GetAudioDeviceName(i, 0);
+    int k = audiodev_pick(name, v, n < 0 ? 0 : n);
+    if (k < 0 || !strcmp(v[k], name)) return name;
+    snprintf(now, sizeof now, "%s", v[k]);
+    od2_log("audio: \"%s\" is listed as \"%s\" now", name, now);
+    return now;
+}
+
 static SDL_AudioDeviceID open_out(const char *name, int channels, int block, SDL_AudioCallback cb, SDL_AudioSpec *have) {
+    name = out_name_now(name);
     SDL_AudioSpec want; SDL_zero(want);
     want.freq = g_eng.rate; want.format = AUDIO_F32SYS; want.channels = (Uint8)channels;
     want.samples = (Uint16)(block > 0 ? block : 512); want.callback = cb;
+    if (bt_is(name) && want.samples < BT_BLOCK) want.samples = BT_BLOCK;      /* master or headphones */
     /* the rate stays fixed (tracks are decoded at it); SDL resamples if needed */
     int fl = SDL_AUDIO_ALLOW_FORMAT_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE | (channels > 2 ? SDL_AUDIO_ALLOW_CHANNELS_CHANGE : 0);
-    SDL_AudioDeviceID d = SDL_OpenAudioDevice(name && *name ? name : NULL, 0, &want, have, fl);
+    SDL_AudioDeviceID d = bt_is(name) ? bt_open(&want, have, fl) : SDL_OpenAudioDevice(name && *name ? name : NULL, 0, &want, have, fl);
     if (d && have->format != AUDIO_F32SYS && have->format != AUDIO_S16SYS) {
         SDL_CloseAudioDevice(d);
         want.format = AUDIO_S16SYS;
-        d = SDL_OpenAudioDevice(name && *name ? name : NULL, 0, &want, have, fl & ~SDL_AUDIO_ALLOW_FORMAT_CHANGE);
+        d = bt_is(name) ? bt_open(&want, have, fl & ~SDL_AUDIO_ALLOW_FORMAT_CHANGE)
+                        : SDL_OpenAudioDevice(name && *name ? name : NULL, 0, &want, have, fl & ~SDL_AUDIO_ALLOW_FORMAT_CHANGE);
     }
     return d;
 }
@@ -1325,7 +1351,7 @@ void engine_routing_apply(const char *master, const char *cue) {
     /* A library-sharing client has no master bus of its own.  Its explicit
      * client-cue setting sends the temporary cue copy to the selected master
      * device (system default or out_dev), while the host remains authoritative. */
-    if (remote_library_client() && g_set.client_cue_output) g_eng.out_mode=OUT_STEREO;
+    if (client_cue_routed()) g_eng.out_mode=OUT_STEREO;
     g_eng.pair_swap=g_set.pair_swap;
     engine_set_sync(g_set.hp_sync);                  /* off outside TWO DEVICES */
     g_eng.dev_name[0]=g_eng.cue_name[0]=0;
@@ -1345,7 +1371,11 @@ void engine_routing_apply(const char *master, const char *cue) {
         master = NULL;
         g_eng.dev = open_out(NULL, chans, g_eng.block, audio_cb, &have);
     }
-    if (!g_eng.dev) { od2_log("audio: no output device: %s", SDL_GetError()); g_eng.dev_name[0] = 0; return; }
+    if (!g_eng.dev) {
+        od2_log("audio: no output device: %s", SDL_GetError()); g_eng.dev_name[0] = 0;
+        if (bt_is(master)) msg("AUDIO: BLUETOOTH not available -- headphones connected?");
+        return;
+    }
     if ((quad && have.channels<4) || have.channels<2 || have.channels>8) {
         SDL_CloseAudioDevice(g_eng.dev); g_eng.dev=0;
         msg("AUDIO: unsupported output channel count"); return;
@@ -1353,6 +1383,7 @@ void engine_routing_apply(const char *master, const char *cue) {
     g_eng.out_channels = have.channels;
     g_eng.float_out = have.format == AUDIO_F32SYS;
     snprintf(g_eng.dev_name, sizeof g_eng.dev_name, "%s", master && *master ? master : "");
+    g_eng.dev_samples = have.samples;
     od2_log("audio: master on %s -- %d ch, %d Hz, %s, block %d, mode %s", master && *master ? master : "system default",
             have.channels, have.freq, g_eng.float_out ? "f32" : "s16", have.samples, OUT_MODE_NAMES[g_eng.out_mode]);
     if (g_eng.out_mode == OUT_QUAD && have.channels < 4) {
@@ -1361,26 +1392,55 @@ void engine_routing_apply(const char *master, const char *cue) {
     }
     g_eng.cue_name[0] = 0;
     if (g_eng.out_mode == OUT_TWO || two) {
-        SDL_AudioSpec ch;
-        g_eng.cue_dev = open_out(cue, 2, CUE_BLOCK, cue_cb, &ch);
-        if (g_eng.cue_dev) {
-            g_eng.cue_float = ch.format == AUDIO_F32SYS;
-            cuering_reset(g_eng.rate, ch.samples, (float)g_set.cue_margin);
-            engine_set_sync(g_set.hp_sync);
-            snprintf(g_eng.cue_name, sizeof g_eng.cue_name, "%s", cue && *cue ? cue : "");
-            CueRingStats st; cuering_stats(&st);
-            od2_log("audio: cue on %s -- %d Hz, block %d, ring %.1f ms", cue && *cue ? cue : "system default", ch.freq, ch.samples, st.target_ms);
-            SDL_PauseAudioDevice(g_eng.cue_dev, 0);
-        } else {
-            od2_log("audio: cannot open the cue device \"%s\": %s", cue ? cue : "", SDL_GetError());
+        if (!engine_cue_open(cue)) {
             if (two) {
                 SDL_CloseAudioDevice(g_eng.dev); g_eng.dev=0;
-                msg("Deck B output unavailable"); return;
+                if (bt_is(cue)) msg("AUDIO: BLUETOOTH (deck B) not available -- headphones connected?");
+                else msg("Deck B output unavailable");
+                return;
             }
-            msg("AUDIO: cue device not available");
+            msg(bt_is(cue) ? "AUDIO: BLUETOOTH not connected -- the headphones open when they connect" : "AUDIO: cue device not available");
         }
     }
     SDL_PauseAudioDevice(g_eng.dev, 0);
+}
+
+/* the headphone (second) output alone: Bluetooth headphones coming and going
+ * open and close it without touching the master */
+int engine_cue_open(const char *cue) {
+    engine_cue_close();
+    SDL_AudioSpec ch;
+    g_eng.cue_dev = open_out(cue, 2, CUE_BLOCK, cue_cb, &ch);
+    if (!g_eng.cue_dev) {
+        od2_log("audio: cannot open the cue device \"%s\": %s", cue ? cue : "", SDL_GetError());
+        return 0;
+    }
+    g_eng.cue_float = ch.format == AUDIO_F32SYS;
+    cuering_reset(g_eng.rate, ch.samples, (float)g_set.cue_margin);
+    engine_set_sync(g_set.hp_sync);
+    snprintf(g_eng.cue_name, sizeof g_eng.cue_name, "%s", cue && *cue ? cue : "");
+    g_eng.cue_samples = ch.samples;
+    CueRingStats st; cuering_stats(&st);
+    od2_log("audio: cue on %s -- %d Hz, block %d, ring %.1f ms", cue && *cue ? cue : "system default", ch.freq, ch.samples, st.target_ms);
+    SDL_PauseAudioDevice(g_eng.cue_dev, 0);
+    return 1;
+}
+
+/* Bluetooth delay as the listener hears it = the headphones' own (bluealsa)
+ * plus this: SDL's two periods and, for the headphone cue, the ring before them */
+int engine_bt_buffer_ms(void) {
+    if (g_eng.rate <= 0) return 0;
+    if (g_eng.cue_dev && bt_is(g_eng.cue_name)) {
+        CueRingStats st; cuering_stats(&st);
+        return (int)(st.target_ms + 2000.0 * g_eng.cue_samples / g_eng.rate + 0.5);
+    }
+    if (g_eng.dev && bt_is(g_eng.dev_name)) return (int)(2000.0 * g_eng.dev_samples / g_eng.rate + 0.5);
+    return 0;
+}
+
+void engine_cue_close(void) {
+    if (g_eng.cue_dev) { SDL_CloseAudioDevice(g_eng.cue_dev); g_eng.cue_dev = 0; }
+    g_eng.cue_name[0] = 0;
 }
 
 static void fx_setup(void) {

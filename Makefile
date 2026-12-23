@@ -25,8 +25,8 @@ SRC = src/main.c src/engine.c src/track.c src/analysis.c src/library.c src/ui.c 
       src/m4a.c $(wildcard third_party/faad2/libfaad/*.c) \
       third_party/alac/alac_dec.c third_party/alac/ag_dec.c third_party/alac/dp_dec.c \
       third_party/alac/matrix_dec.c third_party/alac/ALACBitUtilities.c \
-      src/cuering.c src/remote_copy.c
-HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
+      src/cuering.c src/btout.c src/audiodev.c src/remote_copy.c
+HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h src/btout.h src/audiodev.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
 
 CFLAGS  ?= -O3
 CFLAGS  += -fno-math-errno -std=gnu11 -Wall -Wno-misleading-indentation -Wno-unused-function
@@ -54,7 +54,7 @@ endif
 MUSIC   ?= $(HOME)/Music
 NAME    = decks4all-$(VERSION)
 
-.PHONY: host drawcount aarch64 port linux windows macos source switch dist test clean fetch-sdl-windows print-src sd
+.PHONY: host drawcount aarch64 port fetch-bt-debs linux windows macos source switch dist test clean fetch-sdl-windows print-src sd
 
 print-src:                     # used by platform/macos/build_macos.sh
 	@echo $(SRC)
@@ -113,14 +113,28 @@ sd: build/decks4all.aarch64
 	cp port/decks4all.sh "$(SDCARD)/"
 	@echo "installed on the SD card: $(SDCARD)/decks4all"
 
-port: build/decks4all.aarch64
+port: build/decks4all.aarch64 fetch-bt-debs
 	rm -rf build/port && mkdir -p build/port dist
 	cp -r port/. build/port/
 	cp LICENSE THIRD_PARTY.md assets/decks4all-splash.png build/port/decks4all/
 	cp build/decks4all.aarch64 build/port/decks4all/
-	chmod 755 "build/port/decks4all.sh" build/port/decks4all/decks4all.aarch64
-	cd build/port && rm -f ../../dist/$(NAME)-PortMaster.zip && zip -qrX ../../dist/$(NAME)-PortMaster.zip "decks4all.sh" decks4all
+	mkdir -p build/port/decks4all/bluetooth/debs && cp $(BT_DEBS:%=cross/bt-debs/%) build/port/decks4all/bluetooth/debs/
+	chmod 755 "build/port/decks4all.sh" "build/port/decks4all Bluetooth Setup.sh" build/port/decks4all/decks4all.aarch64 \
+	  build/port/decks4all/bluetooth/*.sh build/port/decks4all/bluetooth/bt-reset build/port/decks4all/bluetooth/bt-watchdog
+	cd build/port && rm -f ../../dist/$(NAME)-PortMaster.zip && zip -qrX ../../dist/$(NAME)-PortMaster.zip "decks4all.sh" "decks4all Bluetooth Setup.sh" decks4all
 	@echo "dist/$(NAME)-PortMaster.zip -- unzip into roms/ports/ (or install with PortMaster)"
+
+# bluez-alsa for "decks4all Bluetooth Setup" on the R36 Ultra (Debian 13, arm64): the
+# three packages dArkOS4Clone lacks, from Debian, checked against pinned checksums
+BT_DEB_URL = https://deb.debian.org/debian/pool/main
+BT_DEBS = bluez-alsa-utils_4.3.1-3_arm64.deb libasound2-plugin-bluez_4.3.1-3_arm64.deb libspandsp2t64_0.0.6+dfsg-2.2_arm64.deb
+fetch-bt-debs:
+	@mkdir -p cross/bt-debs
+	@cd cross/bt-debs && for f in $(BT_DEBS); do \
+	  [ -f "$$f" ] && continue; \
+	  case $$f in libspandsp*) d=s/spandsp;; *) d=b/bluez-alsa;; esac; \
+	  echo "fetching $$f"; curl -fsSLo "$$f.part" "$(BT_DEB_URL)/$$d/$$f" && mv "$$f.part" "$$f" || exit 1; \
+	done; sha256sum -c --quiet ../../port/bt-debs.sha256 || { echo "bluez-alsa packages: checksum mismatch"; exit 1; }
 
 # ---- Linux desktop x86_64 ----------------------------------------------------------
 # zig cc targets an old glibc (2.27) so the binary runs on most distributions.
@@ -208,7 +222,7 @@ android-tools:
 	sh platform/android/prepare.sh
 android:
 	sh platform/android/package.sh
-checks: host tempo-test
+checks: host tempo-test cuering-test bt-test audiodev-test
 	sh test/touch.sh
 	sh test/split_deck.sh
 	sh test/player_test.sh
@@ -219,6 +233,29 @@ checks: host tempo-test
 	sh test/fn_layer.sh
 	sh test/mixer_mode.sh
 	sh test/cache_long.sh
+	sh test/bt_output.sh
+	sh test/bt_reconnect.sh
+
+.PHONY: cuering-test
+cuering-test: build/cuering_test
+	./build/cuering_test
+build/cuering_test: test/cuering_test.c src/cuering.c src/cuering.h src/od2.h
+	mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -o $@ test/cuering_test.c src/cuering.c -lm
+
+.PHONY: bt-test
+bt-test: build/bt_test
+	BT_FAKE_CONNECTED=/dev/null BT_TEST_CLI="sh test/fake-bluealsa-cli.sh" ./build/bt_test
+build/bt_test: test/bt_test.c src/btout.c src/btout.h
+	mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -o $@ test/bt_test.c src/btout.c $$(sdl2-config --libs)
+
+.PHONY: audiodev-test
+audiodev-test: build/audiodev_test
+	./build/audiodev_test
+build/audiodev_test: test/audiodev_test.c src/audiodev.c src/audiodev.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/audiodev_test.c src/audiodev.c
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

@@ -86,7 +86,7 @@ Local transport is mapped to Deck A even on network player B.
 
 ## Split Deck audio routing
 
-On the computer or device playing the audio, open Settings → Audio routing.
+On the computer or device playing the audio, open Settings → AUDIO OUTPUTS.
 Use a double-deck layout for independent A and B playback.
 
 - **SPLIT DECK / 4 OUT** uses one interface. Select it, then change either
@@ -572,7 +572,7 @@ both sides).
 - While all three bands sit at 0 dB the EQ is switched out and costs no CPU;
   the sound is exactly the same as without it.
 
-## Audio routing & headphone cue (Settings > Audio routing & headphone cue)
+## Audio routing & headphone cue (Settings > AUDIO OUTPUTS and CUE & HEADPHONES)
 - **Output mode**
   - **STEREO MASTER** -- one output, as before.
   - **SPLIT CUE** -- one jack + a stereo-to-two-mono splitter: left = master
@@ -596,9 +596,9 @@ both sides).
   both decks); release both and the master comes back. The switch glides over
   20 ms, so it never clicks. **OFF**: the headphones stay silent until you cue.
 
-A deck in the headphones shows **HP CUE**. The bottom of the page shows the
-device that is actually in use and what the headphones are hearing right now
-(and `log.txt` has it too).
+A deck in the headphones shows **HP CUE**. A line at the bottom of both
+tabs shows the outputs that are really open, or the Bluetooth headphones and
+their delay (and `log.txt` has it too).
 
 ## Grid editor (from BROWSE, press L2)
 Fixes the beat grid of **one track** (the selected one) — the automatic

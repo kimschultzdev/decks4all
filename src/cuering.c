@@ -152,6 +152,11 @@ void cuering_pull(float *out, int frames) {
     if (spare < atomic_load_explicit(&s_low, memory_order_relaxed)) atomic_store_explicit(&s_low, (int)floor(spare), memory_order_relaxed);
     double depth = r_fill - spare;                              /* how far the real spare dips below the controlled fill */
     if (depth > r_depth) r_depth = depth;
+    /* a long stall drains the ring and the smoothed fill lags behind it, so
+     * the "dip" can approach the whole fill -- with a large sync delay that
+     * would push the target past the ring and the headphones would never
+     * start again: no safety depth beyond an eighth of the ring */
+    if (r_depth > CR_N / 8) r_depth = CR_N / 8;
     if (spare < 0) {                                            /* ran dry: play what is there */
         n = avail - 3 > r_frac ? (int)((avail - 3 - r_frac) / ratio) + 1 : 0;
         if (n > frames) n = frames;
@@ -182,7 +187,12 @@ void cuering_pull(float *out, int frames) {
 
 void cuering_set_extra(float ms) {
     int rate = r_rate > 0 ? r_rate : 44100;
-    atomic_store_explicit(&g_extra, ms > 0 ? (int)(ms * 0.001f * rate) : 0, memory_order_relaxed);
+    int frames = ms > 0 ? (int)(ms * 0.001f * rate) : 0;
+    /* the target (extra + depth) must fit the ring, or after a dropout it is
+     * never reached again: about 490 ms at 48 kHz, 245 ms at 96 kHz */
+    int most = CR_N * 3 / 4 - 4 * (r_block > 0 ? r_block : 512);
+    if (frames > most) frames = most;
+    atomic_store_explicit(&g_extra, frames, memory_order_relaxed);
 }
 
 void cuering_stats(CueRingStats *s) {

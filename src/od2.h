@@ -577,7 +577,7 @@ void remote_copy_stop(void);
 void remote_copy_set_cache(const char *cache);
 void remote_copy_request(const struct sockaddr_in *peer,int slot,int index,unsigned revision,int deck);
 int  remote_copy_take(char *path,size_t n,int *deck);
-const char *link_remote_copy_path(int slot,int index,unsigned revision);
+int  link_remote_copy_path(int slot,int index,unsigned revision,char *out,size_t n);
 /* per-client library for multiplayer host */
 void client_lib_navigate(int j, const char *path);
 void client_lib_tab(int j, int tab);

@@ -88,13 +88,15 @@ void client_lib_navigate(int j, const char *path) {
      * library_scan_remote would read freed memory (use-after-free). */
     char root_copy[1024];
     snprintf(root_copy, sizeof root_copy, "%s", path);
-    free(cl->entries); cl->entries = NULL;
-    free(cl->paths);   cl->paths   = NULL;
-    cl->count = 0;
+    RemoteLibEntry *entries = NULL; char (*paths)[1024] = NULL; int count = 0;
+    library_scan_remote(root_copy, g_lib.cache, g_lib.rate, &entries, &paths, &count);
+    if (mail) SDL_LockMutex(mail);                     /* link_remote_copy_path() reads the rows */
+    RemoteLibEntry *old_entries = cl->entries; char (*old_paths)[1024] = cl->paths;
+    cl->entries = entries; cl->paths = paths; cl->count = count;
     snprintf(cl->root, sizeof cl->root, "%s", root_copy);
-    library_scan_remote(root_copy, g_lib.cache, g_lib.rate,
-                        &cl->entries, &cl->paths, &cl->count);
     cl->revision++;
+    if (mail) SDL_UnlockMutex(mail);
+    free(old_entries); free(old_paths);
 }
 void client_lib_tab(int j, int tab) {
     if (j < 0 || j > 1 || tab < 0 || tab > 4) return;
@@ -110,10 +112,12 @@ void client_lib_tab(int j, int tab) {
     client_lib_navigate(j, root);
 }
 void client_lib_clear_all(void) {
+    if (mail) SDL_LockMutex(mail);
     for (int j = 0; j < 2; j++) {
         free(client_libs[j].entries); free(client_libs[j].paths);
         memset(&client_libs[j], 0, sizeof client_libs[j]);
     }
+    if (mail) SDL_UnlockMutex(mail);
 }
 int client_lib_count(int j)                       { return (j>=0&&j<2) ? client_libs[j].count : 0; }
 unsigned client_lib_revision(int j)                { return (j>=0&&j<2) ? client_libs[j].revision : 0; }

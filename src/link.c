@@ -438,12 +438,17 @@ int link_decode_beat(const unsigned char *p,int n,int player,double *bpm) {
 
 #include "link_cache.inc"
 
-const char *link_remote_copy_path(int slot,int index,unsigned revision) {
-    int j=three_instance() ? slot-1 : slot;
-    if (j<0 || j>1 || index<0 || index>=client_lib_count(j)) return NULL;
-    if (revision && revision!=client_lib_revision(j)) return NULL;
+/* Called by the copy server's thread; client_lib_navigate() may replace the
+ * rows at the same time, so the path is copied out under the lock. */
+int link_remote_copy_path(int slot,int index,unsigned revision,char *out,size_t n) {
+    int j=three_instance() ? slot-1 : slot, ok=0;
+    SDL_LockMutex(mail);
     const RemoteLibEntry *e=client_lib_entry(j,index);
-    return e && e->kind==LIB_TRACK ? client_lib_path(j,index) : NULL;
+    if (e && e->kind==LIB_TRACK && (!revision || revision==client_lib_revision(j))) {
+        snprintf(out,n,"%s",client_lib_path(j,index)); ok=1;
+    }
+    SDL_UnlockMutex(mail);
+    return ok;
 }
 
 static int SDLCALL network(void *unused) {
@@ -704,8 +709,6 @@ static void start(uint32_t ip) {
     /* Library sharing keeps the host authoritative for master audio. A client
      * may request a temporary local copy for cue/editor preview. */
     wireless=0;
-    remote_copy_set_cache(g_lib.cache);
-    remote_copy_start(sharing==3 && !role);
 #ifdef _WIN32
     WSADATA data;
     if (WSAStartup(MAKEWORD(2,2),&data)) return;
@@ -740,8 +743,10 @@ static void start(uint32_t ip) {
     reset_mix();
     mail=SDL_CreateMutex();
     if (!mail || !(worker=SDL_CreateThread(network,"Decks LAN",NULL))) {
-        link_stop(); ui_toast("WiFi thread unavailable");
+        link_stop(); ui_toast("WiFi thread unavailable"); return;
     }
+    remote_copy_set_cache(g_lib.cache);
+    if (sharing==3) remote_copy_start(!role);
 }
 
 static void set_leader(unsigned stamp) {

@@ -20,6 +20,7 @@
 #ifndef OD2_H
 #define OD2_H
 
+#include "sticklight.h"
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -921,6 +922,9 @@ typedef struct {
     int bcols;                    /* browser columns, BC_* bits */
     int list_sort;                /* sort inside playlists / PREPARE / HISTORY: 0 list order, else SORT_* + 1 */
     int prep_autoremove;          /* a played track leaves PREPARE */
+    /* Settings > Stick lights (sticklight.h) */
+    int led_on;                   /* the rings follow the set */
+    int led_cfg[SLS_N];           /* per scenario: SL_OFF, SL_BLACK or a colour */
     int client_cue_output;        /* library-sharing client sends the temporary cue to its selected physical output */
 } Settings;
 enum { BC_ARTIST = 1, BC_BPM = 2, BC_KEY = 4, BC_TIME = 8, BC_ALBUM = 16, BC_GENRE = 32, BC_LUFS = 64, BC_TAGS = 128, BC_FILE = 256 };
@@ -1046,11 +1050,16 @@ enum {
     SET_PLAY_QUANT, SET_SYNC_LOCK,
     SET_PLAYED, SET_KEYSRC,
     SET_BPM_RANGE,                     /* the folder on screen (folder_range) */
+    SET_STICKLIGHT,                    /* page: Stick lights (R36 Ultra LED rings; only where they exist) */
     NSETTINGS
 };
 /* stems and layout submenu rows (settings.c) */
 #define NSTEMROWS 3
 #define NLAYOUTROWS 14
+#define NSTICKROWS (1 + SLS_N)         /* Stick lights: on / off, then one row per scenario */
+const char *stick_row_name(int i);
+void        stick_row_value(int i, char *buf, size_t n);
+void        stick_row_change(int i, int dir);
 const char *stem_row_name(int i);
 void        stem_row_value(int i, char *buf, size_t n);
 void        stem_row_change(int i, int dir);

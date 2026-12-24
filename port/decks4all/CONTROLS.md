@@ -600,6 +600,26 @@ A deck in the headphones shows **HP CUE**. The bottom of the page shows the
 device that is actually in use and what the headphones are hearing right now
 (and `log.txt` has it too).
 
+## Stick lights (R36 Ultra)
+The RGB rings around the sticks follow the set. Settings > APPEARANCE >
+**Stick lights** (only on devices with these rings) has a row per situation; LEFT / RIGHT
+picks **OFF** (ignored: the next situation down decides), **BLACK** (rings
+dark), a colour (red, green, blue, yellow, cyan, purple, white) or the
+rings' own **BREATHING** or **SCROLLING** animation. Both rings
+always show the same, for the **master deck**: of the playing decks the one
+you hear most (channel fader and crossfader).
+
+From the top, the first one that applies wins:
+- **Hot cue pressed** -- a short flash (default white);
+- **Track ends in 30 s** -- blinks twice a second (default red);
+- **Loop or slip active** (default OFF);
+- **Deck A playing** (default blue), **Deck B playing** (default red);
+- **Decks off** -- a track loaded, nothing playing (default OFF);
+- **Idle (nothing loaded)** (default OFF).
+
+The first row switches the lights off altogether. When decks4all quits, the
+rings go back to what they showed before.
+
 ## Grid editor (from BROWSE, press L2)
 Fixes the beat grid of **one track** (the selected one) — the automatic
 analysis is good, but like on any DJ software some tracks come out with the

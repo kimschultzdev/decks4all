@@ -291,6 +291,13 @@ static float fine_ln(const Track *tr, long i) {
     int64_t a = (int64_t)(i * len), b = (int64_t)((i + 1) * len);
     if (a < 0 || b >= atomic_load(&((Track *)tr)->frames_ready) || b <= a) return logf(1e-6f);
     double s = 0;
+    if (tr->windowed && track_run(tr, a, (int)(b - a)) < b - a) {   /* a long track: not decoded here */
+        int16_t tmp[2 * 256];
+        int m = b - a < 256 ? (int)(b - a) : 256;
+        if (track_read_sync((Track *)tr, a, tmp, m) != m) return logf(1e-6f);
+        for (int i = 0; i < m; i++) { float x = 0.5f * (tmp[2 * i] + tmp[2 * i + 1]) / 32768.f; s += x * x; }
+        return logf((float)(s / m) + 1e-6f);
+    }
     for (int64_t f = a; f < b; f++) { float x = 0.5f * (track_sample(tr, f, 0) + track_sample(tr, f, 1)); s += x * x; }
     return logf((float)(s / (double)(b - a)) + 1e-6f);
 }

@@ -217,11 +217,26 @@ static void client(void) {
     CHECK(load("Kick"),"LOAD: the host has it");
     if (side) { test_editor(); test_edits(); }
     test_cue();
-    if (side) {
-        CHECK(load("Kick") && WAIT(truth().bpm>0,10),"the edited track, loaded again");
-        run(.3); CHECK(host_has_edits(),"its edits were saved on the host");
-        g_ui.browser=0;
-    }
+    CHECK(load("Kick") && has_copy("Kick") && WAIT(truth().bpm>0,10),"the first track, loaded again"); g_ui.browser=0;
+    if (side) { run(.3); CHECK(host_has_edits(),"its edits were saved on the host"); }
+    /* This device's own track in that deck, then the same host again. */
+    if (!truth().playing) act(ACT_A_PLAY);
+    follows("PLAY before leaving");
+    link_change(3,1); run(.1);
+    char p[1200]; snprintf(p,sizeof p,"%s/../music/Tone.wav",g_music);
+    Track *own=track_load(p,g_eng.rate,g_cache,1); deck_load(copy(),own);
+    CHECK(WAIT(atomic_load(&own->decode_state)==1,10),"left the host, and loaded a track of its own");
+    link_change(3,1); CHECK(WAIT(link_connected() && link_remote_copy_state()==1,10),"back at the host"); run(1);
+    CHECK(copy()->track==own && !copy()->follow && !copy()->playing,"it is not taken for the host's track");
+    /* And on alone, from the middle of following. */
+    if (truth().playing) { act(ACT_A_PLAY); run(.3); }
+    CHECK(load("Other") && has_copy("Other"),"another copy"); g_ui.browser=0;
+    act(ACT_A_PLAY); follows("PLAY once more");
+    link_change(3,1); g_set.sharing=0; g_set.single=1; g_set.wifi_topology=0; g_set.role=0; map_single=1; run(.3);
+    CHECK(!g_eng.deck[0].follow && !g_eng.deck[1].follow && !copy()->playing,"alone: no deck follows a host any more");
+    deck_load(&g_eng.deck[0],track_load(p,g_eng.rate,g_cache,1)); (void)WAIT(atomic_load(&g_eng.deck[0].track->decode_state)==1,10);
+    level=0; act(ACT_A_PLAY); run(.5);
+    CHECK(g_eng.deck[0].playing && level>.01,"and its own deck is heard on the master (level %.3f)",level);
 }
 static void serve(void) {
     int what=atomic_exchange(&host->ask,0);

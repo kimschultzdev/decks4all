@@ -1478,7 +1478,7 @@ void deck_load(Deck *d, Track *t) {
     d->track = t;
     d->cues=bank; d->last_hot=-1; d->key_shift=d->reverse=d->slipping=d->manual_in=0; d->loop_start = d->loop_end = 0;
     g_stemmix[d->id].t = NULL; g_stemmix[d->id].epoch |= 0xFFFFFF; /* stems mix cache: next sync wraps and clears (a new track may reuse the old one's address) */
-    d->pos = 0; d->cue = 0; d->playing = 0; d->cue_preview = 0;
+    d->pos = 0; d->cue = 0; d->playing = 0; d->cue_preview = 0; d->follow = 0;
     memcpy(d->hotcue, hc, sizeof hc);
     d->loop_on = 0; d->ws_active = 0; d->pll = 1; d->declick = 0; d->play_wait = 0;
     if (g_eng.ag_trim_mode != TRIM_STAYS) { d->trim_db = g; d->trim_cur = g; }
@@ -1872,6 +1872,7 @@ void deck_follow(Deck *d, const Deck *host, double seconds, int exact) {
     double k = rate / host->track->rate, in = host->loop_start * k, len = (host->loop_end - host->loop_start) * k;
     int loop = host->loop_on && len > 0;
     double want = seconds * rate;
+    int there = want < end || atomic_load(&d->track->decode_state) == 1;   /* else: not decoded yet, wait for it */
     if (loop && want >= in + len) want -= len * floor((want - in) / len);
     want = fmin(fmax(want, 0), fmax(end - 1, 0));
 
@@ -1888,7 +1889,7 @@ void deck_follow(Deck *d, const Deck *host, double seconds, int exact) {
     double err = want - here;
     if (loop && d->pos > in - .06 * rate && d->pos < in + 2 * len) err -= len * round(err / len);   /* only one of them has wrapped yet */
     err /= rate;
-    if (!moves) {
+    if (!moves || !there) {
         d->playing = 0; d->pll = 1;
         if (exact && fabs(err) > .002) jump_to(d, want);
     } else if (starts) {

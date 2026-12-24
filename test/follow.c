@@ -97,6 +97,12 @@ int main(int argc,char **argv) {
     CHECK(!copy->playing && fabs(copy->pos/RATE-pos)<.02,"PAUSE");
     copy->jog=1; run(.3,.1);
     CHECK(fabs(copy->pos/RATE-pos)<.02,"this device's own stick does not move the copy"); copy->jog=0;
+    /* the copy is still being decoded and does not have that place yet */
+    int64_t all=atomic_load(&tr->frames_ready); double here=pos;
+    platter(0,0); pos=1; run(.3,.1); atomic_store(&tr->frames_ready,10*RATE); atomic_store(&tr->decode_state,0);
+    pos=100; platter(0,1); run(.3,.1);
+    CHECK(!copy->playing,"a place that is not decoded yet: silence, not another part of the track (plays %.1f s)",copy->pos/RATE);
+    atomic_store(&tr->frames_ready,all); atomic_store(&tr->decode_state,1); holds("now it is",.5); pos=here;
     platter(0,1); run(1,.1); deck_follow_stop(copy,1); from=copy->pos;
     { float out[4800*2]; engine_render(out,4800); }
     CHECK(copy->playing && !copy->follow && fabs(copy->pos-from-4800)<200,"let go while playing: it goes on at normal speed");

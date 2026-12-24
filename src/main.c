@@ -226,8 +226,9 @@ static void load_to(int k) {
 /* A one-deck client has a copy of the track it LOADed on the host, for its own
  * headphones. It follows the host's deck, whoever moves that. It never plays
  * when the host's deck holds another track. */
-static unsigned g_copy_serial;                  /* the LOAD the copy in the deck came from */
-static int cue_copy_current(void) { return g_copy_serial && g_copy_serial==link_remote_copy_serial() && link_remote_copy_state()==1; }
+static unsigned g_copy_serial, g_copy_track;    /* the LOAD it came from, and which Track it is */
+static int cue_copy_loaded(void) { const Track *t=g_eng.deck[assigned_deck_b()].track; return g_copy_serial && t && t->serial==g_copy_track; }
+static int cue_copy_current(void) { return cue_copy_loaded() && g_copy_serial==link_remote_copy_serial() && link_remote_copy_state()==1; }
 /* Edits made on the copy, until the host's state shows them. */
 static struct { unsigned serial; int grid; double bpm, first; unsigned cues; double hot[8]; int tries; double next; } g_edit;
 static void edit_pending(void) {
@@ -272,11 +273,11 @@ static void cue_copy_tick(void) {
              * GAIN here would change it there. */
             float trim=d->trim_db;
             deck_load(d,t); d->trim_db=trim;
-            g_copy_serial=link_remote_copy_serial();
+            g_copy_serial=link_remote_copy_serial(); g_copy_track=t->serial;
             ui_toast("CUE COPY: %s",remote_decks[side].track?remote_decks[side].track->title:path);
         }
     }
-    if (!g_copy_serial || !d->track) return;
+    if (!cue_copy_loaded()) return;
     double seconds; int exact;
     if (cue_copy_current()) {
         if (side) g_eng.pfl[1]=g_eng.pfl[0];     /* the host's cue button for this deck, as on the screen */
@@ -290,6 +291,10 @@ static void cue_copy_tick(void) {
     } else if (link_remote_copy_state()>=0 && (d->follow || d->playing)) deck_follow_stop(d,0);
 }
 static void service_remote_library_request(void) {
+    /* Not a client any more, or of the other deck: a deck that still followed
+     * a host would be silent on the master and deaf to its controls. */
+    for (int k=0;k<2;k++)
+        if (g_eng.deck[k].follow && !(remote_library_client() && layout_single_multiplayer() && k==assigned_deck_b())) deck_follow_stop(&g_eng.deck[k],0);
     if (g_set.sharing != 3) return;
     if (remote_library_client()) { cue_copy_tick(); return; }
     /* tab changes are now handled directly in receive_controls via

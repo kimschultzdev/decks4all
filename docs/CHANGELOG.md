@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+- **Bluetooth headphones on ArkOS-based firmware** (bluez-alsa, no
+  PulseAudio/PipeWire, such as dArkOS4Clone on the R36 Ultra): Settings >
+  AUDIO OUTPUTS offers BLUETOOTH for the master, the headphone cue or a deck
+  output (only where bluez-alsa is installed; not on macOS, Windows, ROCKNIX
+  or desktops with PulseAudio/PipeWire, which list Bluetooth devices
+  themselves). The app watches for the headphones connecting and leaving;
+  as the headphone cue only that output opens and closes, the master keeps
+  playing. It opens with 2048-frame blocks (the bluealsa plugin ran dry on
+  a 20 ms buffer), and the AUDIO OUTPUTS and CUE & HEADPHONES tabs show the whole delay, bluealsa's
+  plus the app's own buffering.
+- **Master / headphone sync** goes to +/- 400 ms (was 150), enough for
+  Bluetooth headphones. The headphone ring's learned safety depth is capped,
+  so a long master stall with a large delay no longer leaves the headphones
+  silent.
+- **Ports > decks4all Bluetooth Setup**: installs, updates or removes
+  bluez-alsa (three Debian 13 packages, bundled), an Options > Bluetooth
+  menu (switch on/off, search and pair, connect, disconnect, forget, reset
+  the adapter) and `bt-watchdog.service`, which re-plugs a USB dongle that
+  stopped answering and calls headphones back after they were switched off
+  and on. bluealsa's SBC runs at medium quality: at the default only 93 % of
+  the stream got through a Bluetooth 2.0 dongle, a gap every ~3 s.
+- **Unplugging and plugging back in an output:** the device is found again
+  under SDL's new number ("... (2)", "(3)"); a missing chosen output is
+  looked for every 2 s, so a quick replug without an SDL event comes back
+  too; unplugging the headphone device (TWO DEVICES) no longer gives the
+  master a dropout; on Linux a USB DAC that returns during a set is set to
+  100 % volume (on ArkOS it came back near silent, and ArkOS sets it only
+  outside games).
+
 ## 1.6.2
 
 Fixes for library sharing with a one-deck client, and one for every grid editor.

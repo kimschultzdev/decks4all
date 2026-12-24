@@ -1410,7 +1410,12 @@ static void release(int b) {
         if (remote_library_client() && !local_grid_preview) link_remote_command(
             SDL_GetTicks()-g_down_at[b]>=650 ? LINK_CMD_GRID_HOT_DELETE:LINK_CMD_GRID_HOT_SET,
             (float)g_editor_hot_slot[b]);
-        else if (!g_editor_hot_deleted[b]) editor_hotcue(g_editor_hot_slot[b]);
+        else if (!g_editor_hot_deleted[b]) {
+            /* held long enough, but no frame came in time to delete it */
+            int slot=g_editor_hot_slot[b];
+            if (SDL_GetTicks()-g_down_at[b]>=650 && g_ed.cues.mask>>slot&1) editor_hotcue_delete(slot);
+            else editor_hotcue(slot);
+        }
         g_editor_hot_pending[b] = g_editor_hot_deleted[b] = 0;
         g_editor_hot_slot[b] = -1;
         return;

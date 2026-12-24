@@ -145,6 +145,9 @@ static void test_editor(void) {
     CHECK(g_ed.cues.mask&1 && fabs(g_ed.cues.hot[0]-5)<.01,"START + a hot cue button sets it at the playhead (%.2f, is at 5.00)",g_ed.cues.hot[0]);
     editor_hot(0,.8);
     CHECK(!(g_ed.cues.mask&1),"holding that button deletes it");
+    int hb=hot_button(0); editor_hot(0,.1); int set=g_ed.cues.mask&1;
+    press(B_START); run(.03); press(hb); SDL_Delay(750); release(hb); run(.03); release(B_START); run(.03);
+    CHECK(set && !(g_ed.cues.mask&1),"also when no frame was drawn meanwhile");
     double bpm=g_ed.t->bpm, first=g_ed.t->first_beat, stood=editor_pos();
     for (int i=0;i<8;i++) { editor_hot(i,.1); editor_hot(i,.8); }
     CHECK(!g_ed.cues.mask,"so do the other seven");

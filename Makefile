@@ -216,6 +216,9 @@ checks: host tempo-test
 	sh test/cover_test.sh
 	sh test/sync_test.sh
 	sh test/remote_touch.sh
+	sh test/remote_copy.sh
+	sh test/follow.sh
+	sh test/client_deck.sh
 	sh test/fn_layer.sh
 	sh test/mixer_mode.sh
 	sh test/cache_long.sh

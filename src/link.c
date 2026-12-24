@@ -58,6 +58,7 @@ static int queued=-1;
 static double queued_at;
 static uint32_t sequence;                          /* of our last packet */
 static uint32_t queued_seq; static int queued_seen;   /* the first packet with it, and states since */
+static uint32_t edit_seq; static int edit_seen=-1;    /* the same for the last edit; -1 = not sent yet */
 static unsigned queued_revision,request_revision[2];
 static unsigned identity[3], loaded[3];
 static int requested_tab=-1;

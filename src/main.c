@@ -233,23 +233,25 @@ static int cue_copy_current(void) { return cue_copy_loaded() && g_copy_serial==l
 static struct { unsigned serial; int grid; double bpm, first; unsigned cues; double hot[8]; int tries; double next; } g_edit;
 static void edit_pending(void) {
     if (g_edit.serial!=g_copy_serial) { memset(&g_edit,0,sizeof g_edit); g_edit.serial=g_copy_serial; }
-    g_edit.tries=0; g_edit.next=0;
+    g_edit.tries=0; g_edit.next=0; link_remote_edit_new();
 }
 void client_edit_grid(double bpm,double downbeat) { edit_pending(); g_edit.grid=1; g_edit.bpm=bpm; g_edit.first=downbeat; }
 void client_edit_hotcue(int slot,double seconds) { edit_pending(); g_edit.cues|=1u<<slot; g_edit.hot[slot]=seconds; }
 static void send_edits(const Deck *host) {
     if (!g_edit.grid && !g_edit.cues) return;
-    if (g_edit.serial!=link_remote_copy_serial() || !link_remote_copy_state() || g_edit.tries>=6) {
+    double now=now_seconds();
+    if (g_edit.serial!=link_remote_copy_serial() || !link_remote_copy_state() || (g_edit.tries>=6 && now>=g_edit.next)) {
         g_edit.grid=g_edit.cues=0; ui_toast("NOT SAVED: THE HOST DID NOT TAKE THE EDIT"); return;
     }
     if (link_remote_copy_state()<0 || !host->track) return;                   /* it may be back in a moment */
     double bar=240/g_edit.bpm, off=g_edit.grid?host->track->first_beat-host->track->bar_phase*60/g_edit.bpm-g_edit.first:0;
-    if (g_edit.grid && fabs(host->track->bpm-g_edit.bpm)<.002 && fabs(off-bar*round(off/bar))<.002) g_edit.grid=0;
-    for (int i=0;i<8;i++) if (g_edit.cues>>i&1) {
+    /* An older state may look the same by chance: set, deleted, set again. */
+    int answered=link_remote_edit_answered();
+    if (answered && g_edit.grid && fabs(host->track->bpm-g_edit.bpm)<.002 && fabs(off-bar*round(off/bar))<.002) g_edit.grid=0;
+    for (int i=0;i<8;i++) if (answered && g_edit.cues>>i&1) {
         int set=host->cues.mask>>i&1;
         if (g_edit.hot[i]<0?!set:set && fabs(host->cues.hot[i]-g_edit.hot[i])<.002) g_edit.cues&=~(1u<<i);
     }
-    double now=now_seconds();
     if (now<g_edit.next) return;
     if (g_edit.grid) { link_remote_edit(LINK_CMD_EDIT_BPM,g_edit.bpm); link_remote_edit(LINK_CMD_EDIT_FIRST,g_edit.first); }
     for (int i=0;i<8;i++) if (g_edit.cues>>i&1) link_remote_edit(LINK_CMD_EDIT_HOT+i,g_edit.hot[i]);

@@ -593,6 +593,8 @@ int  link_remote_copy_state(void);
 const char *link_remote_copy_rel(void);
 unsigned link_remote_copy_track(void);
 void link_remote_edit(int command,double v);                    /* for that track */
+void link_remote_edit_new(void);                                /* the next one is new, not a repeat */
+int  link_remote_edit_answered(void);                           /* the host's state is from after it */
 double link_answer_late(double rtt);
 int  link_remote_sample(int side,double *seconds,double *late);   /* 1 = a new state, once */
 void remote_copy_start(int host);

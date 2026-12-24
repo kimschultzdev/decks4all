@@ -115,6 +115,14 @@ static void test_edits(void) {
     CHECK(g_ed.open && editor_local_preview_active(),"L2 on the loaded track opens the copy");
     if (!g_ed.open) return;
     run(.1); CHECK(fabs(g_ed.t->bpm-was.bpm)<.001,"it starts with the host's grid (%.3f BPM)",g_ed.t->bpm);
+    /* two edits of one hot cue while the host's answers are held up */
+    editor_seek(6); run(.05); editor_hotcue(4);
+    CHECK(WAIT(truth().cues.mask&16,3),"hot cue 5 is on the host"); run(.3);
+    host_does(HOST_PAUSE_SENDING); editor_hotcue_delete(4); run(.1); editor_hotcue(4); run(.1); host_does(HOST_SEND); run(1);
+    CHECK(truth().cues.mask&16 && g_ed.cues.mask&16,"deleted and set again before the host answers: it is set on both");
+    editor_hotcue_delete(4); (void)WAIT(!(truth().cues.mask&16),3); run(.3);
+    host_does(HOST_PAUSE_SENDING); editor_hotcue(4); run(.1); editor_hotcue_delete(4); run(.1); host_does(HOST_SEND); run(1);
+    CHECK(!(truth().cues.mask&16) && !(g_ed.cues.mask&16),"set and deleted again before the host answers: it is gone on both");
     editor_seek(5); run(.05); editor_hot(0,.1); editor_seek(7); run(.05); editor_hot(1,.1); editor_hot(0,.8);
     for (int i=0;i<5;i++) { tap(B_UP); tap(B_RIGHT); }
     edited_bpm=g_ed.t->bpm; edited_first=g_ed.t->first_beat;

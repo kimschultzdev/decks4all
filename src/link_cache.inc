@@ -83,7 +83,7 @@ static void reset_cache(void) {
         if(k<2) { served[k]=served_id[k]=0; lib_request_in[k]=-1; }
     }
     free(g_remote_lib); g_remote_lib=NULL;
-    g_remote_lib_n=folder=0; total=queued=-1;
+    g_remote_lib_n=folder=0; total=queued=edit_seen=-1;
     remote_tab=0; requested_tab=-1;
     client_lib_clear_all();
     if (mail) SDL_LockMutex(mail);
@@ -110,7 +110,12 @@ int link_remote_copy_state(void) {
 }
 const char *link_remote_copy_rel(void) { return copy_of.rel; }
 unsigned link_remote_copy_track(void) { return copy_of.track; }
+void link_remote_edit_new(void) { edit_seen=-1; }
+/* The host runs a packet's commands just after it answers it, so the first
+ * answer may still show its deck without the edit. */
+int link_remote_edit_answered(void) { return edit_seen>=2; }
 void link_remote_edit(int command,double v) {
+    if (edit_seen<0) { edit_seq=sequence+1; edit_seen=0; }
     link_remote_command(command | copy_of.deck<<8 | (copy_of.track&0x3fffff)<<9,(float)v);
 }
 void client_lib_navigate(int j, const char *path) {
@@ -338,6 +343,7 @@ static void accept_cache(CachePacket *p,double now,double at) {
         sample[k].pos=pos; sample[k].at=at; sample[k].fresh=1;
         sample[k].late=sequence-seq<64?link_answer_late(at-sent_at[seq%64]):9;
         if(fabs(prediction-pos)<.08) pos=.7*prediction+.3*pos;
+        if(k==(unsigned)copy_of.deck && edit_seen>=0 && (int32_t)(seq-edit_seq)>=0) edit_seen++;
         /* The host takes a LOAD when the first packet with it arrives. Still
          * playing in the state after that one: it has refused. */
         if(queued>=0 && k==((queued>>16)&1) && (int32_t)(seq-queued_seq)>=0 && queued_seen++ && (flags&1)) {

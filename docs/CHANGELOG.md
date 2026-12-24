@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.2
 
 Fixes for library sharing with a one-deck client, and one for every grid editor.
 

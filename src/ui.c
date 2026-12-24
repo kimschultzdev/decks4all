@@ -3565,7 +3565,7 @@ static void draw_settings(void) {
     case 9: help = "DVS decodes line-level timecode. Connect inputs, disable direct monitoring, then enable capture."; break;
     case 10: help = "Advanced settings affect DSP locks, master trim, crossfader behavior and diagnostics."; break;
     case 11: help = "Appearance controls the skin, colours, waveform, background and readable text sizing."; break;
-    case 12: help = "decks4all 1.6.1 · Kim Schultz · @kimschultz.jpg · kimschultz.com.br"; break;
+    case 12: help = "decks4all 1.6.2 · Kim Schultz · @kimschultz.jpg · kimschultz.com.br"; break;
     }
     text_fit(F_SEMI, 15, 20, help_y + 14, SCREEN_W - 40, TEXT, help);
     text(F_SEMI, 13, 20, help_y + 39, DIM, "A / RIGHT changes the selected row · B backs out and saves · L1 / R1 changes tab");

@@ -1,0 +1,275 @@
+/* decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
+ * SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE */
+/* The decoder: any supported file (MP3, FLAC, WAV/AIFF, M4A) -> stereo int16
+ * at the engine's output rate, behind decoder_open() / decoder_read(). */
+#define _GNU_SOURCE
+#include "od2.h"
+#include "../third_party/dr_mp3.h"
+#include "../third_party/dr_flac.h"
+#include "../third_party/dr_wav.h"
+#include "m4a.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+/* ---- decoder: any supported file -> stereo int16 at out_rate ----------- */
+
+enum { DEC_MP3 = 1, DEC_FLAC, DEC_WAV, DEC_M4A };
+
+struct Decoder {
+    int      type;
+    drmp3    mp3;
+    drflac  *flac;
+    drwav    wav;
+    M4aDec  *m4a;
+    int      ch, in_rate, out_rate;
+    int16_t  raw[4096 * 8];        /* native channels */
+    /* streaming cubic resampler (only when in_rate != out_rate) */
+    float    ib[8192 * 2];         /* stereo input window */
+    int64_t  ib_start;             /* absolute input frame of ib[0] */
+    int      ib_n;
+    int64_t  n_out;                /* next output frame; its input position is n_out * in_rate / out_rate,
+                                      computed exactly, so a seek lands on the same samples as reading from 0 */
+    int      eof;
+    uint64_t native;               /* frames read from the file */
+    drmp3_seek_point *seek;        /* MP3 seek table (built on the first seek or loaded) */
+    drmp3_uint32 nseek;
+    int64_t  length;               /* output frames, 0 = not asked yet, -1 unknown */
+};
+
+/* MP3 seek points: one per 1/4 s, so a seek decodes at most ~10 frames */
+#define MP3_SEEK_PER_SECOND 4
+
+static const char *ext_of(const char *p) {
+    const char *d = strrchr(p, '.');
+    return d ? d + 1 : "";
+}
+
+int is_audio_file(const char *name) {
+    if (name[0] == '.') return 0;                 /* hidden + macOS ._ sidecars */
+    const char *e = ext_of(name);
+    return !strcasecmp(e, "mp3") || !strcasecmp(e, "flac") || !strcasecmp(e, "wav") ||
+           !strcasecmp(e, "aif") || !strcasecmp(e, "aiff") || !strcasecmp(e, "m4a");
+}
+
+/* data != NULL: open from memory, else from the file at path */
+static Decoder *open_any(const char *path, const void *data, size_t size, int out_rate) {
+    Decoder *d = calloc(1, sizeof *d);
+    const char *e = ext_of(path);
+    if (!strcasecmp(e, "mp3")) {
+        if (!(data ? drmp3_init_memory(&d->mp3, data, size, NULL) : drmp3_init_file(&d->mp3, path, NULL))) goto fail;
+        d->type = DEC_MP3; d->ch = d->mp3.channels; d->in_rate = d->mp3.sampleRate;
+    } else if (!strcasecmp(e, "flac")) {
+        d->flac = data ? drflac_open_memory(data, size, NULL) : drflac_open_file(path, NULL);
+        if (!d->flac) goto fail;
+        d->type = DEC_FLAC; d->ch = d->flac->channels; d->in_rate = d->flac->sampleRate;
+    } else if (!strcasecmp(e, "m4a")) {
+        d->m4a = data ? m4a_open_mem(data, size) : NULL;
+        if (!d->m4a) d->m4a = m4a_open(path);       /* no fmemopen on this platform */
+        if (!d->m4a) goto fail;
+        d->type = DEC_M4A; d->ch = m4a_channels(d->m4a); d->in_rate = m4a_rate(d->m4a);
+    } else {
+        if (!(data ? drwav_init_memory(&d->wav, data, size, NULL) : drwav_init_file(&d->wav, path, NULL))) goto fail;
+        d->type = DEC_WAV; d->ch = d->wav.channels; d->in_rate = d->wav.sampleRate;
+    }
+    if (d->ch < 1 || d->ch > 8 || d->in_rate < 8000) { decoder_close(d); return NULL; }
+    d->out_rate = out_rate;
+    return d;
+fail:
+    free(d);
+    return NULL;
+}
+
+Decoder *decoder_open(const char *path, int out_rate) { return open_any(path, NULL, 0, out_rate); }
+Decoder *decoder_open_mem(const void *data, size_t size, const char *name, int out_rate) {
+    return data ? open_any(name, data, size, out_rate) : NULL;
+}
+
+/* native read -> stereo int16; returns frames */
+static int read_stereo(Decoder *d, int16_t *out, int max) {
+    if (max > 4096) max = 4096;
+    uint64_t n = 0;
+    switch (d->type) {
+    case DEC_MP3:  n = drmp3_read_pcm_frames_s16(&d->mp3, max, d->raw); break;
+    case DEC_FLAC: n = drflac_read_pcm_frames_s16(d->flac, max, d->raw); break;
+    case DEC_WAV:  n = drwav_read_pcm_frames_s16(&d->wav, max, d->raw); break;
+    case DEC_M4A:  n = (uint64_t)m4a_read(d->m4a, d->raw, max); break;
+    }
+    d->native += n;
+    for (uint64_t i = 0; i < n; i++) {
+        if (d->ch == 1) { out[2 * i] = out[2 * i + 1] = d->raw[i]; }
+        else { out[2 * i] = d->raw[i * d->ch]; out[2 * i + 1] = d->raw[i * d->ch + 1]; }
+    }
+    return (int)n;
+}
+
+int decoder_damaged(const Decoder *d) {
+    if (!d->native) return 1;                                   /* no audio at all */
+    uint64_t total = 0;
+    switch (d->type) {
+    case DEC_M4A:  return m4a_bad_frames(d->m4a) > 0;
+    case DEC_FLAC: total = d->flac->totalPCMFrameCount; break;
+    case DEC_WAV:  total = d->wav.totalPCMFrameCount; break;
+    default:       return 0;                                    /* MP3: no length to check against */
+    }
+    return total && d->native < total - total / 1000;          /* cut short */
+}
+
+static inline float cubic(float y0, float y1, float y2, float y3, float t) {
+    float a = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
+    float b = y0 - 2.5f * y1 + 2.f * y2 - 0.5f * y3;
+    float c = -0.5f * y0 + 0.5f * y2;
+    return ((a * t + b) * t + c) * t + y1;
+}
+
+int decoder_read(Decoder *d, int16_t *out, int max) {
+    if (d->in_rate == d->out_rate) return read_stereo(d, out, max);
+
+    int produced = 0;
+    while (produced < max) {
+        int64_t num = d->n_out * d->in_rate;           /* exact: input position = num / out_rate */
+        int64_t ip = num / d->out_rate;
+        /* need ip-1 .. ip+2 inside the window */
+        if (ip + 2 >= d->ib_start + d->ib_n) {
+            if (d->eof) {
+                if (ip >= d->ib_start + d->ib_n) break;   /* drained */
+            } else {
+                /* slide: keep from ip-1 onwards */
+                int64_t keep_from = ip - 1;
+                if (keep_from < d->ib_start) keep_from = d->ib_start;
+                int drop = (int)(keep_from - d->ib_start);
+                if (drop > 0) {
+                    memmove(d->ib, d->ib + drop * 2, (size_t)(d->ib_n - drop) * 2 * sizeof(float));
+                    d->ib_n -= drop; d->ib_start += drop;
+                }
+                int16_t tmp[4096 * 2];
+                int room = 8192 - d->ib_n; if (room > 4096) room = 4096;
+                int n = read_stereo(d, tmp, room);
+                if (n <= 0) { d->eof = 1; continue; }
+                for (int i = 0; i < n * 2; i++) d->ib[d->ib_n * 2 + i] = tmp[i];
+                d->ib_n += n;
+                continue;
+            }
+        }
+        float t = (float)(num - ip * d->out_rate) / (float)d->out_rate;
+        int b = (int)(ip - d->ib_start);
+        for (int ch = 0; ch < 2; ch++) {
+            float y0 = b - 1 >= 0 ? d->ib[(b - 1) * 2 + ch] : d->ib[b * 2 + ch];
+            float y1 = d->ib[b * 2 + ch];
+            float y2 = b + 1 < d->ib_n ? d->ib[(b + 1) * 2 + ch] : y1;
+            float y3 = b + 2 < d->ib_n ? d->ib[(b + 2) * 2 + ch] : y2;
+            float v = cubic(y0, y1, y2, y3, t);
+            if (v > 32767.f) v = 32767.f; if (v < -32768.f) v = -32768.f;
+            out[produced * 2 + ch] = (int16_t)lrintf(v);
+        }
+        produced++;
+        d->n_out++;
+    }
+    return produced;
+}
+
+/* native frame count, -1 unknown */
+static int64_t native_length(Decoder *d) {
+    switch (d->type) {
+    case DEC_MP3:  return (int64_t)drmp3_get_pcm_frame_count(&d->mp3);
+    case DEC_FLAC: return d->flac->totalPCMFrameCount ? (int64_t)d->flac->totalPCMFrameCount : -1;
+    case DEC_WAV:  return (int64_t)d->wav.totalPCMFrameCount;
+    case DEC_M4A:  return m4a_length(d->m4a);
+    }
+    return -1;
+}
+
+int64_t decoder_length(Decoder *d) {
+    if (d->length) return d->length;
+    int64_t n = native_length(d);
+    if (n < 0) return d->length = -1;
+    if (d->in_rate == d->out_rate) return d->length = n;
+    /* the resampler makes output frames while floor(k * in / out) < n */
+    return d->length = (n * d->out_rate + d->in_rate - 1) / d->in_rate;
+}
+
+static int mp3_seek_table(Decoder *d) {
+    if (d->seek) return 0;
+    int64_t n = (int64_t)drmp3_get_pcm_frame_count(&d->mp3);
+    drmp3_uint32 want = (drmp3_uint32)(n / (d->in_rate / MP3_SEEK_PER_SECOND) + 2);
+    drmp3_seek_point *p = malloc(sizeof *p * want);
+    if (!p) return -1;
+    if (!drmp3_calculate_seek_points(&d->mp3, &want, p) || !drmp3_bind_seek_table(&d->mp3, want, p)) { free(p); return -1; }
+    d->seek = p; d->nseek = want;
+    return 0;
+}
+
+static int native_seek(Decoder *d, int64_t f) {
+    switch (d->type) {
+    case DEC_MP3:
+        if (f > 0 && mp3_seek_table(d)) return -1;
+        return drmp3_seek_to_pcm_frame(&d->mp3, (drmp3_uint64)f) ? 0 : -1;
+    case DEC_FLAC: return drflac_seek_to_pcm_frame(d->flac, (drflac_uint64)f) ? 0 : -1;
+    case DEC_WAV:  return drwav_seek_to_pcm_frame(&d->wav, (drwav_uint64)f) ? 0 : -1;
+    case DEC_M4A:  return m4a_seek_frame(d->m4a, f);
+    }
+    return -1;
+}
+
+int decoder_seek(Decoder *d, int64_t out_frame) {
+    if (out_frame < 0) out_frame = 0;
+    d->eof = 0;
+    if (d->in_rate == d->out_rate) return native_seek(d, out_frame);
+    /* resampled: refill the input window from one frame before the position
+     * (the cubic needs ip-1 .. ip+2) */
+    int64_t ip = out_frame * d->in_rate / d->out_rate, from = ip > 0 ? ip - 1 : 0;
+    if (native_seek(d, from)) return -1;
+    d->ib_start = from; d->ib_n = 0; d->n_out = out_frame;
+    return 0;
+}
+
+DecoderCaps decoder_caps(const Decoder *d) {
+    DecoderCaps c = { 1, 0, 0 };
+    if (d->type == DEC_M4A) c.preroll_frames = m4a_preroll_frames(d->m4a);
+    if (d->type == DEC_MP3) c.preroll_frames = d->in_rate / MP3_SEEK_PER_SECOND;   /* worst case between seek points */
+    if (d->in_rate != d->out_rate) c.preroll_frames = (int)((int64_t)c.preroll_frames * d->out_rate / d->in_rate) + 2;
+    c.needs_lowres = c.preroll_frames > d->out_rate / 20 && d->type == DEC_M4A;      /* > 50 ms: HE-AAC */
+    return c;
+}
+
+#define SEEK_MAGIC "OD2S"
+int decoder_seek_table_save(Decoder *d, const char *file) {
+    if (d->type != DEC_MP3) return 0;
+    if (mp3_seek_table(d)) return -1;
+    char tmp[1200]; snprintf(tmp, sizeof tmp, "%s.tmp", file);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return -1;
+    uint32_t n = d->nseek;
+    int ok = fwrite(SEEK_MAGIC, 4, 1, f) == 1 && fwrite(&n, sizeof n, 1, f) == 1 &&
+             fwrite(d->seek, sizeof *d->seek, n, f) == n;
+    ok &= fclose(f) == 0;
+    if (!ok || rename(tmp, file)) { remove(tmp); return -1; }
+    return 0;
+}
+
+int decoder_seek_table_load(Decoder *d, const char *file) {
+    if (d->type != DEC_MP3) return 0;
+    FILE *f = fopen(file, "rb");
+    if (!f) return -1;
+    char m[4]; uint32_t n = 0; drmp3_seek_point *p = NULL;
+    int ok = fread(m, 4, 1, f) == 1 && !memcmp(m, SEEK_MAGIC, 4) && fread(&n, sizeof n, 1, f) == 1 &&
+             n > 0 && n < (1u << 24) && (p = malloc(sizeof *p * n)) && fread(p, sizeof *p, n, f) == n;
+    fclose(f);
+    if (!ok || !drmp3_bind_seek_table(&d->mp3, n, p)) { free(p); return -1; }
+    free(d->seek); d->seek = p; d->nseek = n;
+    return 0;
+}
+
+void decoder_close(Decoder *d) {
+    if (!d) return;
+    switch (d->type) {
+    case DEC_MP3:  drmp3_uninit(&d->mp3); break;
+    case DEC_FLAC: drflac_close(d->flac); break;
+    case DEC_WAV:  drwav_uninit(&d->wav); break;
+    case DEC_M4A:  m4a_close(d->m4a); break;
+    }
+    free(d->seek);
+    free(d);
+}

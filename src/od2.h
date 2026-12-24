@@ -444,6 +444,7 @@ typedef struct Engine {
     SDL_AudioDeviceID cue_dev;
     int     cue_float;
     char    dev_name[256], cue_name[256];      /* what is actually open ("" = default) */
+    int     dev_samples, cue_samples;          /* their block sizes as opened */
     /* grid editor preview: plays one track at its own speed with a click on
      * every grid beat (UI writes ed_*, the audio thread plays it) */
     Track  *ed_track;
@@ -460,6 +461,7 @@ typedef struct Engine {
 
 extern Engine g_eng;
 
+#define HP_SYNC_MAX_MS 400       /* master / headphone sync range: covers Bluetooth headphones */
 enum { OUT_STEREO, OUT_SPLIT, OUT_QUAD, OUT_TWO, OUT_DECK_QUAD, OUT_DECK_TWO, NOUTMODES };
 static inline int split_decks(int mode) { return mode==OUT_DECK_QUAD || mode==OUT_DECK_TWO; }
 extern const char *OUT_MODE_NAMES[NOUTMODES];
@@ -467,6 +469,9 @@ int     engine_open(int want_rate, int block, int offline);
 void    engine_set_sync(int ms);  /* TWO DEVICES: > 0 delays the master, < 0 the headphones */
 /* (re)open the output device(s) for the routing settings; keeps the rate */
 void    engine_routing_apply(const char *master_dev, const char *cue_dev);
+int     engine_cue_open(const char *cue_dev);   /* the headphone output alone (TWO DEVICES) */
+void    engine_cue_close(void);
+int     engine_bt_buffer_ms(void);           /* what decks4all buffers on the BLUETOOTH output, 0 none */
 const float *engine_cue_buffer(void);               /* cue mix of the last render */
 void    engine_arrange(float *dst, const float *m, const float *c, int frames, int ch);
 void    engine_close(void);
@@ -875,7 +880,7 @@ typedef struct {
     int sync_lock;                /* 0 AUTO (half/double), 1 LOCK (1:1 only) */
     int out_mode, master_mono, cue_mix, cue_level;      /* percent for mix / level */
     int hp_auto;                  /* headphones play the master while no deck cue is on */
-    int hp_sync;                  /* TWO DEVICES, ms: > 0 delays the master, < 0 the headphones */
+    int hp_sync;                  /* TWO DEVICES, ms: > 0 delays the master, < 0 the headphones (+-HP_SYNC_MAX_MS) */
     int cue_margin;               /* ms of spare headphone buffer (TWO DEVICES) */
     int bpm_range;                /* tempo analysis range: 0 AUTO, k = (50 + 10k) .. 2x that BPM */
     char out_dev[256], cue_dev[256];                    /* "" = system default */
@@ -1067,6 +1072,7 @@ const char *settings_name(int i);
 const char *settings_tab_name(int tab);
 int         settings_tab_count(void);
 int         settings_tab_of(int setting);
+int         client_cue_routed(void);   /* library client: the temporary cue copy plays on cue_dev, in stereo */
 int         settings_visible_count(void);
 int         settings_row_at(int row);
 void        settings_value(int i, char *buf, size_t n);

@@ -78,6 +78,7 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
   - per-deck headphone cue, and the headphones play the master while no cue is on (optional)
   - two devices: the headphones keep a short, constant delay (about 19 ms on the R36 Ultra with a USB DAC), and Master / headphone sync lines the two outputs up
   - devices can be plugged in and out while playing
+  - Bluetooth headphones on ArkOS-based firmware (bluez-alsa, no PulseAudio): a BLUETOOTH output for the headphone cue or the master, reopened when the headphones come back; Settings shows the whole delay, and the cue timing offset goes to +/- 400 ms to line it up
 - **Any screen size:** 720x720 is the reference, and other screens get the same layout fitted to them. Settings > Layout hides the hint lines, EQ bars or stem faders for more waveform room.
 - **Dual-screen desktop workspace:** use Settings > Layout > Double screen to choose twin decks or a deck with browser/grid editor. The dual-screen options keep the mixer placement configurable on either display.
 - **Light on the handheld:**
@@ -101,6 +102,14 @@ The [release archive](https://github.com/kimschultzdev/decks4all/releases) conta
 On EmuELEC-based firmware (the stock system of the R36 Ultra X, for one) the
 Ports menu lists launchers from their own folder: keep the `decks4all` folder
 in `roms/ports/` and put `decks4all.sh` in `roms/ports_scripts/`.
+
+Bluetooth headphones on ArkOS-based firmware (dArkOS4Clone on the R36 Ultra,
+with a Bluetooth USB dongle): start **Ports > decks4all Bluetooth Setup**
+once and pick Install. It installs bluez-alsa (bundled, no network needed on
+dArkOS4Clone), an **Options > Bluetooth** menu for pairing and an adapter
+watchdog, then restarts EmulationStation; in decks4all pick BLUETOOTH in
+Settings > AUDIO OUTPUTS. Run it again to update or uninstall. ROCKNIX and
+desktops list Bluetooth devices as ordinary outputs and need none of this.
 
 How to play: [`port/decks4all/CONTROLS.md`](port/decks4all/CONTROLS.md).
 

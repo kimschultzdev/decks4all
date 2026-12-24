@@ -14,6 +14,7 @@
  */
 #include "od2.h"
 #include "cuering.h"
+#include "btout.h"
 #include "../third_party/stb_truetype.h"
 #include "../third_party/stb_image.h"
 #include <math.h>
@@ -3248,6 +3249,32 @@ int audio_row_height(void) {
     int avail=(SCREEN_H-44-8-100-56)/audio_row_count();
     return avail<36?36:avail>50?50:avail;
 }
+/* BLUETOOTH chosen as an output: connected or not, and the whole delay */
+static void bt_status(char *b, size_t n) {
+    int d = bt_delay_ms();
+    if (d >= 0) d += engine_bt_buffer_ms();              /* the headphones' delay plus decks4all's buffering */
+    if (!bt_connected()) snprintf(b, n, "Bluetooth: no device connected -- pair it in ArkOS Options > Bluetooth");
+    else if (d >= 0) snprintf(b, n, "Bluetooth: connected  \xC2\xB7  delay about %d ms  \xC2\xB7  line it up with Master / cue timing offset", d);
+    else snprintf(b, n, "Bluetooth: connected");
+}
+/* One line on what is really open, for the AUDIO OUTPUTS and CUE &
+ * HEADPHONES tabs: Bluetooth, else the headphone output, else the master. */
+static int routing_status(char *b, size_t n, int *good) {
+    if (bt_polling()) { bt_status(b, n); *good = bt_connected(); return 1; }
+    if (g_eng.offline) return 0;
+    *good = g_eng.dev != 0;
+    if (!g_eng.dev) { snprintf(b, n, "No audio output open -- check the devices"); return 1; }
+    const char *m = g_eng.dev_name[0] ? g_eng.dev_name : "system default";
+    if (g_eng.out_mode != OUT_TWO) snprintf(b, n, "Now on: %s  \xC2\xB7  %d ch  \xC2\xB7  %d Hz", m, g_eng.out_channels, g_eng.rate);
+    else if (!g_eng.cue_dev) { *good = 0; snprintf(b, n, "Master on %s  \xC2\xB7  headphone output not open", m); }
+    else {
+        CueRingStats st; cuering_stats(&st);
+        snprintf(b, n, "Master on %s  \xC2\xB7  headphones on %s  \xC2\xB7  drift %+d ppm, %d dropout%s", m,
+                 g_eng.cue_name[0] ? g_eng.cue_name : "system default", st.ppm, st.underruns, st.underruns == 1 ? "" : "s");
+    }
+    return 1;
+}
+
 static void draw_audio(void) {
     char b[300];
     backdrop();
@@ -3314,7 +3341,10 @@ static void draw_audio(void) {
         for (int k = 0; k < n && k < 3; k++) { const char *nm = SDL_GetAudioDeviceName(k, 0); if (nm) { strncat(devs, k ? ", " : ": ", sizeof devs - strlen(devs) - 1); strncat(devs, nm, sizeof devs - strlen(devs) - 1); } }
         devs_at = SDL_GetTicks();
     }
-    text_fit(F_SEMI, 13, 20, y + 76, SCREEN_W - 40, FAINT, devs);
+    if (bt_polling()) {                                  /* BLUETOOTH chosen: its state instead of the list */
+        bt_status(b, sizeof b);
+        text_fit(F_SEMI, 13, 20, y + 76, SCREEN_W - 40, bt_connected() ? GOOD : LOOPC, b);
+    } else text_fit(F_SEMI, 13, 20, y + 76, SCREEN_W - 40, FAINT, devs);
     draw_hints(SCREEN_H - 44);
 }
 
@@ -3568,7 +3598,9 @@ static void draw_settings(void) {
     case 12: help = "decks4all 1.6.2 · Kim Schultz · @kimschultz.jpg · kimschultz.com.br"; break;
     }
     text_fit(F_SEMI, 15, 20, help_y + 14, SCREEN_W - 40, TEXT, help);
-    text(F_SEMI, 13, 20, help_y + 39, DIM, "A / RIGHT changes the selected row · B backs out and saves · L1 / R1 changes tab");
+    char st[300]; int good = 1, status = (g_ui.set_tab == 1 || g_ui.set_tab == 2) && routing_status(st, sizeof st, &good);
+    if (status) text_fit(F_SEMI, 13, 20, help_y + (help_h > 90 ? 64 : 39), SCREEN_W - 40, good ? GOOD : LOOPC, st);
+    if (!status || help_h > 90) text(F_SEMI, 13, 20, help_y + 39, DIM, "A / RIGHT changes the selected row · B backs out and saves · L1 / R1 changes tab");
     draw_hints(hint_y);
 }
 

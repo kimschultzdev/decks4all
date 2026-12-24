@@ -223,20 +223,38 @@ static void load_to(int k) {
     g_ui.browser = 0;
     ui_toast("DECK %c: %s", 'A' + k, e->title);
 }
+/* A one-deck client has a copy of the track it LOADed on the host, for its own
+ * headphones. It follows the host's deck, whoever moves that. It never plays
+ * when the host's deck holds another track. */
+static unsigned g_copy_serial;                  /* the LOAD the copy in the deck came from */
+static int cue_copy_current(void) { return g_copy_serial && g_copy_serial==link_remote_copy_serial() && link_remote_copy_state()==1; }
+static void cue_copy_tick(void) {
+    int side=assigned_deck_b(), dk=-1; Deck *d=&g_eng.deck[side];
+    char path[1200];
+    if (remote_copy_take(path,sizeof path,&dk) && dk==side) {
+        Track *t=track_load(path,g_eng.rate,g_cache,1);
+        if (t) {
+            /* This device's knobs are the host's: a deck_load() that sets the
+             * GAIN here would change it there. */
+            float trim=d->trim_db;
+            deck_load(d,t); d->trim_db=trim;
+            g_copy_serial=link_remote_copy_serial();
+            ui_toast("CUE COPY: %s",remote_decks[side].track?remote_decks[side].track->title:path);
+        }
+    }
+    if (!g_copy_serial || !d->track) return;
+    double seconds; int exact;
+    if (cue_copy_current()) {
+        if (side) g_eng.pfl[1]=g_eng.pfl[0];     /* the host's cue button for this deck, as on the screen */
+        if (link_remote_sample(side,&seconds,&exact)) deck_follow(d,&remote_decks[side],seconds,exact);
+    } else if (!link_connected()) {
+        /* Without a host only the two-device layout has PLAY for the copy. */
+        if (d->follow) deck_follow_stop(d,g_set.single==2);
+    } else if (link_remote_copy_state()>=0 && (d->follow || d->playing)) deck_follow_stop(d,0);
+}
 static void service_remote_library_request(void) {
     if (g_set.sharing != 3) return;
-    if (remote_library_client()) {
-        char path[1024]; int dk=-1;
-        if(remote_copy_take(path,sizeof path,&dk) && dk>=0 && dk<2) {
-            Track *t=track_load(path,g_eng.rate,g_cache,1);
-            if (t) {
-                deck_load(&g_eng.deck[dk],t);
-                g_pending_cue[dk]=1;
-                ui_toast("CUE COPY: %s",path);
-            }
-        }
-        return;
-    }
+    if (remote_library_client()) { cue_copy_tick(); return; }
     /* tab changes are now handled directly in receive_controls via
      * client_lib_tab, so link_take_tab_request is no longer polled here. */
     int ix=link_remote_library_take_request(); if (ix<0) return;
@@ -769,8 +787,10 @@ static void browser_press(int b) {
             link_remote_library_request(0,assigned_deck_b());
         else if ((b==B_Y || b==B_B || b==B_RIGHT || b==B_A) && g_ui.sel>=0 && g_ui.sel<n) {
             int deck = layout_double_multiplayer() ? (b==B_B||b==B_A?1:0) : assigned_deck_b();
+            int track = link_remote_library_entry(g_ui.sel)->kind==LIB_TRACK;
+            if (track && remote_decks[deck].playing) { ui_toast("Pause Deck %c to load",'A'+deck); return; }   /* the host refuses it */
             link_remote_library_request(g_ui.sel, deck);
-            ui_toast(link_remote_library_entry(g_ui.sel)->kind==LIB_TRACK?"LOADING ON HOST":"OPENING FOLDER");
+            ui_toast(track?"LOADING ON HOST":"OPENING FOLDER");
         }
         if (g_ui.sel<0) g_ui.sel=0; if (g_ui.sel>=n && n) g_ui.sel=n-1;
         return;
@@ -2048,7 +2068,7 @@ static void played_update(float dt) {
     for (int k = 0; k < 2; k++) {
         Deck *d = &g_eng.deck[k];
         if (d->track != seen[k]) { seen[k] = d->track; aired[k] = 0; marked[k] = 0; }
-        if (!d->track || marked[k] || !d->playing) continue;
+        if (!d->track || marked[k] || !d->playing || d->follow) continue;   /* (a client's copy is not on the master) */
         if (d->volume * d->volume * (k ? pb : pa) < 0.1f) continue;
         aired[k] += dt;
         if (aired[k] >= 30) {

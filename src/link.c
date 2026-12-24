@@ -55,6 +55,7 @@ int g_remote_lib_n;
 static int lib_request_in[2] = {-1,-1};
 static int request_deck, request_deck_in[2];
 static int queued=-1;
+static double queued_at;
 static unsigned queued_revision,request_revision[2];
 static unsigned identity[3], loaded[3];
 static int requested_tab=-1;
@@ -205,10 +206,7 @@ int link_remote_library_count(void) { return g_remote_lib_n; }
 const RemoteLibEntry *link_remote_library_entry(int i) { return i >= 0 && i < g_remote_lib_n ? &g_remote_lib[i] : NULL; }
 void link_remote_library_request(int i, int deck) {
     if (i >= 0 && i < g_remote_lib_n) {
-        queued=i | (deck ? 0x10000 : 0); queued_revision++;
-        if (remote_library_client() && link_connected() && g_remote_lib[i].kind==LIB_TRACK) {
-            remote_copy_request(&addr, role, i, folder, deck);
-        }
+        queued=i | (deck ? 0x10000 : 0); queued_revision++; queued_at=now_seconds();
     }
 }
 static int request_client_slot = -1;
@@ -544,7 +542,7 @@ static int SDLCALL network(void *unused) {
                    (ntohl(cp.type)==STATE && len!=sizeof(View)) ||
                    (ntohl(cp.type)==PEAKS && len!=NBANDS*ntohl(cp.count))) continue;
                 SDL_LockMutex(mail);
-                if(head-cache_tail<DEPTH) incoming[head++%DEPTH]=cp;
+                if(head-cache_tail<DEPTH) { arrived[head%DEPTH]=now_seconds(); incoming[head++%DEPTH]=cp; }
                 SDL_UnlockMutex(mail);
                 continue;
             }
@@ -907,6 +905,7 @@ void link_tick(double now) {
     if(sharing==3 && role) drain_cache(now);
     if (external || now<next_send) return;
     next_send=now+(peer?.025:.25);
+    sent_at[(sequence+1)%64]=now;
     Control out={{CONTROL_MAGIC,session,sharing,wireless,rate,0,role,id,peer,++sequence,0,echo,
         arrival,(uint32_t)lround(bpm*1000),(uint32_t)((phase-floor(phase))*1000000),playing,
         leader,track_serial},ms,{0}};

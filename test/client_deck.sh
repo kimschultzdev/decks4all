@@ -1,6 +1,6 @@
 #!/bin/sh
 # A library client next to its host: see test/client_deck.c.
-# Arguments: "LAYOUT DECK" ... (default: every layout with a one-deck client).
+# Arguments: "LAYOUT DECK [live]" ... (default: every layout with a one-deck client).
 set -eu
 mkdir -p build
 root=$(mktemp -d build/client-deck.XXXXXX)
@@ -16,7 +16,7 @@ mkdir -p music empty
 kick() { ffmpeg -loglevel error -f lavfi -i "aevalsrc='0.7*sin(2*PI*55*t)*exp(-14*mod(t,60/$1))':s=44100:d=60" "music/$2.wav"; }
 kick 120 Kick; kick 130 Other
 ffmpeg -loglevel error -f lavfi -i 'sine=frequency=440:duration=60' music/Tone.wav
-[ $# -gt 0 ] || set -- '2 1' '3 1' '3 0'
+[ $# -gt 0 ] || set -- '2 1' '3 1' '3 0' '2 1 live'
 failed=0
 for config in "$@"; do rm -rf host client; ./check $config || failed=1; done
 exit $failed

@@ -354,6 +354,10 @@ typedef struct Deck {
     float   declick;              /* short fade after a jump */
     double  cur_speed;            /* source frames per output frame, 0 when still */
 
+    /* a client's copy of the host's track, kept in its place by deck_follow() */
+    int     follow;
+    double  follow_err;           /* how far behind it is, averaged, seconds */
+
     FxSlot  fx[2];                /* 0 stick up, 1 stick down */
 
     /* 3-band EQ (isolator): knobs 0..1, 0.5 = 0 dB, 0 = kill, 1 = +6 dB */
@@ -487,6 +491,12 @@ void    deck_tempo_nudge(Deck *d, double delta);    /* user tempo change */
 void    deck_tempo_reset(Deck *d);
 void    deck_beat_jump(Deck *d, double beats);
 void    deck_seek_seconds(Deck *d, double s);
+/* A client's copy of the track on the host's deck: play it where the host is
+ * (`host` as in remote_decks, `seconds` its position now). Call it for every
+ * state that arrives; without any the copy plays on. exact = 0: the state was
+ * late, so do what it says but do not trust its position. */
+void    deck_follow(Deck *d, const Deck *host, double seconds, int exact);
+void    deck_follow_stop(Deck *d, int keep_playing);
 void    deck_hpf_toggle(Deck *d);
 void    deck_hotcue(Deck *d, int i);                /* empty: set it here; set: jump there and play */
 void    deck_hotcue_clear(Deck *d, int i);
@@ -572,6 +582,13 @@ enum { LINK_CMD_PLAY=1, LINK_CMD_CUE_DOWN, LINK_CMD_CUE_UP, LINK_CMD_JUMP,
 void remote_grid_open(const char *path);
 int editor_local_preview_active(void);
 void remote_grid_button(int encoded);
+/* The last track LOADed from here, and whether the host's deck holds it: 1, 0,
+ * or -1 when that is not known (no link, or nothing received yet). */
+unsigned link_remote_copy_serial(void);
+int  link_remote_copy_state(void);
+const char *link_remote_copy_rel(void);
+int  link_answer_exact(double rtt);
+int  link_remote_sample(int side,double *seconds,int *exact);   /* 1 = a new state, once */
 void remote_copy_start(int host);
 void remote_copy_stop(void);
 void remote_copy_set_cache(const char *cache);

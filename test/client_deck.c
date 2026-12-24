@@ -30,30 +30,37 @@ static int side, failures;            /* the deck this client plays */
 #define CHECK(ok,...) do { int pass_=!!(ok); fprintf(stderr,"%s ",pass_?"  ok  ":"  FAIL"); \
     fprintf(stderr,__VA_ARGS__); fputc('\n',stderr); if (!pass_) failures++; } while (0)
 
-/* Audio as a sound card would ask for it: by the wall clock, 10 ms at a time. */
-static double audio_t0, level; static long blocks; static int silent;
-static double heard(void) { return audio_t0+blocks*480./48000; }
+/* Audio as a sound card would ask for it: by the wall clock, 10 ms at a time.
+ * Or, `live`, from SDL's own audio thread with its dummy driver: that one has
+ * the app's real locking and block size, but a clock that is not exact. */
+static double audio_t0, level; static long blocks; static int silent, live;
+static double heard(void) { return live?now_seconds():audio_t0+blocks*480./48000; }
+static double place(int k) { return g_eng.deck[k].track?(live?deck_display_pos(k,now_seconds()):g_eng.deck[k].pos)/g_eng.deck[k].track->rate:0; }
+static void loudness(const float *out,int n) {
+    double sum=0; for (int i=0;i<n*2;i++) sum+=fabs(out[i]);
+    level=.9*level+.1*sum/(n*2);
+}
+static void audio(void) {
+    if (live) { loudness(engine_cue_buffer(),480); return; }
+    while (heard()<now_seconds()) { float out[480*2]; engine_render(out,480); blocks++; loudness(out,480); }
+}
 static void pump(void) {
     static double last; static Track *was[2]; static int loads[2];
     double now=now_seconds();
     if (!audio_t0) audio_t0=last=now;
+    audio();
     continuous((float)fmin(.1,now-last)); last=now;
     if (!silent) link_tick(now);
     service_remote_library_request();
     apply_pending_cues();
     editor_poll();
-    while (heard()<now_seconds()) {
-        float out[480*2]; double sum=0;
-        engine_render(out,480); blocks++;
-        for (int i=0;i<480*2;i++) sum+=fabs(out[i]);
-        level=.9*level+.1*sum/(480*2);
-    }
+    audio();
     if (!g_touch) {
         atomic_fetch_add(&host->seq,1);
         for (int k=0;k<2;k++) {
             Deck *d=&g_eng.deck[k]; Truth *t=&host->deck[k]; Track *tr=d->track;
             if (tr!=was[k]) { was[k]=tr; loads[k]++; }
-            *t=(Truth){.pos=deck_seconds(d),.at=heard(),.speed=d->cur_speed,.playing=d->playing,.loads=loads[k],
+            *t=(Truth){.pos=place(k),.at=heard(),.speed=d->cur_speed,.playing=d->playing,.loads=loads[k],
                 .loop=d->loop_on && tr?(d->loop_end-d->loop_start)/tr->rate:0,.trim=d->trim_db,.cues=d->cues};
             if (tr) { t->bpm=tr->bpm; t->first=tr->first_beat; snprintf(t->title,sizeof t->title,"%s",tr->title); }
         }
@@ -114,10 +121,69 @@ static void test_editor(void) {
     CHECK(!g_ed.open && !editor_local_preview_active(),"B closes the editor");
 }
 
+static int order(const void *a,const void *b) { double x=*(double *)a,y=*(double *)b; return (x>y)-(x<y); }
+/* Do the headphones play what the host plays? After half a second to settle,
+ * the median over one second: one stall of this machine is not an error. */
+static void follows(const char *what) {
+    static double e[2000]; int n=0, stopped=0; Truth t=truth();
+    run(.5);
+    for (double end=now_seconds()+1;now_seconds()<end && n<2000;) {
+        pump(); t=truth();
+        if (copy()->playing!=t.playing) { stopped++; continue; }
+        double d=place(side)-t.pos-(t.playing?(heard()-t.at)*t.speed:0);
+        if (t.loop) d-=t.loop*round(d/t.loop);
+        e[n++]=fabs(d);
+    }
+    qsort(e,n,sizeof *e,order);
+    double m=n?e[n/2]:99;
+    CHECK(m<.04 && stopped<=n/10,"%s: the copy is %.0f ms off the host's %.2f s, %s",what,m*1000,t.pos,stopped>n/10?"but one of them stands still":t.playing?"both play":"both wait");
+}
+static void act(int a) { mapping_action(a,1); run(.03); mapping_action(a,0); }
+static int has_copy(const char *title) {
+    static unsigned last; int ok=WAIT(!strcmp(truth().title,title) && link_remote_copy_serial()!=last && cue_copy_current() && atomic_load(&copy()->track->decode_state)==1,15);
+    last=link_remote_copy_serial(); return ok;
+}
+static void test_cue(void) {
+    CHECK(has_copy("Kick"),"the client gets a copy");
+    if (!copy()->track) return;
+    run(.3); CHECK(!truth().playing && !copy()->playing,"it waits, as the host's deck does");
+    act(ACT_A_PFL); CHECK(WAIT(g_eng.pfl[side],2),"the CUE button turns the headphones on");
+    act(ACT_A_PLAY); follows("PLAY");
+    double loud=level; CHECK(loud>.001,"it is heard (level %.3f)",loud);
+    int bass=side*5+3, others=!side*5+3;               /* channels as on the host: gain, high, mid, low, volume */
+    mixer_set(others,0); run(.6); double same=level; mixer_set(others,.5f);
+    mixer_set(bass,0); run(.6); double cut=level; mixer_set(bass,.5f);
+    CHECK(same>loud*.5 && cut<loud*.3,"this deck's EQ works on it, the other deck's does not (level %.3f, %.3f)",cut,same);
+    act(ACT_A_JUMP_FWD); follows("beat jump");
+    act(ACT_A_JUMP_BACK); act(ACT_A_JUMP_BACK); follows("two jumps back");
+    link_remote_command(LINK_CMD_TEMPO,.05f); follows("tempo +5 %");
+    act(ACT_A_LOOP); follows("loop"); act(ACT_A_LOOP_HALF); act(ACT_A_LOOP_HALF); follows("a shorter loop");
+    act(ACT_A_LOOP); follows("loop off");
+    int loads=truth().loads; Track *was=copy()->track;
+    g_ui.browser=1; g_ui.sel=row("Other"); tap(B_A); follows("LOAD while it plays");
+    CHECK(truth().loads==loads && copy()->track==was,"the host refuses it, and the client keeps its copy");
+    g_ui.browser=0; act(ACT_A_PLAY); follows("PAUSE");
+    mixer_set(!side*5,.75f); CHECK(WAIT(fabs(host->deck[!side].trim-6)<.1,3),"the other deck's GAIN is at +6 dB");
+    CHECK(load("Other") && has_copy("Other"),"the next track, and its copy"); g_ui.browser=0;
+    run(.5); CHECK(fabs(host->deck[!side].trim-6)<.1,"that GAIN is still there on the host (%+.1f dB)",host->deck[!side].trim);
+    act(ACT_A_PLAY); follows("PLAY that");
+    host_does(HOST_PAUSE_SENDING); run(.7);
+    CHECK(copy()->playing,"0.7 s without WiFi: the headphones play on");
+    host_does(HOST_SEND); follows("WiFi is back");
+    host_does(HOST_PAUSE_SENDING); (void)WAIT(!link_connected(),5); run(.1);
+    CHECK(copy()->playing==(g_set.single==2),"the host is gone: %s",g_set.single==2?"the copy plays on":"the copy stops");
+    if (g_set.single==2) { act(ACT_A_PLAY); CHECK(!copy()->playing,"and PLAY works on it"); }
+    host_does(HOST_SEND); CHECK(WAIT(link_connected(),5),"it is back"); follows("reconnected");
+    act(ACT_A_PLAY); run(.3);
+    host_does(HOST_LOAD_TONE); run(.5); act(ACT_A_PLAY); run(1);
+    CHECK(truth().playing && !copy()->playing,"the host's DJ loads another track: the old copy is not heard");
+    act(ACT_A_PLAY); run(.3);
+}
 static void client(void) {
     CHECK(WAIT(link_connected() && link_remote_library_count()>=3,10),"connected, the library is here");
     CHECK(load("Kick"),"LOAD: the host has it");
     if (side) test_editor();
+    test_cue();
 }
 static void serve(void) {
     int what=atomic_exchange(&host->ask,0);
@@ -128,17 +194,18 @@ static void serve(void) {
     if (what) atomic_fetch_add(&host->done,1);
 }
 int main(int argc,char **argv) {
-    if (argc!=3) return 2;
+    if (argc<3) return 2;
+    live=argc>3; if (live) setenv("SDL_AUDIODRIVER","dummy",1);
     int layout=atoi(argv[1]); side=atoi(argv[2]);
     host=mmap(NULL,sizeof *host,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANON,-1,0);
     pid_t pid=fork();
     if (pid<0 || host==MAP_FAILED) return 2;
     alarm(150);
-    SDL_Init(0);
+    SDL_Init(live?SDL_INIT_AUDIO:0);
     g_desktop=1; g_touch=pid==0;
     setenv("OD2_DATA",g_touch?"client":"host",1);
     screen_pick(844,390); setup_paths(g_touch?"empty":"./music");
-    engine_open(48000,480,1); load_settings();
+    engine_open(48000,live?1024:480,!live); load_settings();
     g_ui.zoom=6; g_set.single=layout;
     if (layout==2) { g_set.sharing=3; g_set.wifi_topology=0; g_set.role=g_touch?side:0; }
     else g_set.wifi_topology=g_touch?side+2:1;
@@ -150,7 +217,7 @@ int main(int argc,char **argv) {
     int status=0;
     if (!pid) {
         client();
-        fprintf(stderr,"client_deck: layout %d, deck %c: %s\n",layout,'A'+side,failures?"FAILED":"ok");
+        fprintf(stderr,"client_deck: layout %d, deck %c%s: %s\n",layout,'A'+side,live?", live audio":"",failures?"FAILED":"ok");
     } else while (waitpid(pid,&status,WNOHANG)==0) { serve(); pump(); }
     link_stop(); library_close(); engine_close();
     return pid?status!=0:failures!=0;

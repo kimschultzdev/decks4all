@@ -11,6 +11,7 @@ UiState g_ui;
 unsigned library_revision=1;
 double now_seconds(void) { return SDL_GetTicks()*.001; }
 double deck_length(const Deck *d) { return 60; }
+double deck_display_pos(int k,double now) { (void)now; return g_eng.deck[k].pos; }
 Library g_lib;
 int g_desktop, g_touch;
 Settings g_set;

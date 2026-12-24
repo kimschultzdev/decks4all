@@ -55,6 +55,10 @@ int g_remote_lib_n;
 static int lib_request_in[2] = {-1,-1};
 static int request_deck, request_deck_in[2];
 static int queued=-1;
+static double queued_at;
+static uint32_t sequence;                          /* of our last packet */
+static uint32_t queued_seq; static int queued_seen;   /* the first packet with it, and states since */
+static uint32_t edit_seq; static int edit_seen=-1;    /* the same for the last edit; -1 = not sent yet */
 static unsigned queued_revision,request_revision[2];
 static unsigned identity[3], loaded[3];
 static int requested_tab=-1;
@@ -153,6 +157,19 @@ static void receive_controls(const uint32_t *packet,int k) {
                 deck_seek_seconds(d,fmin(v,fmax(0,deck_length(d)-1.0/d->track->rate)));
             continue;
         }
+        if ((cmd&255)>=LINK_CMD_EDIT_BPM && (cmd&255)<LINK_CMD_EDIT_HOT+8) {
+            /* The two halves of a grid belong together only when they come from
+             * the same client for the same track, one after the other. */
+            static struct { uint32_t track; float bpm; } half[2];
+            uint32_t track=cmd>>9; int what=cmd&255, side=d==&g_eng.deck[1];
+            float bpm=half[k].track==track?half[k].bpm:0;
+            half[k].bpm=0;
+            if (!d->track || track!=(identity[side]&0x3fffff)) continue;
+            if (what==LINK_CMD_EDIT_BPM) { half[k].track=track; half[k].bpm=v; }
+            else if (what==LINK_CMD_EDIT_FIRST) { if (bpm>=40 && bpm<=300 && v>=0 && v<=240/bpm+.001f) editor_client_grid(d,bpm,v); }
+            else if (v<3000 && v<=deck_length(d)) editor_client_hotcue(d,what-LINK_CMD_EDIT_HOT,v);
+            continue;
+        }
         switch(cmd) {
         case LINK_CMD_TAB:
             if (v>=0 && v<5 && (int)v==v) client_lib_tab(k,(int)v);
@@ -205,10 +222,8 @@ int link_remote_library_count(void) { return g_remote_lib_n; }
 const RemoteLibEntry *link_remote_library_entry(int i) { return i >= 0 && i < g_remote_lib_n ? &g_remote_lib[i] : NULL; }
 void link_remote_library_request(int i, int deck) {
     if (i >= 0 && i < g_remote_lib_n) {
-        queued=i | (deck ? 0x10000 : 0); queued_revision++;
-        if (remote_library_client() && link_connected() && g_remote_lib[i].kind==LIB_TRACK) {
-            remote_copy_request(&addr, role, i, folder, deck);
-        }
+        queued=i | (deck ? 0x10000 : 0); queued_revision++; queued_at=now_seconds();
+        queued_seq=sequence+1; queued_seen=0;
     }
 }
 static int request_client_slot = -1;
@@ -285,7 +300,7 @@ static void collect_art(unsigned source,unsigned serial) {
     SDL_UnlockMutex(mail);
 }
 static unsigned destination;
-static uint32_t id, peer, sequence, received, echo, arrival, generation, leader;
+static uint32_t id, peer, received, echo, arrival, generation, leader;
 static uint32_t version[PARAMS], cached[PARAMS];
 static double next_send,last_seen,delay,first_seen;
 static atomic_int linked;
@@ -438,12 +453,17 @@ int link_decode_beat(const unsigned char *p,int n,int player,double *bpm) {
 
 #include "link_cache.inc"
 
-const char *link_remote_copy_path(int slot,int index,unsigned revision) {
-    int j=three_instance() ? slot-1 : slot;
-    if (j<0 || j>1 || index<0 || index>=client_lib_count(j)) return NULL;
-    if (revision && revision!=client_lib_revision(j)) return NULL;
+/* Called by the copy server's thread; client_lib_navigate() may replace the
+ * rows at the same time, so the path is copied out under the lock. */
+int link_remote_copy_path(int slot,int index,unsigned revision,char *out,size_t n) {
+    int j=three_instance() ? slot-1 : slot, ok=0;
+    SDL_LockMutex(mail);
     const RemoteLibEntry *e=client_lib_entry(j,index);
-    return e && e->kind==LIB_TRACK ? client_lib_path(j,index) : NULL;
+    if (e && e->kind==LIB_TRACK && (!revision || revision==client_lib_revision(j))) {
+        snprintf(out,n,"%s",client_lib_path(j,index)); ok=1;
+    }
+    SDL_UnlockMutex(mail);
+    return ok;
 }
 
 static int SDLCALL network(void *unused) {
@@ -539,7 +559,7 @@ static int SDLCALL network(void *unused) {
                    (ntohl(cp.type)==STATE && len!=sizeof(View)) ||
                    (ntohl(cp.type)==PEAKS && len!=NBANDS*ntohl(cp.count))) continue;
                 SDL_LockMutex(mail);
-                if(head-cache_tail<DEPTH) incoming[head++%DEPTH]=cp;
+                if(head-cache_tail<DEPTH) { arrived[head%DEPTH]=now_seconds(); incoming[head++%DEPTH]=cp; }
                 SDL_UnlockMutex(mail);
                 continue;
             }
@@ -704,8 +724,6 @@ static void start(uint32_t ip) {
     /* Library sharing keeps the host authoritative for master audio. A client
      * may request a temporary local copy for cue/editor preview. */
     wireless=0;
-    remote_copy_set_cache(g_lib.cache);
-    remote_copy_start(sharing==3 && !role);
 #ifdef _WIN32
     WSADATA data;
     if (WSAStartup(MAKEWORD(2,2),&data)) return;
@@ -740,8 +758,10 @@ static void start(uint32_t ip) {
     reset_mix();
     mail=SDL_CreateMutex();
     if (!mail || !(worker=SDL_CreateThread(network,"Decks LAN",NULL))) {
-        link_stop(); ui_toast("WiFi thread unavailable");
+        link_stop(); ui_toast("WiFi thread unavailable"); return;
     }
+    remote_copy_set_cache(g_lib.cache);
+    if (sharing==3) remote_copy_start(!role);
 }
 
 static void set_leader(unsigned stamp) {
@@ -902,6 +922,7 @@ void link_tick(double now) {
     if(sharing==3 && role) drain_cache(now);
     if (external || now<next_send) return;
     next_send=now+(peer?.025:.25);
+    sent_at[(sequence+1)%64]=now;
     Control out={{CONTROL_MAGIC,session,sharing,wireless,rate,0,role,id,peer,++sequence,0,echo,
         arrival,(uint32_t)lround(bpm*1000),(uint32_t)((phase-floor(phase))*1000000),playing,
         leader,track_serial},ms,{0}};

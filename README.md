@@ -1,6 +1,6 @@
-# decks4all 1.6.1
+# decks4all 1.6.2
 
-Use 1.6.1 on the host and controllers for client headphone cue and local
+Use 1.6.2 on the host and controllers for client headphone cue and local
 grid preview in library sharing.
 remote waveform seeking and jog controls. See the [multiplayer setup](platform/ios/README.md#connect-to-a-mac-host).
 
@@ -86,7 +86,7 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
   - streaming decode, so playback starts right away
 
 ## Get it running
-The [release archive](https://github.com/kimschultzdev/decks4all/releases) contains published versions. For a local 1.6.1 build, use the matching files in the release folder.
+The [release archive](https://github.com/kimschultzdev/decks4all/releases) contains published versions. For a local 1.6.2 build, use the matching files in the release folder.
 
 | Platform | Package | How to start |
 |---|---|---|

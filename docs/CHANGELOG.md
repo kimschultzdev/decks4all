@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.6.2
+
+Fixes for library sharing with a one-deck client, and one for every grid editor.
+
+- **The client's headphone cue follows the host's deck.** It repeated only PLAY
+  and CUE, so a beat jump, loop or tempo change left it seconds off, and with a
+  double-deck host it never played. It plays on through short WiFi dropouts.
+- Loading a track on a client no longer resets the GAIN of a deck on the host.
+- The cue of Deck B uses Deck B's EQ and GAIN, not those of Deck A.
+- LOAD on a deck that is playing no longer stops the client's cue. The host
+  refuses that LOAD.
+- **The client's grid editor works on its own playhead.** Hot cues and beat 1
+  landed at 0:00, jumps moved only once, the preview was silent, and holding a
+  hot cue did not delete it.
+- **Grid and hot cue edits made on a client are saved on the host.** They were
+  lost. This needs the new version on both; with an older host the client says
+  that the edit was not saved.
+- L2 on a track that is not the loaded one opens that track, not the loaded one.
+- **Deleting hot cues 1 to 4 in the grid editor no longer moves the grid.** In
+  single-deck layouts, holding START + D-pad also nudged beat 1 or the tempo.
+- A track copy that fails is tried again. It blocked every later one until the
+  next connection. A connection that stalls can no longer freeze the app when
+  WiFi sync stops or on quit.
+- Windows: a track copy replaces one of the same name from an earlier session.
+- `make checks` runs again (`sync_test.sh` did not compile), and has new tests
+  for all of the above.
+
 ## 1.6.1
 
 - Fixed the Deck B client grid editor in single-deck library sharing. The client now opens the temporary local track copy instead of forwarding the editor to the host.

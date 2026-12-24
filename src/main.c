@@ -223,20 +223,82 @@ static void load_to(int k) {
     g_ui.browser = 0;
     ui_toast("DECK %c: %s", 'A' + k, e->title);
 }
-static void service_remote_library_request(void) {
-    if (g_set.sharing != 3) return;
-    if (remote_library_client()) {
-        char path[1024]; int dk=-1;
-        if(remote_copy_take(path,sizeof path,&dk) && dk>=0 && dk<2) {
-            Track *t=track_load(path,g_eng.rate,g_cache,1);
-            if (t) {
-                deck_load(&g_eng.deck[dk],t);
-                g_pending_cue[dk]=1;
-                ui_toast("CUE COPY: %s",path);
-            }
-        }
-        return;
+/* A one-deck client has a copy of the track it LOADed on the host, for its own
+ * headphones. It follows the host's deck, whoever moves that. It never plays
+ * when the host's deck holds another track. */
+static unsigned g_copy_serial, g_copy_track;    /* the LOAD it came from, and which Track it is */
+static int cue_copy_loaded(void) { const Track *t=g_eng.deck[assigned_deck_b()].track; return g_copy_serial && t && t->serial==g_copy_track; }
+static int cue_copy_current(void) { return cue_copy_loaded() && g_copy_serial==link_remote_copy_serial() && link_remote_copy_state()==1; }
+/* Edits made on the copy, until the host's state shows them. */
+static struct { unsigned serial; int grid; double bpm, first; unsigned cues; double hot[8]; int tries; double next; } g_edit;
+static void edit_pending(void) {
+    if (g_edit.serial!=g_copy_serial) { memset(&g_edit,0,sizeof g_edit); g_edit.serial=g_copy_serial; }
+    g_edit.tries=0; g_edit.next=0; link_remote_edit_new();
+}
+void client_edit_grid(double bpm,double downbeat) { edit_pending(); g_edit.grid=1; g_edit.bpm=bpm; g_edit.first=downbeat; }
+void client_edit_hotcue(int slot,double seconds) { edit_pending(); g_edit.cues|=1u<<slot; g_edit.hot[slot]=seconds; }
+static void send_edits(const Deck *host) {
+    if (!g_edit.grid && !g_edit.cues) return;
+    double now=now_seconds();
+    if (g_edit.serial!=link_remote_copy_serial() || !link_remote_copy_state() || (g_edit.tries>=6 && now>=g_edit.next)) {
+        g_edit.grid=g_edit.cues=0; ui_toast("NOT SAVED: THE HOST DID NOT TAKE THE EDIT"); return;
     }
+    if (link_remote_copy_state()<0 || !host->track) return;                   /* it may be back in a moment */
+    double bar=240/g_edit.bpm, off=g_edit.grid?host->track->first_beat-host->track->bar_phase*60/g_edit.bpm-g_edit.first:0;
+    /* An older state may look the same by chance: set, deleted, set again. */
+    int answered=link_remote_edit_answered();
+    if (answered && g_edit.grid && fabs(host->track->bpm-g_edit.bpm)<.002 && fabs(off-bar*round(off/bar))<.002) g_edit.grid=0;
+    for (int i=0;i<8;i++) if (answered && g_edit.cues>>i&1) {
+        int set=host->cues.mask>>i&1;
+        if (g_edit.hot[i]<0?!set:set && fabs(host->cues.hot[i]-g_edit.hot[i])<.002) g_edit.cues&=~(1u<<i);
+    }
+    if (now<g_edit.next) return;
+    if (g_edit.grid) { link_remote_edit(LINK_CMD_EDIT_BPM,g_edit.bpm); link_remote_edit(LINK_CMD_EDIT_FIRST,g_edit.first); }
+    for (int i=0;i<8;i++) if (g_edit.cues>>i&1) link_remote_edit(LINK_CMD_EDIT_HOT+i,g_edit.hot[i]);
+    g_edit.tries++; g_edit.next=now+.5;
+}
+/* The host's grid and hot cues, until this device has edits of its own. */
+static void copy_takes_marks(Deck *d,const Deck *host) {
+    Track *t=d->track; const Track *h=host->track;
+    if (!g_edit.cues) { d->cues.mask=host->cues.mask; memcpy(d->cues.hot,host->cues.hot,sizeof d->cues.hot); if (local_grid_preview) g_ed.cues=d->cues; }
+    if (g_edit.grid || (local_grid_preview && g_ed.user_grid) || !atomic_load(&t->analysed) || h->bpm<=0) return;
+    if (t->bpm!=h->bpm || t->first_beat!=h->first_beat || t->bar_phase!=h->bar_phase) editor_set_grid(t,h->bpm,h->first_beat,h->bar_phase);
+}
+static void cue_copy_tick(void) {
+    int side=assigned_deck_b(), dk=-1; Deck *d=&g_eng.deck[side];
+    send_edits(&remote_decks[side]);
+    char path[1200];
+    if (remote_copy_take(path,sizeof path,&dk) && dk==side) {
+        Track *t=track_load(path,g_eng.rate,g_cache,1);
+        if (t) {
+            /* This device's knobs are the host's: a deck_load() that sets the
+             * GAIN here would change it there. */
+            float trim=d->trim_db;
+            deck_load(d,t); d->trim_db=trim;
+            g_copy_serial=link_remote_copy_serial(); g_copy_track=t->serial;
+            ui_toast("CUE COPY: %s",remote_decks[side].track?remote_decks[side].track->title:path);
+        }
+    }
+    if (!cue_copy_loaded()) return;
+    double seconds, late;
+    if (cue_copy_current()) {
+        if (side) g_eng.pfl[1]=g_eng.pfl[0];     /* the host's cue button for this deck, as on the screen */
+        if (link_remote_sample(side,&seconds,&late)) {
+            deck_follow(d,&remote_decks[side],seconds,late);
+            copy_takes_marks(d,&remote_decks[side]);
+        }
+    } else if (!link_connected()) {
+        /* Without a host only the two-device layout has PLAY for the copy. */
+        if (d->follow) deck_follow_stop(d,g_set.single==2);
+    } else if (link_remote_copy_state()>=0 && (d->follow || d->playing)) deck_follow_stop(d,0);
+}
+static void service_remote_library_request(void) {
+    /* Not a client any more, or of the other deck: a deck that still followed
+     * a host would be silent on the master and deaf to its controls. */
+    for (int k=0;k<2;k++)
+        if (g_eng.deck[k].follow && !(remote_library_client() && layout_single_multiplayer() && k==assigned_deck_b())) deck_follow_stop(&g_eng.deck[k],0);
+    if (g_set.sharing != 3) return;
+    if (remote_library_client()) { cue_copy_tick(); return; }
     /* tab changes are now handled directly in receive_controls via
      * client_lib_tab, so link_take_tab_request is no longer polled here. */
     int ix=link_remote_library_take_request(); if (ix<0) return;
@@ -756,7 +818,8 @@ static void browser_press(int b) {
         else if (b == B_L2 && g_ui.sel>=0 && g_ui.sel<n &&
                  link_remote_library_entry(g_ui.sel)->kind==LIB_TRACK) {
             int local_deck=assigned_deck_b();
-            if (layout_single_multiplayer() && assigned_deck_b() && g_eng.deck[local_deck].track) {
+            if (layout_single_multiplayer() && assigned_deck_b() && g_eng.deck[local_deck].track && cue_copy_current() &&
+                !strcmp(link_remote_library_entry(g_ui.sel)->rel,link_remote_copy_rel())) {
                 editor_open(g_eng.deck[local_deck].track->path,g_lib.cache);
                 local_grid_preview = g_ed.open;
                 ui_toast("OPENING LOCAL CUE GRID PREVIEW");
@@ -769,8 +832,11 @@ static void browser_press(int b) {
             link_remote_library_request(0,assigned_deck_b());
         else if ((b==B_Y || b==B_B || b==B_RIGHT || b==B_A) && g_ui.sel>=0 && g_ui.sel<n) {
             int deck = layout_double_multiplayer() ? (b==B_B||b==B_A?1:0) : assigned_deck_b();
+            int track = link_remote_library_entry(g_ui.sel)->kind==LIB_TRACK;
+            /* The host decides: what is known here about its deck is a moment
+             * old, and it may have stopped. */
             link_remote_library_request(g_ui.sel, deck);
-            ui_toast(link_remote_library_entry(g_ui.sel)->kind==LIB_TRACK?"LOADING ON HOST":"OPENING FOLDER");
+            ui_toast(track?"LOADING ON HOST":"OPENING FOLDER");
         }
         if (g_ui.sel<0) g_ui.sel=0; if (g_ui.sel>=n && n) g_ui.sel=n-1;
         return;
@@ -1145,7 +1211,7 @@ static void editor_continuous(float dt, const float *st) {
     if (remote_library_client() && !local_grid_preview) {
         Uint32 now=SDL_GetTicks();
         for(int b=B_UP;b<=B_RIGHT;b++)
-            if(g_held[b] && now-g_down_at[b]>300 && now-g_repeat_at[b]>90) {
+            if(g_held[b] && !g_editor_hot_pending[b] && now-g_down_at[b]>300 && now-g_repeat_at[b]>90) {
                 g_repeat_at[b]=now;
                 link_remote_command(LINK_CMD_GRID_BUTTON,
                     (float)(b | (!!g_held[B_SELECT]<<8)));
@@ -1156,9 +1222,9 @@ static void editor_continuous(float dt, const float *st) {
         return;
     }
     Uint32 now = SDL_GetTicks();
-    if (!g_held[B_SELECT]) {
+    if (!g_held[B_SELECT]) {                           /* a button held for its hot cue does nothing else */
         for (int b = B_LEFT; b <= B_RIGHT; b++)
-            if (g_held[b] && now - g_down_at[b] > 300 && now - g_repeat_at[b] > 40) {
+            if (g_held[b] && !g_editor_hot_pending[b] && now - g_down_at[b] > 300 && now - g_repeat_at[b] > 40) {
                 g_repeat_at[b] = now;
                 double ms = now - g_down_at[b] > 1500 ? 4 : 1;
                 editor_shift_ms(b == B_LEFT ? -ms : ms);
@@ -1168,7 +1234,7 @@ static void editor_continuous(float dt, const float *st) {
          * whole BPM numbers every 100 ms (~10 a second, landing on round
          * values). Steps follow the clock, not the frame rate. */
         for (int b = B_UP; b <= B_DOWN; b++) {
-            if (!g_held[b]) continue;
+            if (!g_held[b] || g_editor_hot_pending[b]) continue;
             Uint32 held = now - g_down_at[b];
             if (held > 3000) {
                 Uint32 due0 = g_down_at[b] + 3000;
@@ -1190,7 +1256,7 @@ static void editor_continuous(float dt, const float *st) {
         }
         int jb[4] = { B_L1, B_R1, B_L2, B_R2 }, jn[4] = { -4, 4, -64, 64 };
         for (int i = 0; i < 4; i++)
-            if (g_held[jb[i]] && now - g_down_at[jb[i]] > 400 && now - g_repeat_at[jb[i]] > 160) {
+            if (g_held[jb[i]] && !g_editor_hot_pending[jb[i]] && now - g_down_at[jb[i]] > 400 && now - g_repeat_at[jb[i]] > 160) {
                 g_repeat_at[jb[i]] = now; editor_seek_beats(jn[i]);
             }
     }
@@ -1347,7 +1413,12 @@ static void release(int b) {
         if (remote_library_client() && !local_grid_preview) link_remote_command(
             SDL_GetTicks()-g_down_at[b]>=650 ? LINK_CMD_GRID_HOT_DELETE:LINK_CMD_GRID_HOT_SET,
             (float)g_editor_hot_slot[b]);
-        else if (!g_editor_hot_deleted[b]) editor_hotcue(g_editor_hot_slot[b]);
+        else if (!g_editor_hot_deleted[b]) {
+            /* held long enough, but no frame came in time to delete it */
+            int slot=g_editor_hot_slot[b];
+            if (SDL_GetTicks()-g_down_at[b]>=650 && g_ed.cues.mask>>slot&1) editor_hotcue_delete(slot);
+            else editor_hotcue(slot);
+        }
         g_editor_hot_pending[b] = g_editor_hot_deleted[b] = 0;
         g_editor_hot_slot[b] = -1;
         return;
@@ -1572,7 +1643,7 @@ static void continuous(float dt) {
         g_ui.vu[k] = fmaxf(v, g_ui.vu[k] * powf(0.05f, dt));
     }
     if (g_ed.open && !g_ui.settings) {
-        for (int b = 0; b < B_COUNT && !remote_library_client(); b++) {
+        for (int b = 0; b < B_COUNT && (!remote_library_client() || local_grid_preview); b++) {
             if (g_editor_hot_pending[b] && g_held[b] && !g_editor_hot_deleted[b] && now - g_down_at[b] >= 650) {
                 if (g_ed.cues.mask & (1u << g_editor_hot_slot[b])) {
                     editor_hotcue_delete(g_editor_hot_slot[b]);
@@ -2048,7 +2119,7 @@ static void played_update(float dt) {
     for (int k = 0; k < 2; k++) {
         Deck *d = &g_eng.deck[k];
         if (d->track != seen[k]) { seen[k] = d->track; aired[k] = 0; marked[k] = 0; }
-        if (!d->track || marked[k] || !d->playing) continue;
+        if (!d->track || marked[k] || !d->playing || d->follow) continue;   /* (a client's copy is not on the master) */
         if (d->volume * d->volume * (k ? pb : pa) < 0.1f) continue;
         aired[k] += dt;
         if (aired[k] >= 30) {

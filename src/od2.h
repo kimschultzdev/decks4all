@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.1"
+#define OD2_VERSION "1.6.2"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -354,6 +354,10 @@ typedef struct Deck {
     float   declick;              /* short fade after a jump */
     double  cur_speed;            /* source frames per output frame, 0 when still */
 
+    /* a client's copy of the host's track, kept in its place by deck_follow() */
+    int     follow;
+    double  follow_err;           /* how far behind it is, averaged, seconds */
+
     FxSlot  fx[2];                /* 0 stick up, 1 stick down */
 
     /* 3-band EQ (isolator): knobs 0..1, 0.5 = 0 dB, 0 = kill, 1 = +6 dB */
@@ -487,6 +491,12 @@ void    deck_tempo_nudge(Deck *d, double delta);    /* user tempo change */
 void    deck_tempo_reset(Deck *d);
 void    deck_beat_jump(Deck *d, double beats);
 void    deck_seek_seconds(Deck *d, double s);
+/* A client's copy of the track on the host's deck: play it where the host is
+ * (`host` as in remote_decks, `seconds` its position now). Call it for every
+ * state that arrives; without any the copy plays on. `late`: the state was held
+ * up, by at most so many seconds, and `seconds` may be that far behind. */
+void    deck_follow(Deck *d, const Deck *host, double seconds, double late);
+void    deck_follow_stop(Deck *d, int keep_playing);
 void    deck_hpf_toggle(Deck *d);
 void    deck_hotcue(Deck *d, int i);                /* empty: set it here; set: jump there and play */
 void    deck_hotcue_clear(Deck *d, int i);
@@ -568,16 +578,31 @@ enum { LINK_CMD_PLAY=1, LINK_CMD_CUE_DOWN, LINK_CMD_CUE_UP, LINK_CMD_JUMP,
        LINK_CMD_SCALE, LINK_CMD_TEMPO, LINK_CMD_QUANTIZE, LINK_CMD_LOOP,
        LINK_CMD_GRID_OPEN, LINK_CMD_GRID_BUTTON, LINK_CMD_GRID_CLOSE,
        LINK_CMD_GRID_SEEK, LINK_CMD_GRID_HOT_SET, LINK_CMD_GRID_HOT_DELETE,
-       LINK_CMD_SEEK, LINK_CMD_TAB };
+       LINK_CMD_SEEK, LINK_CMD_TAB,
+       /* what a client edited on its copy, with the number of the track as in
+        * SEEK. A grid is its BPM and then its first downbeat; a hot cue is the
+        * slot and its seconds, < 0 to delete it. */
+       LINK_CMD_EDIT_BPM, LINK_CMD_EDIT_FIRST, LINK_CMD_EDIT_HOT };
 void remote_grid_open(const char *path);
 int editor_local_preview_active(void);
 void remote_grid_button(int encoded);
+/* The last track LOADed from here, and whether the host's deck holds it: 1, 0,
+ * or -1 when that is not known (no link, or nothing received yet). */
+unsigned link_remote_copy_serial(void);
+int  link_remote_copy_state(void);
+const char *link_remote_copy_rel(void);
+unsigned link_remote_copy_track(void);
+void link_remote_edit(int command,double v);                    /* for that track */
+void link_remote_edit_new(void);                                /* the next one is new, not a repeat */
+int  link_remote_edit_answered(void);                           /* the host's state is from after it */
+double link_answer_late(double rtt);
+int  link_remote_sample(int side,double *seconds,double *late);   /* 1 = a new state, once */
 void remote_copy_start(int host);
 void remote_copy_stop(void);
 void remote_copy_set_cache(const char *cache);
 void remote_copy_request(const struct sockaddr_in *peer,int slot,int index,unsigned revision,int deck);
 int  remote_copy_take(char *path,size_t n,int *deck);
-const char *link_remote_copy_path(int slot,int index,unsigned revision);
+int  link_remote_copy_path(int slot,int index,unsigned revision,char *out,size_t n);
 /* per-client library for multiplayer host */
 void client_lib_navigate(int j, const char *path);
 void client_lib_tab(int j, int tab);
@@ -693,6 +718,14 @@ void   editor_auto(void);
 void   editor_hotcue(int slot);
 void   editor_hotcue_delete(int slot);
 void   editor_hotcue_clear_all(void);
+/* a track's grid, for every deck that has it; the editor's own edits go this way too */
+void   editor_set_grid(Track *t, double bpm, double first_beat, int bar_phase);
+/* host: an edit from a client, for the track on deck d; saved like one made here */
+void   editor_client_grid(Deck *d, double bpm, double downbeat);
+void   editor_client_hotcue(Deck *d, int slot, double seconds);
+/* client: edits on the copy belong to the host's track (main.c sends them) */
+void   client_edit_grid(double bpm, double downbeat);
+void   client_edit_hotcue(int slot, double seconds);
 int    editor_bar_beat(double s, int *bar, int *beat); /* 0 before the grid */
 
 /* ---- pad buttons (named by the label printed on the R36 Ultra) ---------- */

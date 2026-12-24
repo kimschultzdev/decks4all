@@ -18,7 +18,7 @@
 #   make dist       port + linux + windows + source + switch
 #   make switch     Nintendo Switch homebrew .NRO (Docker + devkitPro)
 
-VERSION = 1.6.1
+VERSION = 1.6.2
 SRC = src/main.c src/engine.c src/track.c src/analysis.c src/library.c src/ui.c \
       src/settings.c src/fx.c src/editor.c src/mapping.c src/fonts.c src/third.c src/plat.c src/key.c \
       src/stems.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
@@ -216,6 +216,9 @@ checks: host tempo-test
 	sh test/cover_test.sh
 	sh test/sync_test.sh
 	sh test/remote_touch.sh
+	sh test/remote_copy.sh
+	sh test/follow.sh
+	sh test/client_deck.sh
 	sh test/fn_layer.sh
 	sh test/mixer_mode.sh
 	sh test/cache_long.sh

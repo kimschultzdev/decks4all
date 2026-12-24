@@ -13,9 +13,24 @@ typedef struct {
 _Static_assert(sizeof(CachePacket)<sizeof(AudioPacket) && sizeof(CachePacket)!=4*WORDS,"cache packet size");
 _Static_assert(sizeof(View)<=CHUNK*NBANDS && sizeof(RemoteLibEntry)<=CHUNK*NBANDS,"payload size");
 static CachePacket incoming[DEPTH];
+static double arrived[DEPTH];                      /* when the network thread got it */
 static unsigned head,cache_tail,stamp[3],served[2],served_id[2];
 static int total=-1;
 static double updated[3];
+/* The last state of each deck, for deck_follow(): the position as sent, when it
+ * arrived, and how long after the packet it answers. */
+static struct { int fresh; double pos,at,late; } sample[3];
+static double sent_at[64];                         /* our last packets, by sequence */
+static double usual;                               /* the time an answer needs when nothing holds it up */
+/* A packet held up on its way says where the host was, not where it is. What
+ * counts as held up depends on the network: on a slow one all are slow, and
+ * `usual` gets there within a second. */
+double link_answer_late(double rtt) {
+    usual=usual>0?fmin(rtt,usual*1.03+.0005):rtt;
+    return rtt<usual*1.5+.04?0:rtt;
+}
+/* the track last LOADed from here, as the host numbers it */
+static struct { uint32_t host; unsigned track,serial; int deck; char rel[256]; } copy_of;
 static Track mirrors[3];
 Deck remote_decks[3];
 static Track *observed[3];
@@ -60,7 +75,7 @@ static void clear_view(int k) {
     free(mirrors[k].wave);
     mirrors[k]=(Track){0};
     remote_decks[k]=(Deck){0};
-    stamp[k]=0;
+    stamp[k]=0; sample[k].fresh=0;
 }
 static void reset_cache(void) {
     for(int k=0;k<3;k++) {
@@ -68,7 +83,7 @@ static void reset_cache(void) {
         if(k<2) { served[k]=served_id[k]=0; lib_request_in[k]=-1; }
     }
     free(g_remote_lib); g_remote_lib=NULL;
-    g_remote_lib_n=folder=0; total=queued=-1;
+    g_remote_lib_n=folder=0; total=queued=edit_seen=-1;
     remote_tab=0; requested_tab=-1;
     client_lib_clear_all();
     if (mail) SDL_LockMutex(mail);
@@ -80,6 +95,29 @@ double remote_seconds(int k) {
     double age=fmin(.12,fmax(0,now_seconds()-updated[k]));
     return d->pos/1000.+age*d->cur_speed;
 }
+int link_remote_sample(int k,double *seconds,double *late) {
+    if (!linked || !sample[k].fresh) return 0;
+    double age=now_seconds()-sample[k].at;
+    sample[k].fresh=0;
+    *seconds=sample[k].pos+age*remote_decks[k].cur_speed;
+    *late=age<.25?sample[k].late:sample[k].late+age;
+    return 1;
+}
+unsigned link_remote_copy_serial(void) { return copy_of.serial; }
+int link_remote_copy_state(void) {
+    if (!linked || !loaded[copy_of.deck]) return -1;
+    return copy_of.serial && copy_of.host==peer && copy_of.track==loaded[copy_of.deck];
+}
+const char *link_remote_copy_rel(void) { return copy_of.rel; }
+unsigned link_remote_copy_track(void) { return copy_of.track; }
+void link_remote_edit_new(void) { edit_seen=-1; }
+/* The host runs a packet's commands just after it answers it, so the first
+ * answer may still show its deck without the edit. */
+int link_remote_edit_answered(void) { return edit_seen>=2; }
+void link_remote_edit(int command,double v) {
+    if (edit_seen<0) { edit_seq=sequence+1; edit_seen=0; }
+    link_remote_command(command | copy_of.deck<<8 | (copy_of.track&0x3fffff)<<9,(float)v);
+}
 void client_lib_navigate(int j, const char *path) {
     if (j < 0 || j > 1 || !path) return;
     ClientLib *cl = &client_libs[j];
@@ -88,13 +126,15 @@ void client_lib_navigate(int j, const char *path) {
      * library_scan_remote would read freed memory (use-after-free). */
     char root_copy[1024];
     snprintf(root_copy, sizeof root_copy, "%s", path);
-    free(cl->entries); cl->entries = NULL;
-    free(cl->paths);   cl->paths   = NULL;
-    cl->count = 0;
+    RemoteLibEntry *entries = NULL; char (*paths)[1024] = NULL; int count = 0;
+    library_scan_remote(root_copy, g_lib.cache, g_lib.rate, &entries, &paths, &count);
+    if (mail) SDL_LockMutex(mail);                     /* link_remote_copy_path() reads the rows */
+    RemoteLibEntry *old_entries = cl->entries; char (*old_paths)[1024] = cl->paths;
+    cl->entries = entries; cl->paths = paths; cl->count = count;
     snprintf(cl->root, sizeof cl->root, "%s", root_copy);
-    library_scan_remote(root_copy, g_lib.cache, g_lib.rate,
-                        &cl->entries, &cl->paths, &cl->count);
     cl->revision++;
+    if (mail) SDL_UnlockMutex(mail);
+    free(old_entries); free(old_paths);
 }
 void client_lib_tab(int j, int tab) {
     if (j < 0 || j > 1 || tab < 0 || tab > 4) return;
@@ -110,10 +150,12 @@ void client_lib_tab(int j, int tab) {
     client_lib_navigate(j, root);
 }
 void client_lib_clear_all(void) {
+    if (mail) SDL_LockMutex(mail);
     for (int j = 0; j < 2; j++) {
         free(client_libs[j].entries); free(client_libs[j].paths);
         memset(&client_libs[j], 0, sizeof client_libs[j]);
     }
+    if (mail) SDL_UnlockMutex(mail);
 }
 int client_lib_count(int j)                       { return (j>=0&&j<2) ? client_libs[j].count : 0; }
 unsigned client_lib_revision(int j)                { return (j>=0&&j<2) ? client_libs[j].revision : 0; }
@@ -174,8 +216,9 @@ static void serve_cache(const Control *to,int owner) {
         p.index=htonl(library_revision); p.count=htonl(cols);
         View v={0};
         if(t && t->rate>0) {
+            double at=k<2?deck_display_pos(k,now_seconds()):d->pos;   /* d->pos moves a whole audio block at a time */
             engine_lock();
-            v.pos=htonl(lround(d->pos*1000./t->rate));
+            v.pos=htonl(lround(fmax(0,at)*1000./t->rate));
             v.motion=htonl((int32_t)lround(d->cur_speed*1000000));
             v.speed=htonl(lround((1+d->tempo)*1000000));
             v.playing=htonl(!!d->playing | (!!d->sync<<1) | (!!d->keylock<<2) |
@@ -211,7 +254,7 @@ static void serve_cache(const Control *to,int owner) {
         }
     }
 }
-static void accept_cache(CachePacket *p,double now) {
+static void accept_cache(CachePacket *p,double now,double at) {
     if(ntohl(p->source)!=peer || ntohl(p->target)!=id) return;
     unsigned rev=ntohl(p->revision),ix=ntohl(p->index),n=ntohl(p->count),k=ntohl(p->side);
     if(k>2) return;
@@ -242,7 +285,18 @@ static void accept_cache(CachePacket *p,double now) {
         View v; memcpy(&v,p->bytes,sizeof v);
         if(rev!=loaded[k]) {
             clear_view(k); loaded[k]=rev;
-            if(queued>=0 && k==((queued>>16)&1) && v.title[0]) { g_ui.browser=0; queued=-1; }
+            if(queued>=0 && k==((queued>>16)&1) && v.title[0]) {
+                /* The host did load it (it refuses while the deck plays), so a
+                 * copy for the headphones is of use. After a few seconds it is
+                 * rather something the host's DJ loaded. */
+                int i=queued&0xffff;
+                if (layout_single_multiplayer() && i<g_remote_lib_n && g_remote_lib[i].kind==LIB_TRACK && now-queued_at<5) {
+                    copy_of.host=peer; copy_of.track=rev; copy_of.deck=k; copy_of.serial++;
+                    memcpy(copy_of.rel,g_remote_lib[i].rel,sizeof copy_of.rel);
+                    remote_copy_request(&addr,role,i,folder,k);
+                }
+                g_ui.browser=0; queued=-1;
+            }
         }
         stamp[k]=seq;
         if(!v.title[0]) return;
@@ -286,7 +340,15 @@ static void accept_cache(CachePacket *p,double now) {
             g_eng.quantize=!!(flags&16);
         }
         pos+=delay*d->cur_speed;
+        sample[k].pos=pos; sample[k].at=at; sample[k].fresh=1;
+        sample[k].late=sequence-seq<64?link_answer_late(at-sent_at[seq%64]):9;
         if(fabs(prediction-pos)<.08) pos=.7*prediction+.3*pos;
+        if(k==(unsigned)copy_of.deck && edit_seen>=0 && (int32_t)(seq-edit_seq)>=0) edit_seen++;
+        /* The host takes a LOAD when the first packet with it arrives. Still
+         * playing in the state after that one: it has refused. */
+        if(queued>=0 && k==((queued>>16)&1) && (int32_t)(seq-queued_seq)>=0 && queued_seen++ && (flags&1)) {
+            queued=-1; ui_toast("Pause Deck %c to load",'A'+k);
+        }
         updated[k]=now; d->pos=pos*1000; d->playing=flags&1; d->cue=ntohl(v.cue);
     } else if(ntohl(p->type)==PEAKS && loaded[k]==rev && t->wave &&
               ix==(unsigned)atomic_load(&t->wave_cols) && n<=CHUNK && ix+n<=MAX_WAVE_COLS) {
@@ -301,15 +363,16 @@ static void read_browser_row(const uint32_t *p,double now) {
     CachePacket row={htonl(CACHE_MAGIC),htonl(p[ID]),htonl(id),htonl(ROW),
                      htonl(b.revision),htonl(b.index),htonl(b.count),0,0,{0}};
     memcpy(row.bytes,&b.row,sizeof b.row);
-    accept_cache(&row,now);
+    accept_cache(&row,now,now);
     if (folder==b.revision) remote_tab=b.tab;
 }
 static void drain_cache(double now) {
     for(int i=0;i<DEPTH;i++) {
         SDL_LockMutex(mail);
         if(head==cache_tail) { SDL_UnlockMutex(mail); break; }
+        double at=arrived[cache_tail%DEPTH];
         CachePacket p=incoming[cache_tail++%DEPTH];
         SDL_UnlockMutex(mail);
-        if(linked) accept_cache(&p,now);
+        if(linked) accept_cache(&p,now,at);
     }
 }

@@ -83,6 +83,18 @@ editor is similarly scoped: `g_ed.remote` prevents the host from rendering an
 editor opened by a controller, and `grid_owner` limits state packets to the
 requesting controller.
 
+A one-deck client has a copy of the track it LOADed on the host
+(`remote_copy.c`, over TCP) for its own headphones. The host stays the only
+master. The copy is asked for when the host's state shows the new track, so a
+LOAD the host refuses changes nothing. `deck_follow()` then plays it from that
+state alone: the host's speed carries it, small position errors are steered
+away with at most 2 % of speed, and larger ones are a jump. Do not repeat button
+presses on the copy; they would run twice. A position from a packet that was
+held up counts only when the deck stands still or the step is larger than the
+delay explains. The grid editor on the copy sends its edits to the host
+(`LINK_CMD_EDIT_*`), which owns the file. `test/follow.c` checks the following
+on a simulated clock, `test/client_deck.c` the whole client next to a real host.
+
 ```
 engine_render (64-frame sub-blocks)
   for each deck:

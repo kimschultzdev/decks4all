@@ -178,10 +178,14 @@ static inline float svf_tick(float *s, float x, const SvfK *c, float *bp) {
     return v2;                                         /* low-pass; high = x - k*bp - lp */
 }
 
+/* A one-deck client has its own channel in slot 0, also as Deck B, where the
+ * copy it follows is in slot 1: slot 1's knobs are the host's Deck A. */
+static const Deck *strip(const Deck *d) { return d->follow ? &g_eng.deck[0] : d; }
+
 static void eq_run(Deck *d, float *buf, int n, int rate) {
-    float tg[3]; int flat = 1;
+    float tg[3]; int flat = 1; const Deck *knobs = strip(d);
     for (int b = 0; b < 3; b++) {
-        tg[b] = d->eq_kill[b] ? 0.f : eq_band_gain(d->eq[b]);
+        tg[b] = knobs->eq_kill[b] ? 0.f : eq_band_gain(knobs->eq[b]);
         if (fabsf(tg[b] - 1.f) > 1e-4f || fabsf(d->eq_g[b] - 1.f) > 1e-4f) flat = 0;
     }
     if (!flat) d->eq_idle = 0; else if (d->eq_idle < (1 << 28)) d->eq_idle += n;
@@ -574,7 +578,7 @@ static void deck_render(Deck *d, float *o, int n) {
     }
 
     double platter=0; int dvs=dvs_render(d,n,&platter);
-    float j = dvs?0:d->jog, aj = fabsf(j);
+    float j = dvs || d->follow?0:d->jog, aj = fabsf(j);   /* (the host's speed has the jog in it) */
     int scrub = (!d->playing || d->vinyl) && aj > 0.10f;
     if (scrub && d->slip && d->playing) slip_start(d,ACT_VINYL);
     else slip_end(d,ACT_VINYL);
@@ -693,6 +697,7 @@ static void deck_render(Deck *d, float *o, int n) {
 static void jump_to(Deck *d, double pos);
 
 static void sync_update(Deck *d, Deck *lead) {
+    if (d->follow) return;                                /* deck_follow() sets tempo and pll */
     d->pll = 1.0;
     d->phase_err = 0;
     if (!d->sync || d->reverse || d->slipping) return;
@@ -867,7 +872,7 @@ static void gain_stage(Deck *d, float *buf, int n, int audible) {
         float st = 3.f * n / g_eng.rate;
         if (fabsf(tgt - d->ag_cur) <= st) d->ag_cur = tgt; else d->ag_cur += tgt > d->ag_cur ? st : -st;
     }
-    float tr = d->trim_db, a = 1.f - fast_expf(-(float)n / (0.03f * g_eng.rate));
+    float tr = strip(d)->trim_db, a = 1.f - fast_expf(-(float)n / (0.03f * g_eng.rate));
     d->trim_cur += (tr - d->trim_cur) * a;
     if (fabsf(tr - d->trim_cur) < 0.01f) d->trim_cur = tr;
     float db = d->ag_cur + d->trim_cur;
@@ -924,7 +929,7 @@ void engine_render(float *out, int frames) {
             /* A master hand-off is the network equivalent of pressing SYNC
              * on the other local deck: snap a large phase error once, then
              * let the same PLL used by dual-deck mode make fine corrections. */
-            if (g_eng.deck[0].sync && !remote_sync_seen && g_eng.peer_playing &&
+            if (g_eng.deck[0].sync && !g_eng.deck[0].follow && !remote_sync_seen && g_eng.peer_playing &&
                 fabs(g_eng.deck[0].phase_err) > .06 && !g_eng.deck[0].loop_on)
                 jump_to(&g_eng.deck[0], fmin(total_frames(g_eng.deck[0].track),
                     g_eng.deck[0].pos + g_eng.deck[0].phase_err * beat_frames(&g_eng.deck[0])));
@@ -979,6 +984,7 @@ void engine_render(float *out, int frames) {
              * Keep channel processing and bypass the internal crossfader. */
             float *bus=split && k?q:o;
             if (split) g0=g1=d->volume*d->volume;
+            if (d->follow) g0=g1=0;                          /* the host plays the master; here only the cue */
             float gs = (g1 - g0) / n, pk = 0;
             for (int i = 0; i < n; i++) {
                 float g = g0 + gs * (i + 1);
@@ -1004,7 +1010,7 @@ void engine_render(float *out, int frames) {
             static float cdec; if (cdec == 0) cdec = fast_expf(-1.f / (0.012f * g_eng.rate));
             /* with a headphone output, the preview plays there (the master keeps
              * playing the decks); a single stereo output plays it on the master */
-            int on_cue = split ? route==2 : g_eng.out_mode != OUT_STEREO;
+            int on_cue = split ? route==2 : g_eng.out_mode != OUT_STEREO || editor_local_preview_active();   /* (a client has no master) */
             float *eo = on_cue ? q : o;
             float mg = 0.75f * fast_db2lin(autogain_db(et));
             for (int i = 0; i < n; i++) {
@@ -1472,7 +1478,7 @@ void deck_load(Deck *d, Track *t) {
     d->track = t;
     d->cues=bank; d->last_hot=-1; d->key_shift=d->reverse=d->slipping=d->manual_in=0; d->loop_start = d->loop_end = 0;
     g_stemmix[d->id].t = NULL; g_stemmix[d->id].epoch |= 0xFFFFFF; /* stems mix cache: next sync wraps and clears (a new track may reuse the old one's address) */
-    d->pos = 0; d->cue = 0; d->playing = 0; d->cue_preview = 0;
+    d->pos = 0; d->cue = 0; d->playing = 0; d->cue_preview = 0; d->follow = 0;
     memcpy(d->hotcue, hc, sizeof hc);
     d->loop_on = 0; d->ws_active = 0; d->pll = 1; d->declick = 0; d->play_wait = 0;
     if (g_eng.ag_trim_mode != TRIM_STAYS) { d->trim_db = g; d->trim_cur = g; }
@@ -1852,6 +1858,63 @@ void deck_beat_jump(Deck *d, double beats) {
 void deck_seek_seconds(Deck *d, double s) {
     if (!d->track) return;
     engine_lock(); jump_to(d, s * d->track->rate); engine_unlock();
+}
+
+/* The host's speed carries the copy; its position only corrects that. Small
+ * errors (two sound cards, the network's unevenness) are averaged and steered
+ * away with at most 2 % of speed. A large one is a jump on the host. */
+void deck_follow(Deck *d, const Deck *host, double seconds, double late) {
+    if (!deck_ready(d) || !host->track) return;
+    double rate = d->track->rate, end = total_frames(d->track), nominal = 1 + host->tempo, motion = host->cur_speed;
+    int moves = host->playing || fabs(motion) > .01;
+    if (host->playing && fabs(motion) < .001) motion = nominal;          /* PLAY, before its first block */
+    int steady = motion > nominal * .8 && motion < nominal * 1.25;       /* no scratch, spin or reverse */
+    double k = rate / host->track->rate, in = host->loop_start * k, len = (host->loop_end - host->loop_start) * k;
+    int loop = host->loop_on && len > 0;
+    double want = seconds * rate;
+    int there = want < end || atomic_load(&d->track->decode_state) == 1;   /* else: not decoded yet, wait for it */
+    if (loop && want >= in + len) want -= len * floor((want - in) / len);
+    want = fmin(fmax(want, 0), fmax(end - 1, 0));
+
+    static double before;
+    engine_lock();
+    int starts = !d->follow || !d->playing;
+    d->follow = 1; d->sync = 0; d->play_wait = 0; d->cue_preview = 0; d->spin = 0; d->reverse = 0; d->slipping = 0;
+    d->tempo = host->tempo; d->cue = host->cue * k; d->hpf_lock = host->hpf_lock;
+    d->keylock = host->keylock && steady;
+    d->loop_on = loop; d->loop_start = in; d->loop_end = in + len;
+    /* d->pos moves a whole audio block at a time: add the time since the last */
+    double here = d->pos;
+    if (g_eng.dev && !g_eng.offline) here += d->cur_speed * rate * fmin(.1, fmax(0, now_seconds() - g_eng.ui_time));
+    double err = want - here;
+    if (loop && d->pos > in - .06 * rate && d->pos < in + 2 * len) err -= len * round(err / len);   /* only one of them has wrapped yet */
+    err /= rate;
+    if (!moves || !there) {
+        d->playing = 0; d->pll = 1;
+        if (fabs(err) > .002) jump_to(d, want);              /* it stands still: also a late state is right */
+    } else if (starts) {
+        d->playing = 1; before = d->follow_err = 0; d->pll = motion / nominal;
+        jump_to(d, want);
+    } else {
+        /* One sample alone may be off. A second one, or a step too big for
+         * how late it is, is a jump. */
+        int exact = late <= 0;
+        int jumps = fabs(err) > .25 + late * fabs(motion) || (exact && steady && fabs(err) > .06 && err * before > 0 && fabs(before) > .06);
+        if (exact) before = err;
+        if (jumps) { jump_to(d, want); err = before = d->follow_err = 0; }
+        if (!steady) { d->follow_err = 0; d->pll = (motion + (exact ? 8 * err : 0)) / nominal; }
+        else {
+            if (exact) d->follow_err += (err - d->follow_err) * .06;
+            d->pll = motion / nominal * (1 + fmin(.02, fmax(-.02, d->follow_err)));
+        }
+    }
+    engine_unlock();
+}
+void deck_follow_stop(Deck *d, int keep_playing) {
+    engine_lock();
+    d->follow = 0; d->pll = 1;
+    if (!keep_playing) { d->playing = 0; d->loop_on = 0; }
+    engine_unlock();
 }
 
 /* the deck plays stems (they are loading or loaded) */

@@ -4,11 +4,14 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 Engine g_eng;
 UiState g_ui;
 unsigned library_revision=1;
 double now_seconds(void) { return SDL_GetTicks()*.001; }
 double deck_length(const Deck *d) { return 60; }
+double deck_display_pos(int k,double now) { (void)now; return g_eng.deck[k].pos; }
 Library g_lib;
 int g_desktop, g_touch;
 Settings g_set;
@@ -22,12 +25,14 @@ int midi_clock_running(void) { return 0; }
 void midi_clock_send_tick(double now) { (void)now; }
 Editor g_ed;
 static int edit_opened,edit_buttons,edit_hot;
-void remote_grid_open(int row) { if(row==1) { edit_opened++; g_ed.open=1; g_ed.t=g_eng.deck[0].track; } }
+void remote_grid_open(const char *path) { if(!strcmp(path,"item1")) { edit_opened++; g_ed.open=1; g_ed.t=g_eng.deck[0].track; } }
 void remote_grid_button(int encoded) { edit_buttons=encoded; }
 void editor_close(void) { g_ed.open=0; g_ed.t=NULL; }
 void editor_seek(double seconds) { g_eng.ed_pos=seconds*48000; }
 void editor_hotcue(int slot) { edit_hot=slot+1; }
 void editor_hotcue_delete(int slot) { edit_hot=-(slot+1); }
+void editor_client_grid(Deck *d,double bpm,double downbeat) { (void)d; (void)bpm; (void)downbeat; }
+void editor_client_hotcue(Deck *d,int slot,double seconds) { (void)d; (void)slot; (void)seconds; }
 void engine_lock(void) {}
 void engine_unlock(void) {}
 void ui_toast(const char *s,...) { fprintf(stderr,"%s\n",s); }
@@ -49,6 +54,31 @@ void deck_loop_toggle(Deck *d) { d->loop_on=!d->loop_on; }
 double deck_bpm(const Deck *d) { return g_set.role ? 125 : 128; }
 double deck_beat_phase(const Deck *d) { return .375; }
 int deck_has_grid(const Deck *d) { return 1; }
+/* What link.c needs from the rest of the app. The copies of tracks for the
+ * headphone cue are not part of this test. */
+int editor_local_preview_active(void) { return 0; }
+void remote_copy_start(int host) { (void)host; }
+void remote_copy_stop(void) {}
+void remote_copy_set_cache(const char *cache) { (void)cache; }
+void remote_copy_request(const struct sockaddr_in *peer,int slot,int index,unsigned revision,int deck) {
+    (void)peer; (void)slot; (void)index; (void)revision; (void)deck;
+}
+const char *od2_music_dir(void) { return "music"; }
+int library_view_of(const char *root) { (void)root; return VIEW_FOLDER; }
+/* The music folder has one folder in it, "item0", and that has 270 rows. */
+int library_scan_remote(const char *root,const char *cache,int rate,RemoteLibEntry **out,char (**paths)[1024],int *count) {
+    (void)cache; (void)rate;
+    int inside=!strcmp(root,"item0"), n=inside?270:1;
+    *out=calloc(n,sizeof **out); *paths=calloc(n,sizeof **paths);
+    if (!*out || !*paths) return *count=0;
+    for (int i=0;i<n;i++) {
+        RemoteLibEntry *e=*out+i;
+        e->kind=i ? LIB_TRACK : inside ? LIB_UP : LIB_DIR; e->key=(uint32_t)-1;
+        snprintf(e->title,sizeof e->title,"item%d",i); snprintf(e->rel,sizeof e->rel,"item%d",i);
+        snprintf((*paths)[i],sizeof (*paths)[i],"item%d",i);
+    }
+    return *count=n;
+}
 static int host_test(void) {
     int who=0;
     for (int j=1;j<=2;j++) {
@@ -134,8 +164,10 @@ static int host_test(void) {
         }
         if (i==90 && who) link_remote_library_request(0,who-1);
         if (!who && link_remote_library_take_request()==0) {
+            /* each controller opens the folder in its own view of the library */
+            int owner=link_remote_library_request_client();
             requests|=1<<link_remote_library_request_deck();
-            if(requests==3) { entries[0].kind=LIB_UP; g_lib.n=270; library_revision++; }
+            client_lib_navigate(owner,client_lib_path(owner,0));
         }
         if (i==70 && who) mixer_set(who==1?4:9,who*.25f);
         SDL_Delay(10);

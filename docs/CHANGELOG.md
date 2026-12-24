@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Stick lights** (R36 Ultra): the RGB rings around the sticks show the
+  master deck (the deck heard most): deck A or B playing,
+  decks off (a track loaded, nothing playing), idle (nothing loaded), a loop or slip, a track ending within 30 s and hot cue
+  presses, each with a colour, black, breathing, scrolling or off in the new
+  Settings > APPEARANCE > Stick lights (`src/sticklight.c`). The launcher makes the LED
+  mode file writable and puts the earlier mode back after decks4all ends.
+- The launcher logs the exit code of decks4all again (it logged the hotspot
+  check's).
+
 ## 1.6.2
 
 Fixes for library sharing with a one-deck client, and one for every grid editor.

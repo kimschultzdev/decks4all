@@ -1572,7 +1572,7 @@ static void continuous(float dt) {
         g_ui.vu[k] = fmaxf(v, g_ui.vu[k] * powf(0.05f, dt));
     }
     if (g_ed.open && !g_ui.settings) {
-        for (int b = 0; b < B_COUNT && !remote_library_client(); b++) {
+        for (int b = 0; b < B_COUNT && (!remote_library_client() || local_grid_preview); b++) {
             if (g_editor_hot_pending[b] && g_held[b] && !g_editor_hot_deleted[b] && now - g_down_at[b] >= 650) {
                 if (g_ed.cues.mask & (1u << g_editor_hot_slot[b])) {
                     editor_hotcue_delete(g_editor_hot_slot[b]);

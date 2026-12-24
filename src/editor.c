@@ -163,7 +163,7 @@ void editor_poll(void) {
 
 double editor_pos(void) {
     if (!g_ed.t) return 0;
-    if (remote_library_client()) return remote_seconds(2);
+    if (remote_library_client() && !editor_local_preview_active()) return remote_seconds(2);
     return editor_display_pos(now_seconds()) / g_ed.t->rate;
 }
 

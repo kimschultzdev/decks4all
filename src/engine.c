@@ -1004,7 +1004,7 @@ void engine_render(float *out, int frames) {
             static float cdec; if (cdec == 0) cdec = fast_expf(-1.f / (0.012f * g_eng.rate));
             /* with a headphone output, the preview plays there (the master keeps
              * playing the decks); a single stereo output plays it on the master */
-            int on_cue = split ? route==2 : g_eng.out_mode != OUT_STEREO;
+            int on_cue = split ? route==2 : g_eng.out_mode != OUT_STEREO || editor_local_preview_active();   /* (a client has no master) */
             float *eo = on_cue ? q : o;
             float mg = 0.75f * fast_db2lin(autogain_db(et));
             for (int i = 0; i < n; i++) {

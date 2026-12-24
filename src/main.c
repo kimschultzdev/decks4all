@@ -1203,7 +1203,7 @@ static void editor_continuous(float dt, const float *st) {
     if (remote_library_client() && !local_grid_preview) {
         Uint32 now=SDL_GetTicks();
         for(int b=B_UP;b<=B_RIGHT;b++)
-            if(g_held[b] && now-g_down_at[b]>300 && now-g_repeat_at[b]>90) {
+            if(g_held[b] && !g_editor_hot_pending[b] && now-g_down_at[b]>300 && now-g_repeat_at[b]>90) {
                 g_repeat_at[b]=now;
                 link_remote_command(LINK_CMD_GRID_BUTTON,
                     (float)(b | (!!g_held[B_SELECT]<<8)));
@@ -1214,9 +1214,9 @@ static void editor_continuous(float dt, const float *st) {
         return;
     }
     Uint32 now = SDL_GetTicks();
-    if (!g_held[B_SELECT]) {
+    if (!g_held[B_SELECT]) {                           /* a button held for its hot cue does nothing else */
         for (int b = B_LEFT; b <= B_RIGHT; b++)
-            if (g_held[b] && now - g_down_at[b] > 300 && now - g_repeat_at[b] > 40) {
+            if (g_held[b] && !g_editor_hot_pending[b] && now - g_down_at[b] > 300 && now - g_repeat_at[b] > 40) {
                 g_repeat_at[b] = now;
                 double ms = now - g_down_at[b] > 1500 ? 4 : 1;
                 editor_shift_ms(b == B_LEFT ? -ms : ms);
@@ -1226,7 +1226,7 @@ static void editor_continuous(float dt, const float *st) {
          * whole BPM numbers every 100 ms (~10 a second, landing on round
          * values). Steps follow the clock, not the frame rate. */
         for (int b = B_UP; b <= B_DOWN; b++) {
-            if (!g_held[b]) continue;
+            if (!g_held[b] || g_editor_hot_pending[b]) continue;
             Uint32 held = now - g_down_at[b];
             if (held > 3000) {
                 Uint32 due0 = g_down_at[b] + 3000;
@@ -1248,7 +1248,7 @@ static void editor_continuous(float dt, const float *st) {
         }
         int jb[4] = { B_L1, B_R1, B_L2, B_R2 }, jn[4] = { -4, 4, -64, 64 };
         for (int i = 0; i < 4; i++)
-            if (g_held[jb[i]] && now - g_down_at[jb[i]] > 400 && now - g_repeat_at[jb[i]] > 160) {
+            if (g_held[jb[i]] && !g_editor_hot_pending[jb[i]] && now - g_down_at[jb[i]] > 400 && now - g_repeat_at[jb[i]] > 160) {
                 g_repeat_at[jb[i]] = now; editor_seek_beats(jn[i]);
             }
     }

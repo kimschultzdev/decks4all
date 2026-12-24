@@ -145,6 +145,11 @@ static void test_editor(void) {
     CHECK(g_ed.cues.mask&1 && fabs(g_ed.cues.hot[0]-5)<.01,"START + a hot cue button sets it at the playhead (%.2f, is at 5.00)",g_ed.cues.hot[0]);
     editor_hot(0,.8);
     CHECK(!(g_ed.cues.mask&1),"holding that button deletes it");
+    double bpm=g_ed.t->bpm, first=g_ed.t->first_beat, stood=editor_pos();
+    for (int i=0;i<8;i++) { editor_hot(i,.1); editor_hot(i,.8); }
+    CHECK(!g_ed.cues.mask,"so do the other seven");
+    CHECK(g_ed.t->bpm==bpm && g_ed.t->first_beat==first && editor_pos()==stood,"and none of them moves the grid or the playhead (%+.3f BPM, %+.1f ms, %+.2f s)",
+        g_ed.t->bpm-bpm,(g_ed.t->first_beat-first)*1000,editor_pos()-stood);
     tap(B_B);
     CHECK(!g_ed.open && !editor_local_preview_active(),"B closes the editor");
 }

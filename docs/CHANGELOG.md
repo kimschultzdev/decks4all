@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Exact seeking** for every decoder (`decoder_seek`), the base for playing
+  long tracks without decoding them whole; nothing calls it yet. FAAD2 seeds
+  its PNS noise per access unit (THIRD_PARTY.md).
+
 ## 1.6.2
 
 Fixes for library sharing with a one-deck client, and one for every grid editor.

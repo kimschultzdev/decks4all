@@ -19,7 +19,7 @@
 #   make switch     Nintendo Switch homebrew .NRO (Docker + devkitPro)
 
 VERSION = 1.6.2
-SRC = src/main.c src/engine.c src/track.c src/analysis.c src/library.c src/ui.c \
+SRC = src/main.c src/engine.c src/track.c src/decoder.c src/analysis.c src/library.c src/ui.c \
       src/settings.c src/fx.c src/editor.c src/mapping.c src/fonts.c src/third.c src/plat.c src/key.c \
       src/stems.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
       src/m4a.c $(wildcard third_party/faad2/libfaad/*.c) \
@@ -222,6 +222,7 @@ checks: host tempo-test
 	sh test/fn_layer.sh
 	sh test/mixer_mode.sh
 	sh test/cache_long.sh
+	sh test/seek_test.sh
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

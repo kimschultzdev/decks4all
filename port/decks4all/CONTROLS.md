@@ -588,8 +588,9 @@ both sides).
 - **Deck A / Deck B headphone cue** -- which decks you hear in the headphones
   (after the stick FX, before the channel fader). Also mappable to buttons.
 - **Headphone cue / master mix** -- what you hear while a deck cue is on
-  (cue only ... master only), **Headphone level**, **Master channel**
-  (stereo / mono).
+  (cue only ... master only), **Cue level** (1 % steps; hold LEFT or
+  RIGHT and after half a second it keeps going, one step every 0.1 s),
+  **Master channel** (stereo / mono).
 - **Master in headphones when no cue** (default **ON**, for the three
   two-output modes) -- with no deck cue pressed the headphones play the
   master; press either deck's cue and they switch to cue listening (one or

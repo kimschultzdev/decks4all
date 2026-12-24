@@ -1548,6 +1548,19 @@ static void wave_cancel(void) {
     }
 }
 
+/* Headphone level, 1 % steps: held LEFT / RIGHT, one step every 100 ms after
+ * 500 ms -- on a schedule, so the pace does not drift with the frame rate.
+ * Returns 1 when b is one of the two (no other repeat applies then). */
+static int cue_level_hold(int b, Uint32 now) {
+    if (b != B_LEFT && b != B_RIGHT) return 0;
+    if (!g_held[b] || now - g_down_at[b] < 500) return 1;
+    if (g_repeat_at[b] == g_down_at[b]) g_repeat_at[b] = g_down_at[b] + 400;   /* first step at 500 ms */
+    if ((int32_t)(now - g_repeat_at[b]) < 100) return 1;
+    g_repeat_at[b] += 100;
+    audio_row_change(6, b == B_LEFT ? -1 : 1);
+    return 1;
+}
+
 /* continuous controls, every frame */
 static void continuous(float dt) {
     Uint32 now = SDL_GetTicks();
@@ -1656,7 +1669,8 @@ static void continuous(float dt) {
     else if (g_ui.settings && g_ui.sub) {
         if (g_ui.map_wait && SDL_GetTicks() > g_ui.map_wait_until) { g_ui.map_wait = 0; ui_toast("No button pressed -- nothing changed"); }
         if (!g_ui.map_wait && mapping_midi_learning() <= 0)
-            for (int b = B_UP; b <= B_RIGHT; b++)
+            for (int b = B_UP; b <= B_RIGHT; b++) {
+                if (g_ui.sub == 2 && g_ui.sub_sel == 6 && cue_level_hold(b, now)) continue;
                 if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
                     g_repeat_at[b] = now;
                     int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : audio_row_count();
@@ -1665,9 +1679,11 @@ static void continuous(float dt) {
                     else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                     else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                 }
+            }
     } else if (g_ui.settings) {
         for (int b = B_UP; b <= B_RIGHT; b++)
-            if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 120) {
+            if (settings_is_cue_level(settings_row_at(g_ui.set_sel)) && cue_level_hold(b, now)) continue;
+            else if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 120) {
                 g_repeat_at[b] = now;
                 /* set_sel is a display-row index.  The visible list is a
                  * filtered/reordered projection of the setting enum, so it
@@ -1976,6 +1992,7 @@ static void run_cmd(const char *c) {
     else if (IS("dsel")) g_bd.sel = (int)v;
     else if (IS("played")) { for (int i = 0, c = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && c++ == (int)v) library_mark_played(g_lib.e[i].path); }
     else if (IS("setsel")) g_ui.set_sel = (int)v;
+    else if (IS("settab")) { g_ui.set_tab = (int)v; g_ui.set_sel = g_ui.set_scroll = 0; }
     else if (IS("xcurve")) { g_set.xcurve = (int)v; g_eng.xcurve = (int)v; }
     else if (IS("pq")) { g_set.play_quant = (int)v; g_eng.play_quant = (int)v; }
     else if (IS("outmode")) { g_set.out_mode = (int)v; audio_apply_routing(); }
@@ -2232,6 +2249,11 @@ static int run_test(void) {
         }
         frames_out += 512;
         t += 512.0 / g_eng.rate;
+        {   /* OD2_PACE=N: N simulated seconds per real second (background threads keep up) */
+            static double pace = -1, wall0;
+            if (pace < 0) { pace = envf("OD2_PACE", 0); wall0 = now_seconds(); }
+            if (pace > 0) { double ahead = t / pace - (now_seconds() - wall0); if (ahead > 0.001) SDL_Delay((Uint32)(ahead * 1000)); }
+        }
         if (g_fake_on) continuous((float)(512.0 / g_eng.rate));   /* stick tests: run the stick handling */
         played_update((float)(512.0 / g_eng.rate));
         if (t >= next_log) {

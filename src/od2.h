@@ -1067,6 +1067,7 @@ const char *settings_name(int i);
 const char *settings_tab_name(int tab);
 int         settings_tab_count(void);
 int         settings_tab_of(int setting);
+int         settings_is_cue_level(int setting);
 int         settings_visible_count(void);
 int         settings_row_at(int row);
 void        settings_value(int i, char *buf, size_t n);

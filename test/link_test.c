@@ -31,6 +31,8 @@ void editor_close(void) { g_ed.open=0; g_ed.t=NULL; }
 void editor_seek(double seconds) { g_eng.ed_pos=seconds*48000; }
 void editor_hotcue(int slot) { edit_hot=slot+1; }
 void editor_hotcue_delete(int slot) { edit_hot=-(slot+1); }
+void editor_client_grid(Deck *d,double bpm,double downbeat) { (void)d; (void)bpm; (void)downbeat; }
+void editor_client_hotcue(Deck *d,int slot,double seconds) { (void)d; (void)slot; (void)seconds; }
 void engine_lock(void) {}
 void engine_unlock(void) {}
 void ui_toast(const char *s,...) { fprintf(stderr,"%s\n",s); }

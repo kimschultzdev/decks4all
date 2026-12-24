@@ -154,6 +154,19 @@ static void receive_controls(const uint32_t *packet,int k) {
                 deck_seek_seconds(d,fmin(v,fmax(0,deck_length(d)-1.0/d->track->rate)));
             continue;
         }
+        if ((cmd&255)>=LINK_CMD_EDIT_BPM && (cmd&255)<LINK_CMD_EDIT_HOT+8) {
+            /* The two halves of a grid belong together only when they come from
+             * the same client for the same track, one after the other. */
+            static struct { uint32_t track; float bpm; } half[2];
+            uint32_t track=cmd>>9; int what=cmd&255, side=d==&g_eng.deck[1];
+            float bpm=half[k].track==track?half[k].bpm:0;
+            half[k].bpm=0;
+            if (!d->track || track!=(identity[side]&0x3fffff)) continue;
+            if (what==LINK_CMD_EDIT_BPM) { half[k].track=track; half[k].bpm=v; }
+            else if (what==LINK_CMD_EDIT_FIRST) { if (bpm>=40 && bpm<=300 && v>=0 && v<=240/bpm+.001f) editor_client_grid(d,bpm,v); }
+            else if (v<3000 && v<=deck_length(d)) editor_client_hotcue(d,what-LINK_CMD_EDIT_HOT,v);
+            continue;
+        }
         switch(cmd) {
         case LINK_CMD_TAB:
             if (v>=0 && v<5 && (int)v==v) client_lib_tab(k,(int)v);

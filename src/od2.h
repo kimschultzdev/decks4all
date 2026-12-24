@@ -578,7 +578,11 @@ enum { LINK_CMD_PLAY=1, LINK_CMD_CUE_DOWN, LINK_CMD_CUE_UP, LINK_CMD_JUMP,
        LINK_CMD_SCALE, LINK_CMD_TEMPO, LINK_CMD_QUANTIZE, LINK_CMD_LOOP,
        LINK_CMD_GRID_OPEN, LINK_CMD_GRID_BUTTON, LINK_CMD_GRID_CLOSE,
        LINK_CMD_GRID_SEEK, LINK_CMD_GRID_HOT_SET, LINK_CMD_GRID_HOT_DELETE,
-       LINK_CMD_SEEK, LINK_CMD_TAB };
+       LINK_CMD_SEEK, LINK_CMD_TAB,
+       /* what a client edited on its copy, with the number of the track as in
+        * SEEK. A grid is its BPM and then its first downbeat; a hot cue is the
+        * slot and its seconds, < 0 to delete it. */
+       LINK_CMD_EDIT_BPM, LINK_CMD_EDIT_FIRST, LINK_CMD_EDIT_HOT };
 void remote_grid_open(const char *path);
 int editor_local_preview_active(void);
 void remote_grid_button(int encoded);
@@ -587,6 +591,8 @@ void remote_grid_button(int encoded);
 unsigned link_remote_copy_serial(void);
 int  link_remote_copy_state(void);
 const char *link_remote_copy_rel(void);
+unsigned link_remote_copy_track(void);
+void link_remote_edit(int command,double v);                    /* for that track */
 int  link_answer_exact(double rtt);
 int  link_remote_sample(int side,double *seconds,int *exact);   /* 1 = a new state, once */
 void remote_copy_start(int host);
@@ -710,6 +716,14 @@ void   editor_auto(void);
 void   editor_hotcue(int slot);
 void   editor_hotcue_delete(int slot);
 void   editor_hotcue_clear_all(void);
+/* a track's grid, for every deck that has it; the editor's own edits go this way too */
+void   editor_set_grid(Track *t, double bpm, double first_beat, int bar_phase);
+/* host: an edit from a client, for the track on deck d; saved like one made here */
+void   editor_client_grid(Deck *d, double bpm, double downbeat);
+void   editor_client_hotcue(Deck *d, int slot, double seconds);
+/* client: edits on the copy belong to the host's track (main.c sends them) */
+void   client_edit_grid(double bpm, double downbeat);
+void   client_edit_hotcue(int slot, double seconds);
 int    editor_bar_beat(double s, int *bar, int *beat); /* 0 before the grid */
 
 /* ---- pad buttons (named by the label printed on the R36 Ultra) ---------- */

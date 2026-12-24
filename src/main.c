@@ -228,8 +228,42 @@ static void load_to(int k) {
  * when the host's deck holds another track. */
 static unsigned g_copy_serial;                  /* the LOAD the copy in the deck came from */
 static int cue_copy_current(void) { return g_copy_serial && g_copy_serial==link_remote_copy_serial() && link_remote_copy_state()==1; }
+/* Edits made on the copy, until the host's state shows them. */
+static struct { unsigned serial; int grid; double bpm, first; unsigned cues; double hot[8]; int tries; double next; } g_edit;
+static void edit_pending(void) {
+    if (g_edit.serial!=g_copy_serial) { memset(&g_edit,0,sizeof g_edit); g_edit.serial=g_copy_serial; }
+    g_edit.tries=0; g_edit.next=0;
+}
+void client_edit_grid(double bpm,double downbeat) { edit_pending(); g_edit.grid=1; g_edit.bpm=bpm; g_edit.first=downbeat; }
+void client_edit_hotcue(int slot,double seconds) { edit_pending(); g_edit.cues|=1u<<slot; g_edit.hot[slot]=seconds; }
+static void send_edits(const Deck *host) {
+    if (!g_edit.grid && !g_edit.cues) return;
+    if (g_edit.serial!=link_remote_copy_serial() || !link_remote_copy_state() || g_edit.tries>=6) {
+        g_edit.grid=g_edit.cues=0; ui_toast("NOT SAVED: THE HOST DID NOT TAKE THE EDIT"); return;
+    }
+    if (link_remote_copy_state()<0 || !host->track) return;                   /* it may be back in a moment */
+    double bar=240/g_edit.bpm, off=g_edit.grid?host->track->first_beat-host->track->bar_phase*60/g_edit.bpm-g_edit.first:0;
+    if (g_edit.grid && fabs(host->track->bpm-g_edit.bpm)<.002 && fabs(off-bar*round(off/bar))<.002) g_edit.grid=0;
+    for (int i=0;i<8;i++) if (g_edit.cues>>i&1) {
+        int set=host->cues.mask>>i&1;
+        if (g_edit.hot[i]<0?!set:set && fabs(host->cues.hot[i]-g_edit.hot[i])<.002) g_edit.cues&=~(1u<<i);
+    }
+    double now=now_seconds();
+    if (now<g_edit.next) return;
+    if (g_edit.grid) { link_remote_edit(LINK_CMD_EDIT_BPM,g_edit.bpm); link_remote_edit(LINK_CMD_EDIT_FIRST,g_edit.first); }
+    for (int i=0;i<8;i++) if (g_edit.cues>>i&1) link_remote_edit(LINK_CMD_EDIT_HOT+i,g_edit.hot[i]);
+    g_edit.tries++; g_edit.next=now+.5;
+}
+/* The host's grid and hot cues, until this device has edits of its own. */
+static void copy_takes_marks(Deck *d,const Deck *host) {
+    Track *t=d->track; const Track *h=host->track;
+    if (!g_edit.cues) { d->cues.mask=host->cues.mask; memcpy(d->cues.hot,host->cues.hot,sizeof d->cues.hot); if (local_grid_preview) g_ed.cues=d->cues; }
+    if (g_edit.grid || (local_grid_preview && g_ed.user_grid) || !atomic_load(&t->analysed) || h->bpm<=0) return;
+    if (t->bpm!=h->bpm || t->first_beat!=h->first_beat || t->bar_phase!=h->bar_phase) editor_set_grid(t,h->bpm,h->first_beat,h->bar_phase);
+}
 static void cue_copy_tick(void) {
     int side=assigned_deck_b(), dk=-1; Deck *d=&g_eng.deck[side];
+    send_edits(&remote_decks[side]);
     char path[1200];
     if (remote_copy_take(path,sizeof path,&dk) && dk==side) {
         Track *t=track_load(path,g_eng.rate,g_cache,1);
@@ -246,7 +280,10 @@ static void cue_copy_tick(void) {
     double seconds; int exact;
     if (cue_copy_current()) {
         if (side) g_eng.pfl[1]=g_eng.pfl[0];     /* the host's cue button for this deck, as on the screen */
-        if (link_remote_sample(side,&seconds,&exact)) deck_follow(d,&remote_decks[side],seconds,exact);
+        if (link_remote_sample(side,&seconds,&exact)) {
+            deck_follow(d,&remote_decks[side],seconds,exact);
+            copy_takes_marks(d,&remote_decks[side]);
+        }
     } else if (!link_connected()) {
         /* Without a host only the two-device layout has PLAY for the copy. */
         if (d->follow) deck_follow_stop(d,g_set.single==2);
@@ -774,7 +811,8 @@ static void browser_press(int b) {
         else if (b == B_L2 && g_ui.sel>=0 && g_ui.sel<n &&
                  link_remote_library_entry(g_ui.sel)->kind==LIB_TRACK) {
             int local_deck=assigned_deck_b();
-            if (layout_single_multiplayer() && assigned_deck_b() && g_eng.deck[local_deck].track) {
+            if (layout_single_multiplayer() && assigned_deck_b() && g_eng.deck[local_deck].track && cue_copy_current() &&
+                !strcmp(link_remote_library_entry(g_ui.sel)->rel,link_remote_copy_rel())) {
                 editor_open(g_eng.deck[local_deck].track->path,g_lib.cache);
                 local_grid_preview = g_ed.open;
                 ui_toast("OPENING LOCAL CUE GRID PREVIEW");

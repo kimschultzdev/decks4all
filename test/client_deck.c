@@ -78,6 +78,7 @@ static void run(double s) { for (double end=now_seconds()+s;now_seconds()<end;) 
 static void tap(int b) { press(b); run(.03); release(b); run(.03); }
 static void host_does(int what) { int n=atomic_load(&host->done); atomic_store(&host->ask,what); (void)WAIT(atomic_load(&host->done)!=n,5); }
 
+static unsigned copy_track(void) { return link_remote_copy_track(); }
 static Deck *copy(void) { return &g_eng.deck[side]; }
 static int row(const char *title) {
     for (int i=0;i<link_remote_library_count();i++) if (strstr(link_remote_library_entry(i)->rel,title)) return i;
@@ -97,6 +98,33 @@ static int hot_button(int slot) {
 static void editor_hot(int slot,double hold) {
     int b=hot_button(slot);
     press(B_START); run(.03); press(b); run(hold); release(b); run(.03); release(B_START); run(.03);
+}
+static double edited_bpm, edited_first;
+static int same_grid(Truth t) { return fabs(t.bpm-edited_bpm)<.0006 && fabs(t.first-edited_first)<.0006; }
+static int host_has_edits(void) { Truth t=truth(); return same_grid(t) && t.cues.mask&2 && fabs(t.cues.hot[1]-7)<.01 && !(t.cues.mask&1); }
+static void raw_edit(int command,unsigned track,float v) { link_remote_command(command|side<<8|(track&0x3fffff)<<9,v); }
+static void test_edits(void) {
+    Truth was=truth();
+    g_ui.browser=1; g_ui.sel=row("Other"); tap(B_L2);
+    CHECK(WAIT(g_ed.open && g_ed.t && !strcmp(g_ed.t->title,"Other"),3) && !editor_local_preview_active(),"L2 on another row opens that track, on the host");
+    tap(B_B); (void)WAIT(!g_ed.open,2); run(.3);
+    g_ui.browser=1; g_ui.sel=row("Kick"); tap(B_L2);
+    CHECK(g_ed.open && editor_local_preview_active(),"L2 on the loaded track opens the copy");
+    if (!g_ed.open) return;
+    run(.1); CHECK(fabs(g_ed.t->bpm-was.bpm)<.001,"it starts with the host's grid (%.3f BPM)",g_ed.t->bpm);
+    editor_seek(5); run(.05); editor_hot(0,.1); editor_seek(7); run(.05); editor_hot(1,.1); editor_hot(0,.8);
+    for (int i=0;i<5;i++) { tap(B_UP); tap(B_RIGHT); }
+    edited_bpm=g_ed.t->bpm; edited_first=g_ed.t->first_beat;
+    CHECK(fabs(edited_bpm-was.bpm-.05)<.001,"edited: %.3f BPM, first beat %.4f s, hot cue 2 at 7 s",edited_bpm,edited_first);
+    tap(B_B); g_ui.browser=0;
+    CHECK(WAIT(host_has_edits(),3),"the host has all of it (%.3f BPM, %.4f s, cue at %.2f s)",truth().bpm,truth().first,truth().cues.hot[1]);
+    run(1); CHECK(host_has_edits() && fabs(copy()->track->bpm-edited_bpm)<.001,"and it stays that way on both");
+    /* half an edit, and one for a track that is gone, must not touch anything */
+    raw_edit(LINK_CMD_EDIT_FIRST,copy_track(),.3f); run(.2);
+    raw_edit(LINK_CMD_EDIT_BPM,copy_track()+1,99); raw_edit(LINK_CMD_EDIT_FIRST,copy_track(),.3f); run(.2);
+    raw_edit(LINK_CMD_EDIT_BPM,copy_track(),99); raw_edit(LINK_CMD_EDIT_FIRST,copy_track()+1,.3f); run(.2);
+    raw_edit(LINK_CMD_EDIT_FIRST,copy_track(),.3f); raw_edit(LINK_CMD_EDIT_HOT+1,copy_track()+1,-1); run(.3);
+    CHECK(host_has_edits(),"incomplete or outdated edits are ignored");
 }
 static void test_editor(void) {
     CHECK(WAIT(copy()->track && atomic_load(&copy()->track->analysed)==1 && atomic_load(&copy()->track->decode_state)==1,20),"the client has its copy, with a grid");
@@ -182,8 +210,13 @@ static void test_cue(void) {
 static void client(void) {
     CHECK(WAIT(link_connected() && link_remote_library_count()>=3,10),"connected, the library is here");
     CHECK(load("Kick"),"LOAD: the host has it");
-    if (side) test_editor();
+    if (side) { test_editor(); test_edits(); }
     test_cue();
+    if (side) {
+        CHECK(load("Kick") && WAIT(truth().bpm>0,10),"the edited track, loaded again");
+        run(.3); CHECK(host_has_edits(),"its edits were saved on the host");
+        g_ui.browser=0;
+    }
 }
 static void serve(void) {
     int what=atomic_exchange(&host->ask,0);

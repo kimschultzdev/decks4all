@@ -109,6 +109,10 @@ int link_remote_copy_state(void) {
     return copy_of.serial && copy_of.host==peer && copy_of.track==loaded[copy_of.deck];
 }
 const char *link_remote_copy_rel(void) { return copy_of.rel; }
+unsigned link_remote_copy_track(void) { return copy_of.track; }
+void link_remote_edit(int command,double v) {
+    link_remote_command(command | copy_of.deck<<8 | (copy_of.track&0x3fffff)<<9,(float)v);
+}
 void client_lib_navigate(int j, const char *path) {
     if (j < 0 || j > 1 || !path) return;
     ClientLib *cl = &client_libs[j];

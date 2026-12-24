@@ -33,10 +33,7 @@ static double norm_fb(double fb, double bpm) {
     return fb;
 }
 
-static void apply_grid(double bpm, double fb, int phase, int user) {
-    Track *t = g_ed.t;
-    if (bpm < 40) bpm = 40; if (bpm > 300) bpm = 300;
-    if (user) fb = norm_fb(fb, bpm);
+void editor_set_grid(Track *t, double bpm, double fb, int phase) {
     engine_lock();
     t->bpm = bpm; t->first_beat = fb; t->bar_phase = phase;
     atomic_store(&t->analysed, 1);
@@ -48,6 +45,13 @@ static void apply_grid(double bpm, double fb, int phase, int user) {
         }
     }
     engine_unlock();
+}
+
+static void apply_grid(double bpm, double fb, int phase, int user) {
+    Track *t = g_ed.t;
+    if (bpm < 40) bpm = 40; if (bpm > 300) bpm = 300;
+    if (user) fb = norm_fb(fb, bpm);
+    editor_set_grid(t, bpm, fb, phase);
     g_ed.user_grid = user;
     if (user) { g_ed.dirty = 1; g_ed.dirty_at = now_seconds(); }
     library_set_grid(t->path, bpm, user);
@@ -60,9 +64,18 @@ static void apply(double bpm, double fb, int user) {
     apply_grid(bpm, fb - phase * 60.0 / bpm, 0, user);
 }
 
+/* On a client's copy the file here is a temporary one: the host has the track. */
+static void send_grid(void) {
+    client_edit_grid(g_ed.t->bpm, norm_fb(g_ed.t->first_beat - g_ed.t->bar_phase * 60.0 / g_ed.t->bpm, g_ed.t->bpm));
+}
+static void store_cues(void) {
+    if (!editor_local_preview_active()) cues_save(g_cache_dir, g_ed.t->path, &g_ed.cues, 0);
+}
+
 static void save_now(void) {
     if (!g_ed.t || !g_ed.dirty) return;
-    if (g_ed.user_grid && has_grid()) {
+    if (g_ed.user_grid && has_grid() && editor_local_preview_active()) send_grid();
+    else if (g_ed.user_grid && has_grid()) {
         grid_override_save(g_cache_dir, g_ed.t->path, g_ed.t->bpm, g_ed.t->first_beat);
         od2_log("grid: saved %s  %.3f BPM  first beat %.4f s", g_ed.t->title, g_ed.t->bpm, g_ed.t->first_beat);
     }
@@ -93,7 +106,7 @@ void editor_open(const char *path, const char *cache_dir) {
 void editor_close(void) {
     if (!g_ed.open) return;
     save_now();
-    if (g_ed.cues_dirty) cues_save(g_cache_dir, g_ed.t->path, &g_ed.cues, 0);
+    if (g_ed.cues_dirty) store_cues();
     engine_lock();
     g_eng.ed_track = NULL; g_eng.ed_playing = 0;
     engine_unlock();
@@ -109,7 +122,8 @@ void editor_hotcue(int slot) {
     g_ed.cues.end[slot]=0;
     g_ed.cues.mask |= 1u<<slot;
     g_ed.cues_dirty=1;
-    cues_save(g_cache_dir,g_ed.t->path,&g_ed.cues,0);
+    store_cues();
+    if (editor_local_preview_active()) client_edit_hotcue(slot,p);
     for (int k=0;k<2;k++) {
         Deck *d=&g_eng.deck[k];
         if (d->track && !strcmp(d->track->path,g_ed.t->path)) d->cues=g_ed.cues;
@@ -129,16 +143,37 @@ void editor_hotcue_delete(int slot) {
     g_ed.cues.mask &= ~(1u << slot);
     g_ed.cues.hot[slot] = g_ed.cues.end[slot] = 0;
     g_ed.cues_dirty = 1;
-    cues_save(g_cache_dir, g_ed.t->path, &g_ed.cues, 0);
+    store_cues();
+    if (editor_local_preview_active()) client_edit_hotcue(slot, -1);
     editor_sync_cues();
     ui_toast("HOT CUE %d DELETED", slot + 1);
 }
 
+void editor_client_grid(Deck *d, double bpm, double downbeat) {
+    Track *t = d->track;
+    bpm = round(bpm * 1e4) / 1e4;                    /* it came as a float */
+    editor_set_grid(t, bpm, norm_fb(downbeat, bpm), 0);
+    library_set_grid(t->path, bpm, 1);
+    grid_override_save(track_cache_dir(), t->path, bpm, t->first_beat);
+    od2_log("grid: saved %s  %.3f BPM  first beat %.4f s (from a client)", t->title, bpm, t->first_beat);
+}
+
+void editor_client_hotcue(Deck *d, int slot, double seconds) {
+    CueBank *c = &d->cues;
+    if (seconds < 0) c->mask &= ~(1u << slot); else c->mask |= 1u << slot;
+    c->hot[slot] = seconds < 0 ? 0 : seconds; c->end[slot] = 0;
+    cues_save(track_cache_dir(), d->track->path, c, 0);
+    Deck *o = &g_eng.deck[!d->id];                   /* the same track may be on both, or in the editor here */
+    if (o->track && !strcmp(o->track->path, d->track->path)) o->cues = *c;
+    if (g_ed.t && !strcmp(g_ed.t->path, d->track->path)) g_ed.cues = *c;
+}
+
 void editor_hotcue_clear_all(void) {
     if (!g_ed.t || !g_ed.cues.mask) { ui_toast("NO HOT CUES TO CLEAR"); return; }
+    for (int i = 0; i < 8; i++) if (g_ed.cues.mask >> i & 1 && editor_local_preview_active()) client_edit_hotcue(i, -1);
     memset(&g_ed.cues, 0, sizeof g_ed.cues);
     g_ed.cues_dirty = 1;
-    cues_save(g_cache_dir, g_ed.t->path, &g_ed.cues, 0);
+    store_cues();
     editor_sync_cues();
     ui_toast("ALL HOT CUES CLEARED");
 }
@@ -342,6 +377,7 @@ void editor_revert(void) {
     apply_grid(g_ed.orig_bpm, g_ed.orig_fb, g_ed.orig_phase, g_ed.orig_user);
     if (!g_ed.orig_user) { grid_override_clear(g_cache_dir, g_ed.t->path); g_ed.dirty = 0; }
     else { g_ed.dirty = 1; g_ed.dirty_at = now_seconds(); }
+    if (editor_local_preview_active()) send_grid();
     g_ed.anchor = -1;
 }
 
@@ -353,5 +389,6 @@ void editor_auto(void) {
     free(r.wave);
     grid_override_clear(g_cache_dir, t->path);
     apply_grid(r.bpm, r.first_beat, r.bar_phase, 0);
+    if (editor_local_preview_active()) send_grid();
     g_ed.dirty = 0; g_ed.anchor = -1;
 }

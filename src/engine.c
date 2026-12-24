@@ -1863,7 +1863,7 @@ void deck_seek_seconds(Deck *d, double s) {
 /* The host's speed carries the copy; its position only corrects that. Small
  * errors (two sound cards, the network's unevenness) are averaged and steered
  * away with at most 2 % of speed. A large one is a jump on the host. */
-void deck_follow(Deck *d, const Deck *host, double seconds, int exact) {
+void deck_follow(Deck *d, const Deck *host, double seconds, double late) {
     if (!deck_ready(d) || !host->track) return;
     double rate = d->track->rate, end = total_frames(d->track), nominal = 1 + host->tempo, motion = host->cur_speed;
     int moves = host->playing || fabs(motion) > .01;
@@ -1891,13 +1891,15 @@ void deck_follow(Deck *d, const Deck *host, double seconds, int exact) {
     err /= rate;
     if (!moves || !there) {
         d->playing = 0; d->pll = 1;
-        if (exact && fabs(err) > .002) jump_to(d, want);
+        if (fabs(err) > .002) jump_to(d, want);              /* it stands still: also a late state is right */
     } else if (starts) {
         d->playing = 1; before = d->follow_err = 0; d->pll = motion / nominal;
         jump_to(d, want);
     } else {
-        /* one sample alone may be off; a second one, or a big step, is a jump */
-        int jumps = exact && (fabs(err) > .25 || (steady && fabs(err) > .06 && err * before > 0 && fabs(before) > .06));
+        /* One sample alone may be off. A second one, or a step too big for
+         * how late it is, is a jump. */
+        int exact = late <= 0;
+        int jumps = fabs(err) > .25 + late * fabs(motion) || (exact && steady && fabs(err) > .06 && err * before > 0 && fabs(before) > .06);
         if (exact) before = err;
         if (jumps) { jump_to(d, want); err = before = d->follow_err = 0; }
         if (!steady) { d->follow_err = 0; d->pll = (motion + (exact ? 8 * err : 0)) / nominal; }

@@ -32,7 +32,7 @@ static Result run(double s,double judged) {
             if (x>=lost) {
                 double held=x<100-late?0:.2;
                 host.cur_speed=motion;
-                deck_follow(copy,&host,fmax(0,pos+(unit()-.5)*.03*motion-held*motion),link_answer_exact(way+unit()*.02+held));
+                deck_follow(copy,&host,fmax(0,pos+(unit()-.5)*.03*motion-held*motion),link_answer_late(way+unit()*.02+held));
             }
         }
         double was=copy->pos, dt=STEP/(double)RATE; float out[STEP*2];
@@ -87,6 +87,12 @@ int main(int argc,char **argv) {
     lost=30; holds("30 % of the packets lost",.5);
     lost=0; late=10; holds("10 % of them late by 200 ms",.5); late=0;
     way=.3; pos+=.2; holds("a slow network, every answer takes 0.3 s",1.5); way=.03;
+    /* for a while every packet is held up: what cannot be due to that still counts */
+    holds("a quick network again",.5); late=100; pos+=2; run(.3,.1);
+    CHECK(fabs(copy->pos/RATE-pos)<.3,"all packets late, and a jump of 4 beats: it is not missed (%.2f s off)",copy->pos/RATE-pos);
+    late=0; holds("on time again",1); late=100; pos+=.15; platter(0,0); run(.3,.1);
+    CHECK(!copy->playing && fabs(copy->pos/RATE-pos)<.02,"late, but the host stands still: that is where it is (%.0f ms off)",(copy->pos/RATE-pos)*1000);
+    late=0; platter(0,1); holds("and on",1);
     lost=100; double from=copy->pos; Result r=run(1,1);
     CHECK(copy->playing && r.skips==0 && r.worst<.03,"no packets for a second: it plays on, %.1f ms off, %d skips",r.worst*1000,r.skips);
     CHECK(copy->pos>from+.9*RATE,"and it did move");

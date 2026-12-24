@@ -493,9 +493,9 @@ void    deck_beat_jump(Deck *d, double beats);
 void    deck_seek_seconds(Deck *d, double s);
 /* A client's copy of the track on the host's deck: play it where the host is
  * (`host` as in remote_decks, `seconds` its position now). Call it for every
- * state that arrives; without any the copy plays on. exact = 0: the state was
- * late, so do what it says but do not trust its position. */
-void    deck_follow(Deck *d, const Deck *host, double seconds, int exact);
+ * state that arrives; without any the copy plays on. `late`: the state was held
+ * up, by at most so many seconds, and `seconds` may be that far behind. */
+void    deck_follow(Deck *d, const Deck *host, double seconds, double late);
 void    deck_follow_stop(Deck *d, int keep_playing);
 void    deck_hpf_toggle(Deck *d);
 void    deck_hotcue(Deck *d, int i);                /* empty: set it here; set: jump there and play */
@@ -593,8 +593,8 @@ int  link_remote_copy_state(void);
 const char *link_remote_copy_rel(void);
 unsigned link_remote_copy_track(void);
 void link_remote_edit(int command,double v);                    /* for that track */
-int  link_answer_exact(double rtt);
-int  link_remote_sample(int side,double *seconds,int *exact);   /* 1 = a new state, once */
+double link_answer_late(double rtt);
+int  link_remote_sample(int side,double *seconds,double *late);   /* 1 = a new state, once */
 void remote_copy_start(int host);
 void remote_copy_stop(void);
 void remote_copy_set_cache(const char *cache);

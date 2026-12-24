@@ -19,15 +19,15 @@ static int total=-1;
 static double updated[3];
 /* The last state of each deck, for deck_follow(): the position as sent, when it
  * arrived, and how long after the packet it answers. */
-static struct { int fresh,exact; double pos,at; } sample[3];
+static struct { int fresh; double pos,at,late; } sample[3];
 static double sent_at[64];                         /* our last packets, by sequence */
 static double usual;                               /* the time an answer needs when nothing holds it up */
 /* A packet held up on its way says where the host was, not where it is. What
  * counts as held up depends on the network: on a slow one all are slow, and
  * `usual` gets there within a second. */
-int link_answer_exact(double rtt) {
+double link_answer_late(double rtt) {
     usual=usual>0?fmin(rtt,usual*1.03+.0005):rtt;
-    return rtt<usual*1.5+.04;
+    return rtt<usual*1.5+.04?0:rtt;
 }
 /* the track last LOADed from here, as the host numbers it */
 static struct { uint32_t host; unsigned track,serial; int deck; char rel[256]; } copy_of;
@@ -95,12 +95,12 @@ double remote_seconds(int k) {
     double age=fmin(.12,fmax(0,now_seconds()-updated[k]));
     return d->pos/1000.+age*d->cur_speed;
 }
-int link_remote_sample(int k,double *seconds,int *exact) {
+int link_remote_sample(int k,double *seconds,double *late) {
     if (!linked || !sample[k].fresh) return 0;
     double age=now_seconds()-sample[k].at;
     sample[k].fresh=0;
     *seconds=sample[k].pos+age*remote_decks[k].cur_speed;
-    *exact=sample[k].exact && age<.25;
+    *late=age<.25?sample[k].late:sample[k].late+age;
     return 1;
 }
 unsigned link_remote_copy_serial(void) { return copy_of.serial; }
@@ -336,8 +336,13 @@ static void accept_cache(CachePacket *p,double now,double at) {
         }
         pos+=delay*d->cur_speed;
         sample[k].pos=pos; sample[k].at=at; sample[k].fresh=1;
-        sample[k].exact=sequence-seq<64 && link_answer_exact(at-sent_at[seq%64]);
+        sample[k].late=sequence-seq<64?link_answer_late(at-sent_at[seq%64]):9;
         if(fabs(prediction-pos)<.08) pos=.7*prediction+.3*pos;
+        /* The host takes a LOAD when the first packet with it arrives. Still
+         * playing in the state after that one: it has refused. */
+        if(queued>=0 && k==((queued>>16)&1) && (int32_t)(seq-queued_seq)>=0 && queued_seen++ && (flags&1)) {
+            queued=-1; ui_toast("Pause Deck %c to load",'A'+k);
+        }
         updated[k]=now; d->pos=pos*1000; d->playing=flags&1; d->cue=ntohl(v.cue);
     } else if(ntohl(p->type)==PEAKS && loaded[k]==rev && t->wave &&
               ix==(unsigned)atomic_load(&t->wave_cols) && n<=CHUNK && ix+n<=MAX_WAVE_COLS) {

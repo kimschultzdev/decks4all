@@ -278,11 +278,11 @@ static void cue_copy_tick(void) {
         }
     }
     if (!cue_copy_loaded()) return;
-    double seconds; int exact;
+    double seconds, late;
     if (cue_copy_current()) {
         if (side) g_eng.pfl[1]=g_eng.pfl[0];     /* the host's cue button for this deck, as on the screen */
-        if (link_remote_sample(side,&seconds,&exact)) {
-            deck_follow(d,&remote_decks[side],seconds,exact);
+        if (link_remote_sample(side,&seconds,&late)) {
+            deck_follow(d,&remote_decks[side],seconds,late);
             copy_takes_marks(d,&remote_decks[side]);
         }
     } else if (!link_connected()) {
@@ -831,7 +831,8 @@ static void browser_press(int b) {
         else if ((b==B_Y || b==B_B || b==B_RIGHT || b==B_A) && g_ui.sel>=0 && g_ui.sel<n) {
             int deck = layout_double_multiplayer() ? (b==B_B||b==B_A?1:0) : assigned_deck_b();
             int track = link_remote_library_entry(g_ui.sel)->kind==LIB_TRACK;
-            if (track && remote_decks[deck].playing) { ui_toast("Pause Deck %c to load",'A'+deck); return; }   /* the host refuses it */
+            /* The host decides: what is known here about its deck is a moment
+             * old, and it may have stopped. */
             link_remote_library_request(g_ui.sel, deck);
             ui_toast(track?"LOADING ON HOST":"OPENING FOLDER");
         }

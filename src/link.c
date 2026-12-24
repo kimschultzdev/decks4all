@@ -56,6 +56,8 @@ static int lib_request_in[2] = {-1,-1};
 static int request_deck, request_deck_in[2];
 static int queued=-1;
 static double queued_at;
+static uint32_t sequence;                          /* of our last packet */
+static uint32_t queued_seq; static int queued_seen;   /* the first packet with it, and states since */
 static unsigned queued_revision,request_revision[2];
 static unsigned identity[3], loaded[3];
 static int requested_tab=-1;
@@ -220,6 +222,7 @@ const RemoteLibEntry *link_remote_library_entry(int i) { return i >= 0 && i < g_
 void link_remote_library_request(int i, int deck) {
     if (i >= 0 && i < g_remote_lib_n) {
         queued=i | (deck ? 0x10000 : 0); queued_revision++; queued_at=now_seconds();
+        queued_seq=sequence+1; queued_seen=0;
     }
 }
 static int request_client_slot = -1;
@@ -296,7 +299,7 @@ static void collect_art(unsigned source,unsigned serial) {
     SDL_UnlockMutex(mail);
 }
 static unsigned destination;
-static uint32_t id, peer, sequence, received, echo, arrival, generation, leader;
+static uint32_t id, peer, received, echo, arrival, generation, leader;
 static uint32_t version[PARAMS], cached[PARAMS];
 static double next_send,last_seen,delay,first_seen;
 static atomic_int linked;

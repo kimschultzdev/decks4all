@@ -36,9 +36,10 @@ static int side, failures;            /* the deck this client plays */
 static double audio_t0, level; static long blocks; static int silent, live;
 static double heard(void) { return live?now_seconds():audio_t0+blocks*480./48000; }
 static double place(int k) { return g_eng.deck[k].track?(live?deck_display_pos(k,now_seconds()):g_eng.deck[k].pos)/g_eng.deck[k].track->rate:0; }
+static double level_sum; static long level_n;
 static void loudness(const float *out,int n) {
     double sum=0; for (int i=0;i<n*2;i++) sum+=fabs(out[i]);
-    level=.9*level+.1*sum/(n*2);
+    level=.9*level+.1*sum/(n*2); level_sum+=sum/(n*2); level_n++;
 }
 static void audio(void) {
     if (live) { loudness(engine_cue_buffer(),480); return; }
@@ -74,6 +75,8 @@ static Truth truth(void) {
     return t;
 }
 static void run(double s) { for (double end=now_seconds()+s;now_seconds()<end;) pump(); }
+/* A kick is loud or silent depending on when one looks: two whole beats of it. */
+static double average(void) { level_sum=level_n=0; run(1); return level_n?level_sum/level_n:0; }
 #define WAIT(expr,limit) ({ double end_=now_seconds()+(limit); while (!(expr) && now_seconds()<end_) pump(); !!(expr); })
 static void tap(int b) { press(b); run(.03); release(b); run(.03); }
 static void host_does(int what) { int n=atomic_load(&host->done); atomic_store(&host->ask,what); (void)WAIT(atomic_load(&host->done)!=n,5); }
@@ -185,10 +188,10 @@ static void test_cue(void) {
     run(.3); CHECK(!truth().playing && !copy()->playing,"it waits, as the host's deck does");
     act(ACT_A_PFL); CHECK(WAIT(g_eng.pfl[side],2),"the CUE button turns the headphones on");
     act(ACT_A_PLAY); follows("PLAY");
-    double loud=level; CHECK(loud>.001,"it is heard (level %.3f)",loud);
+    double loud=average(); CHECK(loud>.001,"it is heard (level %.3f)",loud);
     int bass=side*5+3, others=!side*5+3;               /* channels as on the host: gain, high, mid, low, volume */
-    mixer_set(others,0); run(.6); double same=level; mixer_set(others,.5f);
-    mixer_set(bass,0); run(.6); double cut=level; mixer_set(bass,.5f);
+    mixer_set(others,0); run(.6); double same=average(); mixer_set(others,.5f);
+    mixer_set(bass,0); run(.6); double cut=average(); mixer_set(bass,.5f);
     CHECK(same>loud*.5 && cut<loud*.3,"this deck's EQ works on it, the other deck's does not (level %.3f, %.3f)",cut,same);
     act(ACT_A_JUMP_FWD); follows("beat jump");
     act(ACT_A_JUMP_BACK); act(ACT_A_JUMP_BACK); follows("two jumps back");
@@ -199,6 +202,15 @@ static void test_cue(void) {
     g_ui.browser=1; g_ui.sel=row("Other"); tap(B_A); follows("LOAD while it plays");
     CHECK(truth().loads==loads && copy()->track==was,"the host refuses it, and the client keeps its copy");
     g_ui.browser=0; act(ACT_A_PLAY); follows("PAUSE");
+    act(ACT_A_PLAY); (void)WAIT(truth().playing && remote_decks[side].playing,3);
+    g_ui.browser=1; g_ui.sel=row("Other"); tap(B_A); run(.4); g_ui.browser=0;
+    act(ACT_A_PLAY); (void)WAIT(!truth().playing,3); host_does(HOST_LOAD_TONE); run(.7);
+    CHECK(!strcmp(truth().title,"Tone") && link_remote_copy_state()!=1,"refused, and then the host's DJ loads something: that is not this LOAD");
+    CHECK(load("Kick") && has_copy("Kick"),"LOAD again"); g_ui.browser=0;
+    act(ACT_A_PLAY); (void)WAIT(truth().playing && remote_decks[side].playing,3);
+    g_ui.browser=1; g_ui.sel=row("Other"); mapping_action(ACT_A_PLAY,1); mapping_action(ACT_A_PLAY,0); press(B_A); release(B_A);
+    CHECK(WAIT(!strcmp(truth().title,"Other"),3) && has_copy("Other"),"PAUSE and at once LOAD: the host has stopped, so it loads"); g_ui.browser=0;
+    CHECK(load("Kick") && has_copy("Kick"),"and back"); g_ui.browser=0;
     mixer_set(!side*5,.75f); CHECK(WAIT(fabs(host->deck[!side].trim-6)<.1,3),"the other deck's GAIN is at +6 dB");
     CHECK(load("Other") && has_copy("Other"),"the next track, and its copy"); g_ui.browser=0;
     run(.5); CHECK(fabs(host->deck[!side].trim-6)<.1,"that GAIN is still there on the host (%+.1f dB)",host->deck[!side].trim);

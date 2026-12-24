@@ -72,6 +72,12 @@ static float envf(const char *k, float d) { const char *v = getenv(k); return v 
 static const char *envs(const char *k, const char *d) { const char *v = getenv(k); return v && *v ? v : d; }
 
 static char g_music[1024], g_data[1024], g_cache[1024];
+/* the SD card test starts 2 s after the first frame (the browser is up) */
+static void sd_maybe_start(void) {
+    static Uint32 first;
+    if (!first) first = SDL_GetTicks() | 1;
+    else if (SDL_GetTicks() - first > 2000) sdtest_start(g_music);
+}
 static int  g_pending_cue[2];
 static int  g_quit;
 static int  g_editor_hot_pending[B_COUNT], g_editor_hot_deleted[B_COUNT], g_editor_hot_slot[B_COUNT];
@@ -1083,6 +1089,7 @@ static void rows_menu_press(int b, int n, void (*change)(int, int)) {
 static void settings_press(int b) {
     if (g_ui.sub == 1) { mapping_menu_press(b); return; }
     if (g_ui.sub == 5) { rows_menu_press(b, NSTEMROWS, stem_row_change); return; }
+    if (g_ui.sub == 9) { rows_menu_press(b, NACACHEROWS, acache_row_change); return; }
     if (g_ui.sub == 8) { rows_menu_press(b, DVS_ROWS, dvs_change); return; }
     if (g_ui.sub == 7 || g_ui.sub == 6) {
         if (g_ui.sub == 7) rows_menu_press(b, LINK_ROWS, link_change);
@@ -1659,11 +1666,12 @@ static void continuous(float dt) {
             for (int b = B_UP; b <= B_RIGHT; b++)
                 if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
                     g_repeat_at[b] = now;
-                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : audio_row_count();
+                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : g_ui.sub == 9 ? NACACHEROWS : audio_row_count();
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
                     else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                     else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
+                    else if (g_ui.sub == 9 && g_ui.sub_sel <= 1) acache_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                 }
     } else if (g_ui.settings) {
         for (int b = B_UP; b <= B_RIGHT; b++)
@@ -1998,6 +2006,12 @@ static void run_cmd(const char *c) {
     else if (IS("cuelvl")) { g_set.cue_level = (int)v; g_eng.cue_level = v / 100.f; }
     else if (IS("mono")) { g_set.master_mono = (int)v; g_eng.master_mono = (int)v; }
     else if (IS("subsel")) g_ui.sub_sel = (int)v;
+    else if (IS("acachestatus")) {                  /* what Settings > Audio cache shows, per deck */
+        AcacheStatus st; acache_status(&st);
+        od2_log("acache status: A ref=%d window=%lld points=%lld files=%lld lowres=%lld | B ref=%d window=%lld points=%lld files=%lld lowres=%lld",
+                st.reference[0], st.need[0].window, st.need[0].points, st.need[0].files, st.need[0].lowres,
+                st.reference[1], st.need[1].window, st.need[1].points, st.need[1].files, st.need[1].lowres);
+    }
     else if (IS("sub")) { g_ui.sub = (int)v; g_ui.sub_sel = 0; }
     else if (!strncmp(c, "midi=", 5)) {               /* midi=90 24 64: raw bytes in hex */
         uint8_t mb[64]; int mn = 0; const char *p = c + 5;
@@ -2181,7 +2195,7 @@ static int run_test(void) {
     if (envi("OD2_WAIT_ANALYSIS", 0))                  /* screenshots of finished decks: wait for BPM / grid / waveform (2 min at most) */
         for (int i = 0; i < 6000; i++) {
             int busy = 0;
-            for (int k = 0; k < 2; k++) { Track *t = g_eng.deck[k].track; if (t && atomic_load(&t->decode_state) >= 0 && !atomic_load(&t->analysed)) busy = 1; }
+            for (int k = 0; k < 2; k++) { Track *t = g_eng.deck[k].track; if (t && atomic_load(&t->decode_state) >= 0 && (!atomic_load(&t->analysed) || atomic_load(&t->lowres_busy))) busy = 1; }
             if (!busy) break;
             SDL_Delay(20);
         }
@@ -2210,6 +2224,8 @@ static int run_test(void) {
         }
         if (!remote_library_client()) editor_poll();
         mapping_midi_poll();
+        acache_tick();
+        sd_maybe_start();
         static int was_playing[2];
         engine_render(buf, 512);
         for (int k = 0; k < 2; k++) {              /* phase at the moment a deck starts */
@@ -2222,7 +2238,29 @@ static int run_test(void) {
         }
         float pk = 0;
         for (int i = 0; i < 1024; i++) { float v = buf[i]; if (fabsf(v) > pk) pk = fabsf(v); s16[i] = (int16_t)lrintf(v * 32767); }
-        if (g_eng.deck[0].playing || g_eng.deck[1].playing) { playing_blocks++; if (pk < 1e-4f) silent_blocks++; }
+        for (int k = 0; k < 2; k++) {                   /* late joins on long tracks */
+            static int seen[2];
+            Deck *d = &g_eng.deck[k];
+            int jn = atomic_load(&d->join_n);
+            if (jn != seen[k]) { seen[k] = jn; od2_log("join: target %.3f s landed at %.3f s, %.1f ms late", d->join_log_target, d->join_log_pos, d->join_log_late_ms); }
+            static int sseen[2];
+            int sn = atomic_load(&d->lr_starts);
+            if (sn != sseen[k]) { sseen[k] = sn; od2_log("lowres: start at frame %lld", (long long)d->lr_t0); }
+            static int lseen[2];
+            int ln = atomic_load(&d->lr_n);
+            if (ln != lseen[k]) { lseen[k] = ln; od2_log("lowres: bridged %.1f ms", d->lr_log_ms); }
+        }
+        if (g_eng.deck[0].playing || g_eng.deck[1].playing) {
+            playing_blocks++;
+            static int run; static double run_t, run_a, run_b;   /* silent runs: where they start and how long they are */
+            if (pk < 1e-4f) {
+                silent_blocks++;
+                if (!run++) { run_t = t; run_a = deck_seconds(&g_eng.deck[0]); run_b = deck_seconds(&g_eng.deck[1]); }
+            } else if (run) {
+                od2_log("silent: %d blocks from t=%.3f  A %.3f s  B %.3f s", run, run_t, run_a, run_b);
+                run = 0;
+            }
+        }
         if (wav) fwrite(s16, 2, 1024, wav);
         if (arr) {                                    /* the device-arranged output, OD2_WAV_ARR channels */
             static float ab[512 * 8]; static int16_t a16[512 * 8];
@@ -2232,6 +2270,11 @@ static int run_test(void) {
         }
         frames_out += 512;
         t += 512.0 / g_eng.rate;
+        {   /* OD2_PACE=N: N simulated seconds per real second (background threads keep up) */
+            static double pace = -1, wall0;
+            if (pace < 0) { pace = envf("OD2_PACE", 0); wall0 = now_seconds(); }
+            if (pace > 0) { double ahead = t / pace - (now_seconds() - wall0); if (ahead > 0.001) SDL_Delay((Uint32)(ahead * 1000)); }
+        }
         if (g_fake_on) continuous((float)(512.0 / g_eng.rate));   /* stick tests: run the stick handling */
         played_update((float)(512.0 / g_eng.rate));
         if (t >= next_log) {
@@ -2247,6 +2290,8 @@ static int run_test(void) {
     }
     while (ci < nc) run_cmd(cmds[ci++].c);
     od2_log("test: %d playing blocks, %d silent (dropouts)", playing_blocks, silent_blocks);
+    od2_log("pcm: peak %lld MB decoded audio", atomic_load(&g_pcm_peak) >> 20);
+    od2_log("pcm: now %lld MB decoded audio", atomic_load(&g_pcm_bytes) >> 20);
     if (wav) {
         uint32_t data = frames_out * 4, riff = 36 + data, sr = g_eng.rate, br = sr * 4, fmtlen = 16;
         uint16_t pcm = 1, ch = 2, ba = 4, bits = 16;
@@ -2452,6 +2497,8 @@ int main(int argc, char **argv) {
     double work_acc = 0; int work_n = 0;
     double next_mem = last + 15;
     while (!g_quit) {
+        acache_tick();
+        sd_maybe_start();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             switch (e.type) {

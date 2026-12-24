@@ -19,14 +19,14 @@
 #   make switch     Nintendo Switch homebrew .NRO (Docker + devkitPro)
 
 VERSION = 1.6.2
-SRC = src/main.c src/engine.c src/track.c src/analysis.c src/library.c src/ui.c \
+SRC = src/main.c src/engine.c src/track.c src/decoder.c src/analysis.c src/library.c src/ui.c \
       src/settings.c src/fx.c src/editor.c src/mapping.c src/fonts.c src/third.c src/plat.c src/key.c \
-      src/stems.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
+      src/stems.c src/lowres.c src/acache.c src/pcmcache.c src/sdtest.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
       src/m4a.c $(wildcard third_party/faad2/libfaad/*.c) \
       third_party/alac/alac_dec.c third_party/alac/ag_dec.c third_party/alac/dp_dec.c \
       third_party/alac/matrix_dec.c third_party/alac/ALACBitUtilities.c \
       src/cuering.c src/remote_copy.c
-HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
+HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/acache.h src/lowres.h src/tmpname.h src/cachesrc.h src/plat.h src/m4a.h src/cuering.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
 
 CFLAGS  ?= -O3
 CFLAGS  += -fno-math-errno -std=gnu11 -Wall -Wno-misleading-indentation -Wno-unused-function
@@ -208,7 +208,7 @@ android-tools:
 	sh platform/android/prepare.sh
 android:
 	sh platform/android/package.sh
-checks: host tempo-test
+checks: host tempo-test lowres-test acache-test track-valid-test
 	sh test/touch.sh
 	sh test/split_deck.sh
 	sh test/player_test.sh
@@ -222,6 +222,34 @@ checks: host tempo-test
 	sh test/fn_layer.sh
 	sh test/mixer_mode.sh
 	sh test/cache_long.sh
+	sh test/seek_test.sh
+	sh test/acache_settings.sh
+	sh test/long_track.sh
+	sh test/sdtest.sh
+	sh test/short_decode.sh
+	sh test/lowres_bg.sh
+	sh test/remote_discplay.sh
+
+.PHONY: lowres-test
+lowres-test: build/lowres_test
+	./build/lowres_test
+build/lowres_test: test/lowres_test.c src/lowres.c src/lowres.h src/tmpname.h src/cachesrc.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/lowres_test.c src/lowres.c -lm
+
+.PHONY: acache-test
+acache-test: build/acache_test
+	./build/acache_test
+build/acache_test: test/acache_test.c src/acache.c src/acache.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/acache_test.c src/acache.c -lm
+
+.PHONY: track-valid-test
+track-valid-test: build/track_valid_test
+	./build/track_valid_test
+build/track_valid_test: test/track_valid_test.c src/od2.h
+	mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -o $@ test/track_valid_test.c
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

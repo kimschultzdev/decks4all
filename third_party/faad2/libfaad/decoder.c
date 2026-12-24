@@ -572,6 +572,16 @@ void NeAACDecClose(NeAACDecHandle hpDecoder)
     if (hDecoder) faad_free(hDecoder);
 }
 
+void NeAACDecSetPnsSeed(NeAACDecHandle hpDecoder, unsigned long index)
+{
+    NeAACDecStruct* hDecoder = (NeAACDecStruct*)hpDecoder;
+    if (hDecoder)
+    {
+        hDecoder->pns_seed_set = 1;
+        hDecoder->pns_seed = (uint32_t)index;
+    }
+}
+
 void NeAACDecPostSeekReset(NeAACDecHandle hpDecoder, long frame)
 {
     NeAACDecStruct* hDecoder = (NeAACDecStruct*)hpDecoder;
@@ -975,6 +985,16 @@ static void* aac_frame_decode(NeAACDecStruct *hDecoder,
 #ifdef ANALYSIS
     dbg_count = 0;
 #endif
+
+    /* decks4all: per-frame PNS seed (NeAACDecSetPnsSeed) */
+    if (hDecoder->pns_seed_set)
+    {
+        uint32_t x = hDecoder->pns_seed * 0x9E3779B1u;
+        x ^= x >> 15; x *= 0x85EBCA77u; x ^= x >> 13;
+        hDecoder->__r1 = 0x2bb431eau ^ x;
+        hDecoder->__r2 = (0x206155b7u + x * 0xC2B2AE3Du) | 1u;
+        hDecoder->pns_seed_set = 0;
+    }
 
     /* decode the complete bitstream */
 #ifdef DRM

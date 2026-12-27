@@ -83,6 +83,11 @@ static int  g_editor_hot_pending[B_COUNT], g_editor_hot_deleted[B_COUNT], g_edit
 const char *BNAME[B_COUNT] = { "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "SELECT", "START",
                                "L3", "R3", "UP", "DOWN", "LEFT", "RIGHT" };
 static int    g_map[64];
+/* Native pad: buttons the firmware's map puts on an axis ("2+" = axis 2 going
+ * up), which is how some ROCKNIX devices name their triggers. The map is right;
+ * reading all of it here covers every such device without a keymap for each. */
+static struct { int axis, dir, btn, on; } g_axis_btn[B_COUNT];
+static int    g_axis_btns;
 static int    g_held[B_COUNT];
 static int    g_fn_held;                 /* FN is down (any source): the FN layer */
 static Uint32 g_down_at[B_COUNT], g_repeat_at[B_COUNT];
@@ -127,6 +132,7 @@ static void pad_guide_check(void) {
 
 static void pad_config(void) {
     for (int i = 0; i < 64; i++) g_map[i] = -1;
+    g_axis_btns = 0;
     struct { const char *env; int def; int btn; } m[] = {
         { "OD2_BTN_EAST", 1, B_A }, { "OD2_BTN_SOUTH", 0, B_B }, { "OD2_BTN_NORTH", 2, B_X }, { "OD2_BTN_WEST", 3, B_Y },
         { "OD2_BTN_L1", 4, B_L1 }, { "OD2_BTN_R1", 5, B_R1 }, { "OD2_BTN_L2", 6, B_L2 }, { "OD2_BTN_R2", 7, B_R2 },
@@ -135,7 +141,15 @@ static void pad_config(void) {
         { "OD2_BTN_UP", 13, B_UP }, { "OD2_BTN_DOWN", 14, B_DOWN }, { "OD2_BTN_LEFT", 15, B_LEFT }, { "OD2_BTN_RIGHT", 16, B_RIGHT },
     };
     for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) {
+        const char *v = getenv(m[i].env);
+        if (v && *v == 'h') continue;              /* "h0up": a hat, read from its own events */
         int idx = envi(m[i].env, m[i].def);
+        char sign = v && *v ? v[strlen(v) - 1] : 0;
+        if (sign == '+' || sign == '-') {          /* "2+": an axis, not button 2 */
+            g_axis_btn[g_axis_btns].axis = idx; g_axis_btn[g_axis_btns].dir = sign == '+' ? 1 : -1;
+            g_axis_btn[g_axis_btns].btn = m[i].btn; g_axis_btn[g_axis_btns++].on = 0;
+            continue;
+        }
         if (idx >= 0 && idx < 64) g_map[idx] = m[i].btn;
     }
     g_axis[0] = envi("OD2_AXIS_LX", 0); g_axis[1] = envi("OD2_AXIS_LY", 1);
@@ -2575,6 +2589,18 @@ int main(int argc, char **argv) {
                 break;
             case SDL_DROPFILE:
                 if (e.drop.file) { drop_path(e.drop.file); SDL_free(e.drop.file); }
+                break;
+            case SDL_JOYAXISMOTION:                    /* native: triggers the firmware's map puts on an axis */
+                if (g_gc) break;
+                for (int i = 0; i < g_axis_btns; i++) {
+                    if (g_axis_btn[i].axis != e.jaxis.axis) continue;
+                    int v = e.jaxis.value * g_axis_btn[i].dir, b = g_axis_btn[i].btn;
+                    int on = g_axis_btn[i].on ? v > 8000 : v > 16000;
+                    if (on == g_axis_btn[i].on) continue;
+                    g_axis_btn[i].on = on; g_ui.kb_hints = 0;
+                    snprintf(g_ui.pad_debug, sizeof g_ui.pad_debug, "axis %d %s -> %s", e.jaxis.axis, on ? "down" : "up", BNAME[b]);
+                    if (on) press(b); else release(b);
+                }
                 break;
             case SDL_JOYHATMOTION: {
                 if (g_gc) break;

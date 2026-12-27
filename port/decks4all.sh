@@ -29,6 +29,16 @@ for p in SOUTH EAST NORTH WEST SELECT START DPAD_UP:UP DPAD_DOWN:DOWN DPAD_LEFT:
   v="$(eval echo "\${DEVICE_BTN_${src}:-}")"
   [ -n "$v" ] && export "OD2_BTN_${dst}=$v"
 done
+# Sticks: the same map names their axes ("3+" = right is axis 3 going up). On
+# some pads axis 2 is a trigger, so the right stick is not always 2 and 3.
+for p in AL_RIGHT:LX AL_DOWN:LY AR_RIGHT:RX AR_DOWN:RY; do
+  src="${p%%:*}"; dst="${p#*:}"
+  v="$(eval echo "\${DEVICE_BTN_${src}:-}")"
+  case "$v" in
+    [0-9]*+) export "OD2_AXIS_${dst}=${v%+}" ;;
+    [0-9]*-) export "OD2_AXIS_${dst}=${v%-}" "OD2_INVERT_${dst}=1" ;;
+  esac
+done
 [ -f "$GAMEDIR/pad.conf" ] && { set -a; . "$GAMEDIR/pad.conf"; set +a; }
 
 export OD2_MUSIC="${OD2_MUSIC:-/$directory/music}"

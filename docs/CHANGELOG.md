@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Triggers and sticks on ROCKNIX pads that put the triggers on an axis**
+  (Anbernic RG DS). The firmware's map names them `2+` and `5+`, which were read
+  as buttons 2 and 5: X became L2, R1 became R2, and the D-pad's `h0up` took B.
+  The right stick was read from the L2 trigger, so deck B jogged backwards all
+  the time. The launcher now passes the map's stick axes too (`OD2_AXIS_*`).
+
 ## 1.6.2
 
 Fixes for library sharing with a one-deck client, and one for every grid editor.

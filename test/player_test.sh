@@ -91,3 +91,4 @@ OD2_SCRIPT="0:A.seek=15,0:B.seek=45,0:settings=1,0:shot=$root/init.png,0:setting
 OD2_SCRIPT="0:A.seek=15,0:B.seek=45,2:shot=$root/wide.png" build/decks4all.host >"$root/wide.log" 2>&1
 cmp "$root/expanded.png" "$root/wide.png"
 echo 'Overview resize checks passed'
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$root"

@@ -62,3 +62,4 @@ absent 'LEFT A_KILL_HI' "$m"                        # moved, not copied
 absent '^fn .* BROWSER$' "$m"
 
 echo 'FN layer checks passed'
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$root"

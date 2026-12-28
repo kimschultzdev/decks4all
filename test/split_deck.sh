@@ -33,3 +33,4 @@ for mode in (4, 5):
         print(mode,second,measured)
         assert all(abs(x-y)<=4 for x,y in zip(measured,want)),want
 PY
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$root"

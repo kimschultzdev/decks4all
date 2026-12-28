@@ -19,4 +19,6 @@ ffmpeg -loglevel error -f lavfi -i 'sine=frequency=440:duration=60' music/Tone.w
 [ $# -gt 0 ] || set -- '2 1' '3 1' '3 0' '2 1 live'
 failed=0
 for config in "$@"; do rm -rf host client; ./check $config || failed=1; done
+cd ../..
+[ $failed = 1 ] || [ -n "${OD2_KEEP:-}" ] || rm -rf "$root"
 exit $failed

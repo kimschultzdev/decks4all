@@ -94,3 +94,4 @@ grep -qx 'layout_mirror_strip = 1' "$base/mirror/settings.conf"
 OD2_DATA="$base/mirror" OD2_SECONDS=2 OD2_SCRIPT="0:settings=1,0.5:settings=0" build/decks4all.host >"$base/mirror-restart.log" 2>&1
 grep -qx 'layout_mirror_strip = 1' "$base/mirror/settings.conf"
 echo "Mirrored mixer strip: off by default, saved and restored"
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$base"

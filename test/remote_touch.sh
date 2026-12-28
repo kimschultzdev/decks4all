@@ -17,3 +17,5 @@ ffmpeg -loglevel error -f lavfi -i 'sine=frequency=440:duration=20' music/set/To
 for config in '3 0' '3 1' '4 0' '4 1' '2 1'; do
     ./check $config
 done
+cd ../..
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$root"

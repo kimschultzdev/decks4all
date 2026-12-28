@@ -62,3 +62,4 @@ OD2_DATA="$root/single" OD2_SCRIPT="0:browser=0,0.1:press=Y,0.1:release=Y,0.2:mi
 test "$(get 1 mode) $(get 1 mixer)" = "0 1" || fail "single deck: opens the MIXER panel"
 
 echo 'Mixer mode checks passed'
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$root"

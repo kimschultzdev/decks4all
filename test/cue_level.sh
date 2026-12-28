@@ -30,4 +30,4 @@ level 50 "1:press=RIGHT,1.05:release=RIGHT" 51 tab-tap-up
 level 50 "1:press=RIGHT,2.05:release=RIGHT" 57 tab-hold-up
 level 50 "1:press=LEFT,2.05:release=LEFT" 43 tab-hold-down
 echo "cue_level: ok"
-rm -rf "$base"
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$base"

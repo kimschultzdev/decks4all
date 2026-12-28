@@ -37,4 +37,4 @@ SDL_VIDEODRIVER=dummy OD2_TEST=1 OD2_DATA="$base/data" OD2_MUSIC="$base/music" O
   OD2_SECONDS=1 OD2_SCRIPT="" build/decks4all.host >"$base/deck.log" 2>&1
 if grep -q '^.*analysis: long mix' "$base/deck.log"; then echo "deck load analysed again"; exit 1; fi
 echo "cache_long: ok"
-rm -rf "$base"
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$base"

@@ -38,3 +38,4 @@ grep -q 'touch 7m A 10.000 jog 1.00 B 13.200 jog 0.00' "$root/bend.log"
 grep -q 'controls: jog 0.00' "$root/bend.log"
 awk '/touch 6u/ { if ($(NF-6) > 10.22 && $(NF-6) < 10.24 && $(NF-2) == 13.2) bent=1 } END {exit !bent}' "$root/bend.log"
 echo 'Jog audio and idle release passed'
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$root"

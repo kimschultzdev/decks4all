@@ -10,3 +10,5 @@ cc -O1 -g -std=gnu11 ${CHECK_CFLAGS:-} -I"$(sdl2-config --prefix)/include" $(sdl
 cd "$root"
 ffmpeg -loglevel error -f lavfi -i 'sine=frequency=440:duration=200' tone.wav
 ./check tone.wav
+cd ../..
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$root"

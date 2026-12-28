@@ -22,6 +22,10 @@ transfer and controls with a host and two simulated phones.
     make host
     ./build/decks4all.host ~/Music          # or: OD2_LOG_STDERR=1 ./build/decks4all.host
     make test                         # offline smoke test, writes build/browser.png
+    make checks                       # the test suite, needs ffmpeg
+
+A test deletes its folder in `build/` when it passes. A failed test keeps it, with
+the logs and screenshots. `OD2_KEEP=1 sh test/player_test.sh` keeps it either way.
 
 ## Handheld (PortMaster, aarch64)
 

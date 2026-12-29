@@ -601,6 +601,18 @@ A deck in the headphones shows **HP CUE**. The bottom of the page shows the
 device that is actually in use and what the headphones are hearing right now
 (and `log.txt` has it too).
 
+## System time (Settings > ADVANCED)
+
+Shows the clock. A opens the page (on a computer, use its own settings):
+
+| Row | What it does |
+|---|---|
+| Automatic (internet) | ON: the time sets itself over Wi-Fi. Switch it OFF to set another time while online |
+| Year, Month, Day, Hour, Minute | LEFT / RIGHT, hold to go faster. Nothing changes yet |
+| Set the clock | A sets the date and time shown in the row |
+
+The time zone stays as the system has it.
+
 ## Grid editor (from BROWSE, press L2)
 Fixes the beat grid of **one track** (the selected one) — the automatic
 analysis is good, but like on any DJ software some tracks come out with the

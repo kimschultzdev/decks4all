@@ -9,6 +9,7 @@
  * "key = value" lines: unknown keys are skipped, missing ones keep their
  * default, so old and new versions can share one file. */
 #include "od2.h"
+#include "sysclock.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +28,7 @@ static char g_path[1100];
 /* Every former submenu is represented by rows in one of these tabs.  The
  * synthetic IDs keep the old setting IDs and persistence keys untouched. */
 enum { PAGE_GAIN = 1000, PAGE_AUDIO = 1100, PAGE_CUE = 1200, PAGE_LINK = 1300, PAGE_MAPPING = 1400,
-       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800 };
+       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800, SET_SYSTIME = 2001 };
 static const int SETTINGS_ORDER[] = {
     SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP,
     PAGE_LAYOUT + 12,
@@ -41,7 +42,7 @@ static const int SETTINGS_ORDER[] = {
     SET_PLAYED, SET_KEYSRC, SET_BPM_RANGE,
     PAGE_STEMS + 0, PAGE_STEMS + 1, PAGE_STEMS + 2,
     PAGE_DVS + 0, PAGE_DVS + 1, PAGE_DVS + 2, PAGE_DVS + 3, PAGE_DVS + 4, PAGE_DVS + 5,
-    SET_HPF, SET_MASTER_GAIN, SET_XCURVE, SET_FPS, SET_STATS, SET_ZOOM,
+    SET_HPF, SET_MASTER_GAIN, SET_XCURVE, SET_FPS, SET_STATS, SET_ZOOM, SET_SYSTIME,
     PAGE_CREDITS
 };
 #define NSETTABS 13
@@ -61,7 +62,7 @@ int settings_tab_of(int s) {
     if (s == SET_PLAYED || s == SET_KEYSRC || s == SET_BPM_RANGE) return 7;
     if (s >= PAGE_STEMS && s < PAGE_STEMS + NSTEMROWS) return 8;
     if (s >= PAGE_DVS && s < PAGE_DVS + DVS_ROWS) return 9;
-    if (s == SET_HPF || s == SET_MASTER_GAIN || s == SET_XCURVE || s == SET_FPS || s == SET_STATS || s == SET_ZOOM) return 10;
+    if (s == SET_HPF || s == SET_MASTER_GAIN || s == SET_XCURVE || s == SET_FPS || s == SET_STATS || s == SET_ZOOM || s == SET_SYSTIME) return 10;
     if (s == PAGE_CREDITS) return 12;
     if (s == SET_SKIN || s == SET_PALETTE || s == SET_WAVE || s == SET_BACKDROP) return 11;
     return 5;
@@ -129,6 +130,7 @@ const char *settings_name(int i) {
     int p, r;
     if (i == PAGE_MAPPING) return "Button & MIDI mapping";
     if (i == PAGE_CREDITS) return "Credits and version";
+    if (i == SET_SYSTIME) return "System time";
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) return gain_row_name(r);
         if (p == PAGE_AUDIO) return audio_row_name(r);
@@ -144,6 +146,7 @@ void settings_value(int i, char *b, size_t n) {
     int p, r;
     if (i == PAGE_MAPPING) { snprintf(b, n, "EDIT ACTIONS"); return; }
     if (i == PAGE_CREDITS) { snprintf(b, n, "Kim Schultz"); return; }
+    if (i == SET_SYSTIME) { sysclock_now(b, n); return; }
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) gain_row_value(r,b,n);
         else if (p == PAGE_AUDIO) audio_row_value(r,b,n);
@@ -236,6 +239,10 @@ void settings_change(int i, int dir) {
     int p, r;
     if (i == PAGE_MAPPING) {
         g_ui.sub = 1; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; g_ui.map_confirm = 0; return;
+    }
+    if (i == SET_SYSTIME) {
+        if (!sysclock_can_set()) { ui_toast_for(3000, "SET THE CLOCK IN THE SYSTEM SETTINGS"); return; }
+        g_ui.sub = SUB_CLOCK; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; sysclock_open(); return;
     }
     if (i == PAGE_CREDITS) { g_ui.sub = 3; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; return; }
     if (page_id(i, &p, &r)) {

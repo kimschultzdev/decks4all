@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **System time** (Settings > ADVANCED): shows the clock and, on handhelds,
+  sets it and the clock chip, or switches the automatic time on and off
+  (`src/sysclock.c`).
+
 ## 1.6.3
 
 - **Exact seeking** for every decoder (`decoder_seek`), the base for playing

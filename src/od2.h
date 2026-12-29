@@ -28,7 +28,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.2"
+#define OD2_VERSION "1.6.3"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -1195,6 +1195,7 @@ const char *settings_name(int i);
 const char *settings_tab_name(int tab);
 int         settings_tab_count(void);
 int         settings_tab_of(int setting);
+int         settings_is_cue_level(int setting);
 int         settings_visible_count(void);
 int         settings_row_at(int row);
 void        settings_value(int i, char *buf, size_t n);

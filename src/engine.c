@@ -1124,6 +1124,7 @@ double editor_display_pos(double now) {
     do {
         s0 = atomic_load_explicit(&g_eng.ui_seq, memory_order_acquire);
         p = g_eng.ed_ui_pos; ts = g_eng.ui_time;
+        atomic_thread_fence(memory_order_acquire);
         s1 = atomic_load_explicit(&g_eng.ui_seq, memory_order_acquire);
     } while ((s0 != s1 || (s0 & 1)) && ++tries < 8);
     int j = atomic_load(&g_eng.ed_jumps);
@@ -1154,6 +1155,7 @@ double deck_display_pos(int k, double now) {
     do {
         s0 = atomic_load_explicit(&g_eng.ui_seq, memory_order_acquire);
         p = d->ui_pos; sp = d->ui_speed; ts = g_eng.ui_time;
+        atomic_thread_fence(memory_order_acquire);
         s1 = atomic_load_explicit(&g_eng.ui_seq, memory_order_acquire);
     } while ((s0 != s1 || (s0 & 1)) && ++tries < 8);
     if (g_eng.offline || !g_eng.dev || !d->track) { disp[k] = d->pos; last_now[k] = now; return d->pos; }

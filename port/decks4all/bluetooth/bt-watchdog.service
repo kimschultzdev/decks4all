@@ -1,0 +1,12 @@
+# decks4all: reset a USB Bluetooth adapter that stopped answering (see bt-watchdog)
+[Unit]
+Description=Bluetooth adapter watchdog (decks4all)
+After=bluetooth.service
+
+[Service]
+ExecStart=/usr/local/bin/bt-watchdog
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

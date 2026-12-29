@@ -1,0 +1,49 @@
+#!/bin/bash
+# decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
+# SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE
+#
+# bt-reset [check|reset]: a USB Bluetooth dongle whose firmware stopped
+# answering ("hci0: command 0x0405 tx timeout" in dmesg -- seen on an old
+# Broadcom BCM2045 after the headphones went away) stays dead until it is
+# unplugged: restarting bluetoothd does not help. This re-plugs it in software
+# (USB "authorized" off and on), waits until it answers and reconnects the
+# paired, trusted devices. Runs as root (the Bluetooth menu calls it with sudo,
+# bt-watchdog.service runs it on its own).
+#   check   exit 0 if the adapter answers, 1 if it does not, 2 if there is none
+#   reset   (default) reset it, then reconnect
+
+HCI=hci0
+
+answers() { timeout 4 hciconfig "$HCI" name 2> /dev/null | grep -q "Name:"; }
+
+check() {
+  [[ -e /sys/class/bluetooth/$HCI ]] || return 2
+  answers
+}
+
+reset() {
+  local usb
+  usb=$(readlink -f "/sys/class/bluetooth/$HCI/device/..")      # the USB device, not its interface
+  if [[ ! -w "$usb/authorized" ]]; then echo "bt-reset: no USB Bluetooth adapter to reset" >&2; return 1; fi
+  logger -t bt-reset "Bluetooth adapter $(cat "$usb/product" 2> /dev/null) not answering -- re-plugging it"
+  echo 0 > "$usb/authorized"; sleep 2; echo 1 > "$usb/authorized"
+  local i
+  for i in $(seq 20); do                                           # bluetoothd powers it on again by itself
+    sleep 1
+    answers && bluetoothctl show 2> /dev/null | grep -q "Powered: yes" && break
+  done
+  if ! answers; then logger -t bt-reset "the adapter does not answer after the reset -- unplug it"; return 1; fi
+  logger -t bt-reset "adapter back"
+  local mac
+  for mac in $(bluetoothctl devices Trusted 2> /dev/null | awk '/^Device/ {print $2}'); do
+    timeout 20 bluetoothctl connect "$mac" 2>&1 | grep -q "Connection successful" \
+      && logger -t bt-reset "reconnected $mac"
+  done
+  return 0
+}
+
+case "${1:-reset}" in
+  check) check ;;
+  reset) reset ;;
+  *) echo "usage: bt-reset [check|reset]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,62 @@
+#!/bin/bash
+# decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
+# SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE
+#
+# bt-watchdog, run by bt-watchdog.service as root. Two jobs:
+#  - an adapter that stopped answering (a timeout in the kernel log) is reset
+#    with bt-reset, at most once per 30 s;
+#  - headphones switched off and on again are called back: a Sony WH-1000XM4
+#    never connects to the R36 Ultra by itself, only the R36 calling it
+#    works (BlueZ's own reconnect covers lost links only, not a switch-off).
+#    While Bluetooth is on and nothing is connected, the wanted devices are
+#    called every 5 s for 2 minutes after a disconnect, then every 30 s.
+# Wanted: the trusted devices at start, then whatever connects. The Bluetooth
+# menu drops a device on Disconnect/Forget and pauses the calling while open.
+
+DIR=/run/bt-watchdog                 # want/<MAC>: call it back; pause: the menu is open
+mkdir -p "$DIR/want"
+for mac in $(bluetoothctl devices Trusted 2> /dev/null | awk '/^Device/ {print $2}'); do touch "$DIR/want/$mac"; done
+
+stuck_watch() {
+  local last=0 now line
+  journalctl -k -f -n 0 -o cat | while read -r line; do
+    case "$line" in
+      *"Bluetooth: hci0: command"*"tx timeout"*|*"Bluetooth: hci0: Opcode"*"failed: -110"*)
+        now=$(date +%s)
+        (( now - last < 30 )) && continue
+        last=$now
+        sleep 3                                    # a single timeout can pass: check it first
+        /usr/local/bin/bt-reset check && continue
+        /usr/local/bin/bt-reset reset
+        last=$(date +%s)
+        ;;
+    esac
+  done
+}
+stuck_watch &
+trap 'kill $(jobs -p) 2> /dev/null' EXIT
+
+gone=0; next=0                                     # when the last device left, the next call
+while true; do
+  sleep 5
+  systemctl is-active --quiet bluetooth || continue
+  [[ -e $DIR/pause ]] && continue
+  connected=$(bluetoothctl devices Connected 2> /dev/null | awk '/^Device/ {print $2}')
+  if [[ -n $connected ]]; then
+    for mac in $connected; do touch "$DIR/want/$mac"; done
+    gone=0; next=0; continue
+  fi
+  now=$(date +%s)
+  (( gone == 0 )) && gone=$now
+  (( now < next )) && continue
+  for f in "$DIR"/want/*; do
+    [[ -e $f ]] || continue
+    mac=${f##*/}
+    if timeout 15 bluetoothctl connect "$mac" 2>&1 | grep -q "Connection successful"; then
+      logger -t bt-watchdog "reconnected $mac"
+      break
+    fi
+  done
+  now=$(date +%s)
+  if (( now - gone > 120 )); then next=$(( now + 30 )); else next=$(( now + 5 )); fi
+done

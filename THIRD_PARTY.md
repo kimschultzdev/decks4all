@@ -17,6 +17,20 @@ Everything below is also listed in the app under Settings > Credits.
 | Barlow Condensed font (Jeremy Tribby) | all text | `assets/*.ttf`, embedded in `src/fonts.c` | SIL Open Font License 1.1 (`assets/OFL.txt`, `port/decks4all/LICENSE.font-barlow.txt`) |
 | PortMaster (the PortMaster team) | launcher conventions, gptokeyb on handhelds | not shipped; the port uses the handheld's PortMaster | MIT |
 
+Bundled with the handheld package only, not part of the app: the Debian 13
+(trixie) arm64 binary packages that *decks4all Bluetooth Setup* installs
+(`decks4all/bluetooth/debs/`, downloaded by `make port`, checksums in
+`port/bt-debs.sha256`). Their source code is in the Debian archive at
+https://deb.debian.org/debian/pool/main/ (`b/bluez-alsa/bluez-alsa_4.3.1-3*`,
+`s/spandsp/spandsp_0.0.6+dfsg-2.2*`) and at https://sources.debian.org/;
+each package's licence is in `/usr/share/doc/<package>/copyright` once
+installed.
+
+| Package | Used for | Licence |
+|--|--|--|
+| bluez-alsa-utils 4.3.1-3, libasound2-plugin-bluez 4.3.1-3 ([bluez-alsa](https://github.com/arkq/bluez-alsa), Arkadiusz Bokowy and contributors) | Bluetooth audio over ALSA (the `bluealsa` device) | MIT |
+| libspandsp2t64 0.0.6+dfsg-2.2 ([spandsp](https://github.com/freeswitch/spandsp), Steve Underwood) | a dependency of bluez-alsa-utils | LGPL version 2.1 |
+
 Operating system interfaces used directly (no extra libraries): ALSA raw
 MIDI device files on Linux, WinMM on Windows, CoreMIDI on macOS.
 

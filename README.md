@@ -78,6 +78,7 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
   - per-deck headphone cue, and the headphones play the master while no cue is on (optional)
   - two devices: the headphones keep a short, constant delay (about 19 ms on the R36 Ultra with a USB DAC), and Master / headphone sync lines the two outputs up
   - devices can be plugged in and out while playing
+- **Stick lights** (R36 Ultra): the RGB rings around the sticks show the master deck, loops, hot cues and a track about to end; Settings > APPEARANCE > Stick lights sets the colours.
 - **Any screen size:** 720x720 is the reference, and other screens get the same layout fitted to them. Settings > Layout hides the hint lines, EQ bars or stem faders for more waveform room.
 - **Dual-screen desktop workspace:** use Settings > Layout > Double screen to choose twin decks or a deck with browser/grid editor. The dual-screen options keep the mixer placement configurable on either display.
 - **Light on the handheld:**

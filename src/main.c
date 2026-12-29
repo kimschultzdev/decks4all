@@ -1083,6 +1083,7 @@ static void rows_menu_press(int b, int n, void (*change)(int, int)) {
 static void settings_press(int b) {
     if (g_ui.sub == 1) { mapping_menu_press(b); return; }
     if (g_ui.sub == 5) { rows_menu_press(b, NSTEMROWS, stem_row_change); return; }
+    if (g_ui.sub == 10) { rows_menu_press(b, NSTICKROWS, stick_row_change); return; }
     if (g_ui.sub == 8) { rows_menu_press(b, DVS_ROWS, dvs_change); return; }
     if (g_ui.sub == 7 || g_ui.sub == 6) {
         if (g_ui.sub == 7) rows_menu_press(b, LINK_ROWS, link_change);
@@ -1673,7 +1674,7 @@ static void continuous(float dt) {
                 if (g_ui.sub == 2 && g_ui.sub_sel == 6 && cue_level_hold(b, now)) continue;
                 if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
                     g_repeat_at[b] = now;
-                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : audio_row_count();
+                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : g_ui.sub == 10 ? NSTICKROWS : audio_row_count();
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
                     else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
@@ -1727,6 +1728,33 @@ static void continuous(float dt) {
         }
     g_ui.select_held = g_held[B_SELECT];
     g_ui.start_held = g_held[B_START] && g_start_armed && !g_held[B_SELECT];
+}
+
+/* Stick lights (sticklight.h): the master deck's picture on the R36 Ultra's
+ * stick rings, written only when it changes. */
+static void stick_tick(void) {
+    if (!g_set.led_on) { sticklight_set(NULL); return; }
+    static int master;
+    static unsigned hot_seen;
+    static double hot_at = -1e9;
+    double now = now_seconds();
+    unsigned hc = sticklight_hot_count();
+    if (hc != hot_seen) { hot_seen = hc; hot_at = now; }
+    SlState s = { .since_hot = now - hot_at, .now = now };
+    float ga, gb;
+    xfade_gains(g_eng.xcurve, g_eng.xfade, &ga, &gb);
+    for (int k = 0; k < 2; k++) {
+        const Deck *d = &g_eng.deck[k];
+        s.playing[k] = d->playing && d->track;
+        s.loaded[k] = d->track != NULL;
+        s.gain[k] = d->volume * (k ? gb : ga);
+        /* still decoding: deck_length is only the decoded part */
+        s.left_s[k] = d->track ? sticklight_left_s(atomic_load(&d->track->decode_state) == 1, deck_length(d), deck_seconds(d), d->tempo) : -1;
+        s.loop_or_slip[k] = d->loop_on || d->slip;
+        s.looping[k] = d->loop_on;
+    }
+    master = sticklight_master(&s, master);
+    sticklight_set(sticklight_pick(g_set.led_cfg, &s, master));
 }
 
 /* once analysis is known, park a freshly loaded deck on its auto cue */
@@ -1810,7 +1838,7 @@ static void drop_path(const char *p) {
     g_ui.browser = 1;
     ui_toast("Music folder: %d tracks", g_lib.ntracks);
 }
-static void load_settings(void) { settings_load(g_data); map_single = !!layout_single_deck(); }
+static void load_settings(void) { settings_load(g_data); map_single = !!layout_single_deck(); sticklight_open(); }
 
 /* ---- offline test mode ----------------------------------------------------
  * OD2_TEST=1 OD2_LOAD_A=file OD2_LOAD_B=file OD2_SECONDS=20
@@ -2227,6 +2255,7 @@ static int run_test(void) {
         }
         if (!remote_library_client()) editor_poll();
         mapping_midi_poll();
+        stick_tick();
         static int was_playing[2];
         engine_render(buf, 512);
         for (int k = 0; k < 2; k++) {              /* phase at the moment a deck starts */
@@ -2287,6 +2316,7 @@ static int run_test(void) {
         fwrite(&br, 4, 1, arr); fwrite(&ba, 2, 1, arr); fwrite(&bits, 2, 1, arr); fwrite("data", 1, 4, arr); fwrite(&data, 4, 1, arr);
         fclose(arr);
     }
+    sticklight_close();
     library_close();
     guide_clear();
     engine_close();
@@ -2480,6 +2510,7 @@ int main(int argc, char **argv) {
     double work_acc = 0; int work_n = 0;
     double next_mem = last + 15;
     while (!g_quit) {
+        stick_tick();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
@@ -2645,8 +2676,8 @@ int main(int argc, char **argv) {
                         } else if (sub==2) {
                             int i=(y-56)/audio_row_height();
                             if (y>=56 && i<audio_row_count()) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }
-                        } else if (sub>=5 && sub<=8) {
-                            int count=sub==5?NSTEMROWS:sub==6?NLAYOUTROWS:sub==7?LINK_ROWS:DVS_ROWS;
+                        } else if ((sub>=5 && sub<=8) || sub==10) {
+                            int count=sub==5?NSTEMROWS:sub==6?NLAYOUTROWS:sub==7?LINK_ROWS:sub==10?NSTICKROWS:DVS_ROWS;
                             int i=(y-56)/settings_row_height(count);
                             if (i>=0 && i<count) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }
                         } else settings_press(x<SCREEN_W/2?B_LEFT:B_A);
@@ -2841,6 +2872,7 @@ int main(int argc, char **argv) {
     od2_log("quit");
     if (g_ui.sub == 1) mapping_save();
     editor_close();
+    sticklight_close();
     library_close();
     guide_clear();
     engine_close();

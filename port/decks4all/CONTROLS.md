@@ -601,6 +601,12 @@ A deck in the headphones shows **HP CUE**. The bottom of the page shows the
 device that is actually in use and what the headphones are hearing right now
 (and `log.txt` has it too).
 
+## Analysis limit (Settings > LIBRARY)
+
+A folder with more tracks than this (default 500) is only analysed in the
+background if the SD card keeps 500 MB free. If not, a message says so for 5 s,
+and only tracks loaded on a deck are analysed. OFF: always analyse.
+
 ## Grid editor (from BROWSE, press L2)
 Fixes the beat grid of **one track** (the selected one) — the automatic
 analysis is good, but like on any DJ software some tracks come out with the

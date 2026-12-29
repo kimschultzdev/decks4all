@@ -26,6 +26,7 @@ static LibEntry *add(const char *path, const char *rel, int kind) {
     snprintf(e->path, sizeof e->path, "%s", path);
     snprintf(e->rel, sizeof e->rel, "%s", rel);
     e->kind = kind;
+    if (kind == LIB_TRACK) { struct stat st; if (stat(path, &st) == 0) e->fsize = (long long)st.st_size; }
     if (kind == LIB_TRACK) g_lib.ntracks++; else if (kind == LIB_DIR) g_lib.ndirs++;
     return e;
 }
@@ -136,6 +137,48 @@ static int cmp_entry(const void *a, const void *b) {    /* parent, folders, trac
     return strcasecmp(x->rel, y->rel);
 }
 
+/* ---- analysis limit (Settings > LIBRARY) ------------------------------------------
+ * A list with more tracks than the limit is analysed in the background only
+ * while the analysis files leave ANA_RESERVE_MB free on their card. */
+#define ANA_BYTES_S 550                                   /* waveform and seek table, per second of music */
+#define ANA_BYTES_TRACK 65536                             /* the small files, and the card's blocks */
+int library_pending(const LibEntry *e) { return e->state == 2 || (e->state == 0 && !atomic_load(&g_lib.limited)); }
+
+static int ana_over(void) { return g_set.ana_limit > 0 && g_lib.ntracks > g_set.ana_limit; }
+static int ana_room(long long need) {
+    long long f = plat_free_bytes(g_lib.cache);
+    return f < 0 || f - need >= (long long)ANA_RESERVE_MB << 20;
+}
+long long library_need_bytes(void) {
+    long long b = 0;
+    for (int i = 0; i < g_lib.n; i++) {
+        const LibEntry *e = &g_lib.e[i];
+        if (e->kind != LIB_TRACK || (e->state != 0 && e->state != 2)) continue;
+        double s = e->fsize / 16000.0;                     /* as if 128 kbit */
+        b += (long long)(s * ANA_BYTES_S) + ANA_BYTES_TRACK;
+    }
+    return b;
+}
+static atomic_int g_notice;
+static void ana_stop(const char *why) {                    /* not under the mutex */
+    int left = 0;
+    SDL_LockMutex(g_lib.mu);
+    for (int i = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && g_lib.e[i].state == 0) left++;
+    SDL_UnlockMutex(g_lib.mu);
+    atomic_store(&g_lib.limited, 1);
+    if (left) od2_log("library: %s: %d of %d tracks are not analysed in the background", why, left, g_lib.ntracks);
+    static char told[1024]; static int told_limit;         /* the same list again (re-sorted, edited): said already */
+    if (left && (strcmp(told, g_lib.root) || told_limit != g_set.ana_limit)) atomic_store(&g_notice, left);
+    snprintf(told, sizeof told, "%s", g_lib.root); told_limit = g_set.ana_limit;
+}
+static void ana_decide(void) {
+    atomic_store(&g_lib.limited, 0); atomic_store(&g_notice, 0);
+    if (!ana_over()) return;
+    long long need = library_need_bytes();
+    if (need && !ana_room(need)) { char w[80]; snprintf(w, sizeof w, "about %lld MB needed, not enough room", need >> 20); ana_stop(w); }
+}
+int library_limited_notice(void) { return atomic_exchange(&g_notice, 0); }
+
 void library_note(const char *path, const AnalysisResult *r) {
     if (!g_lib.mu) return;
     SDL_LockMutex(g_lib.mu);
@@ -197,6 +240,8 @@ static int worker(void *p) {
     (void)p;
     plat_lower_thread(15);
     while (!atomic_load(&g_lib.stop)) {
+        if (!atomic_load(&g_lib.limited) && ana_over() && !ana_room(4 << 20)) ana_stop("the card is getting full");
+        if (atomic_load(&g_lib.limited)) break;
         char path[1024], rel[512]; int found = 0;
         SDL_LockMutex(g_lib.mu);
         for (int i = 0; i < g_lib.n; i++)
@@ -442,6 +487,7 @@ void library_open(const char *root, const char *cache, int rate) {
     else if (view != VIEW_PLS && g_set.list_sort > 0) library_sort(g_set.list_sort - 1);
     od2_log("library: %s: %d folders, %d tracks (%d already analysed)%s", root[0] ? root : "(drives)", g_lib.ndirs, g_lib.ntracks, cached,
             k ? "  [folder BPM range set]" : "");
+    ana_decide();
     g_lib.worker = SDL_CreateThread(worker, "od2-library", NULL);
 }
 
@@ -454,6 +500,23 @@ void library_reopen(const char *root) {
     atomic_store(&g_lib.stop, 0); atomic_store(&g_lib.done, 0); atomic_store(&g_lib.pause, 0);
     char cache[1024]; snprintf(cache, sizeof cache, "%s", g_lib.cache);
     library_open(root, cache, g_lib.rate);
+}
+
+void library_wake(void) {
+    if (!g_lib.mu) return;
+    if (g_lib.worker && atomic_load(&g_lib.done) && !atomic_load(&g_lib.stop)) {
+        SDL_WaitThread(g_lib.worker, NULL);
+        atomic_store(&g_lib.done, 0);
+        g_lib.worker = SDL_CreateThread(worker, "od2-library", NULL);
+    }
+}
+
+/* the setting changed: decide again */
+void library_limit_changed(void) {
+    if (!g_lib.mu) return;
+    int was = atomic_load(&g_lib.limited);
+    ana_decide();
+    if (was && !atomic_load(&g_lib.limited)) library_wake();
 }
 
 void library_close(void) {

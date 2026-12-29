@@ -40,6 +40,7 @@
 #    include <CoreMIDI/CoreMIDI.h>
 #  endif
 #  include <unistd.h>
+#  include <sys/statvfs.h>
 #elif defined(__SWITCH__)
 #  include <fcntl.h>
 #  include <unistd.h>
@@ -49,6 +50,7 @@
 #  include <glob.h>
 #  include <unistd.h>
 #  include <sys/resource.h>
+#  include <sys/statvfs.h>
 #  include <sys/syscall.h>
 #endif
 
@@ -87,6 +89,25 @@ int plat_replace_file(const char *tmp, const char *dst) {
 #else
     if (rename(tmp, dst) == 0) return 0;
     unlink(tmp); return -1;
+#endif
+}
+
+/* path: a folder or a file in one. OD2_FREE_MB: tests */
+long long plat_free_bytes(const char *path) {
+    const char *t = getenv("OD2_FREE_MB");
+    if (t && *t) return atoll(t) << 20;
+#if defined(_WIN32)
+    char d[1100]; snprintf(d, sizeof d, "%s", path);
+    struct stat st;
+    if (stat(d, &st) != 0 || !(st.st_mode & S_IFDIR)) { char *a = strrchr(d, '/'), *b = strrchr(d, '\\'); if (b > a) a = b; if (a) a[1] = 0; }
+    ULARGE_INTEGER f;
+    return GetDiskFreeSpaceExA(d, &f, NULL, NULL) ? (long long)f.QuadPart : -1;
+#elif defined(__SWITCH__)
+    (void)path; return -1;
+#else
+    struct statvfs v;
+    if (statvfs(path, &v) != 0) return -1;
+    return (long long)v.f_bavail * (long long)(v.f_frsize ? v.f_frsize : v.f_bsize);
 #endif
 }
 

@@ -9,6 +9,11 @@
  * "key = value" lines: unknown keys are skipped, missing ones keep their
  * default, so old and new versions can share one file. */
 #include "od2.h"
+#include "record.h"
+#include "impbank.h"
+#include "plat.h"
+#include <dirent.h>
+#include <sys/stat.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,14 +25,17 @@ Settings g_set = { 0, 60, 600, 0, 1, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_
                    1, STEM_FADE_SHORT, 0,   /* stems: load, mute fade, keep mutes */
                    1, 1, 1, 1,              /* layout: stem faders, EQ, hint lines, stem lanes */
                    0, 0,                    /* look: palette, waveform colours (skin is the first field) */
-                   BACKDROP_PILLS, 0, 0, 4, 0, 1 };                    /* FRUTIGER AERO background, client cue output */
+                   BACKDROP_PILLS, 0, 0, 4, 0, 1,                     /* FRUTIGER AERO background, client cue output */
+                   .rec_start = REC_START_BUTTON, .rec_rate = 44100, .rec_base = "REC-" };
 const char *STEM_FADE_NAMES[NSTEMFADE] = { "QUICK (15 ms)", "1/4 BEAT", "1/2 BEAT", "1 BEAT", "2 BEATS" };
-static char g_path[1100];
+static char g_path[1100], g_impulses[1100];          /* the latter: the standard folder of RESPONSE's WAV files */
+static int g_imp_there;                              /* the folder in use could be opened */
 
 /* Every former submenu is represented by rows in one of these tabs.  The
  * synthetic IDs keep the old setting IDs and persistence keys untouched. */
 enum { PAGE_GAIN = 1000, PAGE_AUDIO = 1100, PAGE_CUE = 1200, PAGE_LINK = 1300, PAGE_MAPPING = 1400,
-       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800 };
+       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800, PAGE_REC = 1900,
+       SET_FXPAGE = 2002, SET_DEADZONE = 2003 };
 static const int SETTINGS_ORDER[] = {
     SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP,
     PAGE_LAYOUT + 12,
@@ -35,9 +43,10 @@ static const int SETTINGS_ORDER[] = {
     SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_QUANT_DIV, SET_PLAY_QUANT, SET_SYNC_LOCK,
     PAGE_CUE + 3, PAGE_CUE + 4, PAGE_CUE + 5, PAGE_CUE + 6, PAGE_CUE + 7, PAGE_CUE + 8, PAGE_CUE + 9,
     PAGE_AUDIO + 0, PAGE_AUDIO + 1, PAGE_AUDIO + 2, PAGE_AUDIO + 10,
+    PAGE_REC + 0, PAGE_REC + 1, PAGE_REC + 2, PAGE_REC + 3, PAGE_REC + 4, PAGE_REC + 5, PAGE_REC + 6, PAGE_REC + 7,
     PAGE_GAIN + 0, PAGE_GAIN + 1, PAGE_GAIN + 2, PAGE_GAIN + 3, PAGE_GAIN + 4, PAGE_GAIN + 5, PAGE_GAIN + 6, PAGE_GAIN + 7, PAGE_GAIN + 8, PAGE_GAIN + 9, PAGE_GAIN + 10, PAGE_GAIN + 11, PAGE_GAIN + 12, PAGE_GAIN + 13,
     PAGE_LINK + 0, PAGE_LINK + 1, PAGE_LINK + 2, PAGE_LINK + 3, PAGE_LINK + 4, PAGE_LINK + 5, PAGE_LINK + 6, PAGE_LINK + 7, PAGE_LINK + 8,
-    PAGE_MAPPING, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,
+    PAGE_MAPPING, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD, SET_FXPAGE, SET_DEADZONE,
     SET_PLAYED, SET_KEYSRC, SET_BPM_RANGE,
     PAGE_STEMS + 0, PAGE_STEMS + 1, PAGE_STEMS + 2,
     PAGE_DVS + 0, PAGE_DVS + 1, PAGE_DVS + 2, PAGE_DVS + 3, PAGE_DVS + 4, PAGE_DVS + 5,
@@ -51,13 +60,14 @@ static const char *const SETTINGS_TABS[NSETTABS] = {
 };
 const char *settings_tab_name(int tab) { return tab >= 0 && tab < NSETTABS ? SETTINGS_TABS[tab] : SETTINGS_TABS[0]; }
 int settings_tab_count(void) { return NSETTABS; }
+int settings_rec_row(int s) { return s >= PAGE_REC && s < PAGE_REC + NRECROWS ? s - PAGE_REC : -1; }
 int settings_tab_of(int s) {
     if (s >= PAGE_LAYOUT && s < PAGE_LAYOUT + NLAYOUTROWS) return (s - PAGE_LAYOUT) < 8 ? 4 : 11;
     if (s >= PAGE_CUE + 3 && s <= PAGE_CUE + 9) return 2;
-    if (s >= PAGE_AUDIO && s < PAGE_AUDIO + 11) return 1;
+    if ((s >= PAGE_AUDIO && s < PAGE_AUDIO + 11) || settings_rec_row(s) >= 0) return 1;
     if (s >= PAGE_GAIN && s < PAGE_GAIN + NGAINROWS) return 3;
     if (s >= PAGE_LINK && s < PAGE_LINK + LINK_ROWS) return 0;
-    if (s == PAGE_MAPPING || (s >= SET_FX_AU && s <= SET_FX_BD)) return 6;
+    if (s == PAGE_MAPPING || (s >= SET_FX_AU && s <= SET_FX_BD) || s == SET_FXPAGE || s == SET_DEADZONE) return 6;
     if (s == SET_PLAYED || s == SET_KEYSRC || s == SET_BPM_RANGE) return 7;
     if (s >= PAGE_STEMS && s < PAGE_STEMS + NSTEMROWS) return 8;
     if (s >= PAGE_DVS && s < PAGE_DVS + DVS_ROWS) return 9;
@@ -119,6 +129,7 @@ static int page_id(int i, int *page, int *row) {
     if (i >= PAGE_GAIN && i < PAGE_GAIN + NGAINROWS) { *page=PAGE_GAIN; *row=i-PAGE_GAIN; return 1; }
     if (i >= PAGE_AUDIO && i < PAGE_AUDIO + 11) { *page=PAGE_AUDIO; *row=i-PAGE_AUDIO; return 1; }
     if (i >= PAGE_CUE + 3 && i <= PAGE_CUE + 9) { *page=PAGE_AUDIO; *row=i-PAGE_CUE; return 1; }
+    if (settings_rec_row(i) >= 0) { *page=PAGE_REC; *row=settings_rec_row(i); return 1; }
     if (i >= PAGE_LINK && i < PAGE_LINK + LINK_ROWS) { *page=PAGE_LINK; *row=i-PAGE_LINK; return 1; }
     if (i >= PAGE_STEMS && i < PAGE_STEMS + NSTEMROWS) { *page=PAGE_STEMS; *row=i-PAGE_STEMS; return 1; }
     if (i >= PAGE_DVS && i < PAGE_DVS + DVS_ROWS) { *page=PAGE_DVS; *row=i-PAGE_DVS; return 1; }
@@ -129,9 +140,12 @@ const char *settings_name(int i) {
     int p, r;
     if (i == PAGE_MAPPING) return "Button & MIDI mapping";
     if (i == PAGE_CREDITS) return "Credits and version";
+    if (i == SET_FXPAGE) return "Effect settings";
+    if (i == SET_DEADZONE) return "Stick dead zone";
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) return gain_row_name(r);
         if (p == PAGE_AUDIO) return audio_row_name(r);
+        if (p == PAGE_REC) return rec_row_name(r);
         if (p == PAGE_LINK) return link_name(r);
         if (p == PAGE_STEMS) return stem_row_name(r);
         if (p == PAGE_DVS) return dvs_name(r);
@@ -144,9 +158,12 @@ void settings_value(int i, char *b, size_t n) {
     int p, r;
     if (i == PAGE_MAPPING) { snprintf(b, n, "EDIT ACTIONS"); return; }
     if (i == PAGE_CREDITS) { snprintf(b, n, "Kim Schultz"); return; }
+    if (i == SET_FXPAGE) { snprintf(b, n, "EDIT"); return; }
+    if (i == SET_DEADZONE) { snprintf(b, n, "%d %%", stick_deadzone()); return; }
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) gain_row_value(r,b,n);
         else if (p == PAGE_AUDIO) audio_row_value(r,b,n);
+        else if (p == PAGE_REC) rec_row_value(r,b,n);
         else if (p == PAGE_LINK) link_value(r,b,n);
         else if (p == PAGE_STEMS) stem_row_value(r,b,n);
         else if (p == PAGE_DVS) dvs_value(r,b,n);
@@ -171,7 +188,7 @@ void settings_value(int i, char *b, size_t n) {
     case SET_XCURVE: snprintf(b, n, "%s", XCURVE_NAMES[g_set.xcurve]); break;
     case SET_FX_AU: case SET_FX_AD: case SET_FX_BU: case SET_FX_BD: {
         int *v = fx_setting_slot(i);
-        snprintf(b, n, "%s", v && *v >= 0 && *v < NFX ? FX_NAMES[*v] : FX_NAMES[FX_OFF]);
+        snprintf(b, n, "%s", FX_NAMES[v && fx_exists(*v) ? *v : FX_OFF]);
         break;
     }
     case SET_PLAY_QUANT: snprintf(b, n, "%s", g_set.play_quant ? "QUANTIZED (with SYNC)" : "NOT QUANTIZED"); break;
@@ -200,6 +217,48 @@ static int step(const int *v, int nv, int cur, int dir) {
     for (int i = 0; i < nv; i++) if (abs(v[i] - cur) < abs(v[k] - cur)) k = i;
     k += dir; if (k < 0) k = 0; if (k >= nv) k = nv - 1;
     return v[k];
+}
+
+/* The first start: the standard folder is made, with the WAV files that come in
+ * a folder `impulses` beside the program (in a Mac app: Resources). Never again
+ * after that, so what the user deletes stays deleted. */
+static void impulses_first(void) {
+    struct stat st;
+    if (!stat(g_impulses, &st) || plat_mkdir(g_impulses)) return;
+    char *base = SDL_GetBasePath(), from[1100], a[1400], b[1400];
+    snprintf(from, sizeof from, "%simpulses", base ? base : "");
+    DIR *d = base ? opendir(from) : NULL;
+    SDL_free(base);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        if (!fxparam_file_name(de->d_name)) continue;
+        snprintf(a, sizeof a, "%s/%s", from, de->d_name);
+        snprintf(b, sizeof b, "%s/%s", g_impulses, de->d_name);
+        size_t n = 0;
+        void *p = SDL_LoadFile(a, &n);
+        FILE *f = p ? fopen(b, "wb") : NULL;
+        int ok = f && fwrite(p, 1, n, f) == n;
+        if (f && fclose(f)) ok = 0;
+        if (f && !ok) remove(b);                     /* a full card: not half a file */
+        if (!ok) od2_log("impulses: %s not copied", de->d_name);
+        SDL_free(p);
+    }
+    if (d) closedir(d);
+}
+
+/* The folder with RESPONSE's WAV files. Only the standard one is made when it
+ * is missing: another one may be on a stick that is not in. */
+void impulse_dir(char *b, size_t n, int standard) { snprintf(b, n, "%s", standard || !g_set.imp_dir[0] ? g_impulses : g_set.imp_dir); }
+static int impulse_dir_scan(void) {
+    char d[1100]; impulse_dir(d, sizeof d, 0);
+    if (!g_set.imp_dir[0]) impulses_first();
+    int n = impbank_scan(d, !g_set.imp_dir[0]);
+    g_imp_there = n >= 0;
+    return n;
+}
+int impulse_dir_set(const char *path) {
+    snprintf(g_set.imp_dir, sizeof g_set.imp_dir, "%s", strcmp(path, g_impulses) ? path : "");
+    return impulse_dir_scan();
 }
 
 /* push settings into the engine and UI */
@@ -237,10 +296,18 @@ void settings_change(int i, int dir) {
     if (i == PAGE_MAPPING) {
         g_ui.sub = 1; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; g_ui.map_confirm = 0; return;
     }
+    if (i == SET_FXPAGE) {                 /* starts on the up effect of deck A (single deck: the assigned one) */
+        int t = g_set.fx[layout_single_deck() ? assigned_deck_b() : 0][0];
+        g_ui.fx_page = t ? t : FX_LPF;
+        impulse_dir_scan();                /* files may have come, gone or changed */
+        g_ui.sub = SUB_FX; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; return;
+    }
+    if (i == SET_DEADZONE) { g_set.deadzone = clampi(stick_deadzone() + dir, 5, 30); return; }
     if (i == PAGE_CREDITS) { g_ui.sub = 3; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; return; }
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) gain_row_change(r, dir);
         else if (p == PAGE_AUDIO) audio_row_change(r, dir);
+        else if (p == PAGE_REC) rec_row_change(r, dir);
         else if (p == PAGE_LINK) link_change(r, dir);
         else if (p == PAGE_STEMS) stem_row_change(r, dir);
         else if (p == PAGE_DVS) dvs_change(r, dir);
@@ -268,7 +335,7 @@ void settings_change(int i, int dir) {
     case SET_XCURVE: g_set.xcurve = (g_set.xcurve + dir + NXCURVES) % NXCURVES; break;
     case SET_FX_AU: case SET_FX_AD: case SET_FX_BU: case SET_FX_BD: {
         int *v = fx_setting_slot(i);
-        if (v) *v = (*v + dir + NFX) % NFX;
+        if (v) *v = fx_step(*v, dir);
         break;
     }
     case SET_PLAY_QUANT: g_set.play_quant = !g_set.play_quant; break;
@@ -287,8 +354,34 @@ void settings_change(int i, int dir) {
     apply(i);
 }
 
+/* Settings > Effect settings (fxparam.h): the rows of the effect on the page.
+ * RESPONSE has one more, under Sound: the folder with the user's own files. It is
+ * no effect parameter, and Reset this effect leaves it alone. */
+#define FOLDER_ROW 4
+static int is_folder(int i) { return g_ui.fx_page == FX_OBJECT && i == FOLDER_ROW; }
+static int fx_row(int i) { return i - (g_ui.fx_page == FX_OBJECT && i > FOLDER_ROW); }     /* fxparam's row */
+int fx_page_rows(void) { return fxparam_rows(g_ui.fx_page) + (g_ui.fx_page == FX_OBJECT); }
+int fx_page_row_repeats(int i) { return !is_folder(i) && fxparam_row_repeats(g_ui.fx_page, fx_row(i)); }
+int fx_page_row_is_reset(int i) { return !is_folder(i) && fxparam_row_is_reset(g_ui.fx_page, fx_row(i)); }
+const char *fx_page_row_name(int i) { return is_folder(i) ? "Sound folder" : fxparam_row_name(g_ui.fx_page, fx_row(i)); }
+void fx_page_row_value(int i, char *b, size_t n) {
+    if (!is_folder(i)) { fxparam_row_value(g_ui.fx_page, fx_row(i), b, n); return; }
+    char d[1100], t[64]; impulse_dir(d, sizeof d, 0);
+    path_tail(d, t, sizeof t, g_imp_there ? 26 : 16);
+    snprintf(b, n, "%s%s", g_imp_there ? "" : "NOT FOUND: ", t);
+}
+void fx_page_row_change(int i, int dir) {
+    if (is_folder(i)) { recdir_open(RDF_IMPULSES); return; }
+    i = fx_row(i);
+    if (!fxparam_row_is_reset(g_ui.fx_page, i)) fxparam_row_change(&g_ui.fx_page, i, dir);
+    else if (dir > 0) fxparam_reset(g_ui.fx_page);       /* Reset this effect */
+    impbank_file_sync();                                 /* the Sound row, or its reset */
+}
+
 void settings_load(const char *data_dir) {
     snprintf(g_path, sizeof g_path, "%s/settings.conf", data_dir);
+    snprintf(g_impulses, sizeof g_impulses, "%s/impulses", data_dir);
+    fxparam_defaults();
     g_set.bcols = BC_DEFAULT;
     /* New clients should route temporary library copies to their selected
      * physical output; an absent key must preserve that default. */
@@ -297,16 +390,20 @@ void settings_load(const char *data_dir) {
     if (e && *e) g_set.fps = atoi(e) >= 45 ? 60 : 30;
     FILE *f = fopen(g_path, "r");
     if (f) {
-        char line[400];
+        char line[1200];
         while (fgets(line, sizeof line, f)) {
             char k[64]; int v;
             line[strcspn(line, "\r\n")] = 0;
+            if (!strncmp(line, "fxp_object_file = ", 18)) { fxparam_choose(line + 18); continue; }
             if (!strncmp(line,"deck_a_dev = ",13)) { snprintf(g_set.deck_dev[0],256,"%s",line+13); continue; }
             if (!strncmp(line,"deck_b_dev = ",13)) { snprintf(g_set.deck_dev[1],256,"%s",line+13); continue; }
             if (!strncmp(line,"quad_dev = ",11)) { snprintf(g_set.quad_dev,256,"%s",line+11); continue; }
             if (!strncmp(line, "out_dev = ", 10)) { snprintf(g_set.out_dev, sizeof g_set.out_dev, "%s", line + 10); continue; }
+            if (!strncmp(line, "rec_dir = ", 10)) { snprintf(g_set.rec_dir, sizeof g_set.rec_dir, "%s", line + 10); continue; }
+            if (!strncmp(line, "fxp_object_dir = ", 17)) { snprintf(g_set.imp_dir, sizeof g_set.imp_dir, "%s", line + 17); continue; }
+            if (!strncmp(line, "rec_base = ", 11)) { rec_clean_name(line + 11, g_set.rec_base, sizeof g_set.rec_base, "REC-"); continue; }
             if (!strncmp(line, "cue_dev = ", 10)) { snprintf(g_set.cue_dev, sizeof g_set.cue_dev, "%s", line + 10); continue; }
-            if (sscanf(line, " %63[a-z_] = %d", k, &v) != 2) continue;
+            if (sscanf(line, " %63[a-z0-9_] = %d", k, &v) != 2) continue;
             if (!strcmp(k, "skin")) ui_legacy_skin(v, &g_set.skin, &g_set.palette);       /* 1.1: one list of 9 */
             else if (!strcmp(k, "look_skin")) g_set.skin = v;
             else if (!strcmp(k, "look_palette")) g_set.palette = v;
@@ -323,7 +420,7 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "zoom_default")) g_set.zoom_default = step(ZOOM_V, N(ZOOM_V), v, 0);
             else if (!strcmp(k, "xcurve")) g_set.xcurve = v < 0 || v >= NXCURVES ? 0 : v;
             else if (!strncmp(k, "fx_", 3) && strlen(k) == 5 && (k[3] == 'a' || k[3] == 'b') && (k[4] == 'u' || k[4] == 'd'))
-                g_set.fx[k[3] == 'b'][k[4] == 'd'] = v < 0 || v >= NFX ? 0 : v;
+                g_set.fx[k[3] == 'b'][k[4] == 'd'] = fx_exists(v) ? v : FX_OFF;
             else if (!strcmp(k, "play_quant")) g_set.play_quant = !!v;
             else if (!strcmp(k, "sync_lock")) g_set.sync_lock = !!v;
             else if (!strcmp(k, "hotcue_mode_a") || !strcmp(k, "hotcue_mode_b")) g_set.hc_mode[k[12] == 'b'] = !!v;
@@ -339,6 +436,12 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "cue_mix")) g_set.cue_mix = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "cue_level")) g_set.cue_level = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "hp_auto_master")) g_set.hp_auto = v != 0;
+            else if (!strcmp(k, "rec_on")) g_set.rec_on = v != 0;
+            else if (!strcmp(k, "rec_start")) g_set.rec_start = v != 0;
+            else if (!strcmp(k, "rec_format")) g_set.rec_fmt = clampi(v, 0, NRECFMT - 1);
+            else if (!strcmp(k, "rec_rate")) g_set.rec_rate = v == 48000 ? 48000 : 44100;
+            else if (!strcmp(k, "rec_date_name")) g_set.rec_date = v != 0;
+            else if (!strcmp(k, "rec_limit_h")) g_set.rec_limit = clampi(v, 0, 4);
             else if (!strcmp(k, "hp_sync_ms")) g_set.hp_sync = v < -150 ? -150 : v > 150 ? 150 : v;
             else if (!strcmp(k, "cue_buffer_ms")) g_set.cue_margin = v < 0 ? 0 : v > 50 ? 50 : v;
             else if (!strcmp(k, "client_cue_output")) g_set.client_cue_output = !!v;
@@ -383,6 +486,8 @@ void settings_load(const char *data_dir) {
             /* Big resolution mode was removed. Ignore its old keys so older
              * settings files remain readable without reviving the feature. */
             else if (!strcmp(k, "dual_view")) g_set.dual_view = clampi(v, 0, 7);
+            else if (!strcmp(k, "deadzone")) g_set.deadzone = v >= 5 && v <= 30 ? v : 0;
+            else fxparam_load(k, v);
         }
         fclose(f);
         od2_log("settings: loaded %s", g_path);
@@ -390,6 +495,7 @@ void settings_load(const char *data_dir) {
     configure_host_layout();
     if (g_set.single && !(g_set.single==3 && g_set.wifi_topology==1)) g_set.dual=0;
     apply(-1);
+    impulse_dir_scan();
 }
 
 void settings_save(void) {
@@ -411,6 +517,9 @@ void settings_save(void) {
     fprintf(f, "browser_sort = %d\nkey_shown_detected = %d\n", g_set.sort, g_set.key_src);
     fprintf(f, "browser_columns = %d\nlist_sort = %d\nprepare_remove_played = %d\n", g_set.bcols, g_set.list_sort, g_set.prep_autoremove);
     fprintf(f, "out_mode = %d\nmaster_mono = %d\ncue_mix = %d\ncue_level = %d\nhp_auto_master = %d\nclient_cue_output = %d\n", g_set.out_mode, g_set.master_mono, g_set.cue_mix, g_set.cue_level, g_set.hp_auto, g_set.client_cue_output);
+    fprintf(f, "# Recording: rec_start 0 with the audio, 1 double click; rec_format 0 WAV, 1 FLAC, 2 MP3 160, 3 MP3 320; rec_dir empty = RECORDINGS in the music folder\n"
+               "rec_on = %d\nrec_start = %d\nrec_format = %d\nrec_rate = %d\nrec_date_name = %d\nrec_limit_h = %d\nrec_dir = %s\nrec_base = %s\n",
+            g_set.rec_on, g_set.rec_start, g_set.rec_fmt, g_set.rec_rate, g_set.rec_date, g_set.rec_limit, g_set.rec_dir, g_set.rec_base);
     fprintf(f, "# TWO DEVICES: hp_sync_ms > 0 delays the master, < 0 the headphones; cue_buffer_ms = spare headphone buffer\nhp_sync_ms = %d\ncue_buffer_ms = %d\n", g_set.hp_sync, g_set.cue_margin);
     fprintf(f, "autogain = %d\nautogain_target = %d\nautogain_measure = %d\nautogain_max_boost = %d\n"
                "autogain_max_cut = %d\nautogain_wait_for_stop = %d\nmanual_gain_mode = %d\n",
@@ -433,6 +542,10 @@ void settings_save(void) {
     fprintf(f,"pair_swap = %d\ndeck_a_dev = %s\ndeck_b_dev = %s\nquad_dev = %s\n",
             g_set.pair_swap,g_set.deck_dev[0],g_set.deck_dev[1],g_set.quad_dev);
     fprintf(f, "out_dev = %s\ncue_dev = %s\n", g_set.out_dev, g_set.cue_dev);
+    fprintf(f, "# Sticks: deadzone in %% (0 = OD2_DEADZONE, else 14); fxp_<effect>_curve 0 linear 1 soft 2 hard 3 switch, _max %% of full, _1 _2 _3 the effect's own rows, fxp_object_file a file name\n"
+               "deadzone = %d\n", g_set.deadzone);
+    fxparam_save(f);
+    fprintf(f, "# fxp_object_dir: the folder with RESPONSE's WAV files, empty = impulses next to this file\nfxp_object_dir = %s\n", g_set.imp_dir);
     fclose(f);
     od2_log("settings: saved");
 }

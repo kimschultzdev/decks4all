@@ -13,6 +13,7 @@
  *   676.. 720  hints              change while SELECT is held
  */
 #include "od2.h"
+#include "record.h"
 #include "cuering.h"
 #include "../third_party/stb_truetype.h"
 #include "../third_party/stb_image.h"
@@ -1221,6 +1222,14 @@ static float pill(float x, float y, const char *s, Col bg, Col fg) {
     return w + 5;
 }
 
+void ui_toast_for(Uint32 ms, const char *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(g_ui.toast, sizeof g_ui.toast, fmt, ap);
+    va_end(ap);
+    g_ui.toast_until = SDL_GetTicks() + ms;
+    if (g_eng.offline) od2_log("toast %s (%u ms)", g_ui.toast, (unsigned)ms);
+}
+
 void ui_toast(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     vsnprintf(g_ui.toast, sizeof g_ui.toast, fmt, ap);
@@ -1794,7 +1803,7 @@ static int fx_one(char *b, size_t n, int t, float a) {
         float cut = fx_filter_hz(t, a);
         if (cut >= 1000) snprintf(b, n, "%s %.1fk", FX_SHORT[t], cut / 1000); else snprintf(b, n, "%s %.0f", FX_SHORT[t], cut);
     } else if (t == FX_ROLL || t == FX_GATE || t == FX_ECHO) {
-        float dv = fx_division(a);
+        float dv = fx_division_of(t, a);
         snprintf(b, n, "%s 1/%d", FX_SHORT[t], (int)lroundf(1.f / dv));
     } else snprintf(b, n, "%s %d%%", FX_SHORT[t], (int)lroundf(a * 100));
     return 1;
@@ -1895,6 +1904,18 @@ static int mixmode_label(int k, const Deck *d, char *nm, size_t nn, char *val, s
     if (d->eq_kill[c - MIXC_HI] || v <= 0.002f) { snprintf(val, vn, "KILL"); return 1; }
     snprintf(val, vn, "%+.1f dB", v < 0.5f ? 40.f * log10f(v / 0.5f) : (v - 0.5f) * 12.f);
     return 0;
+}
+
+/* a file is being recorded: "REC 0:12:34" with a blinking red square, under
+ * the crossfader; draw_rec_badge() where no crossfader is on the screen */
+static int g_rec_shown;                                   /* the mixer strip of this frame has it */
+static int rec_label(char *b, size_t n, int *blink) {
+    if (!rec_active()) return 0;
+    RecStatus s; rec_status(&s);
+    int t = (int)s.seconds;
+    snprintf(b, n, "REC %d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
+    *blink = t % 2 == 0;
+    return s.recording;
 }
 
 /* The mixer strip. Mixer mode draws it bigger (MIX_H grows, the waveforms
@@ -2044,11 +2065,18 @@ static void draw_mixer(int y0) {
         else snprintf(b, sizeof b, "MASTER %+.1f dB", tot);
         text_c(F_SEMI, 13, SCREEN_W / 2, big ? y0 + (cp ? 93 : 132) : y0 + (cp ? 68 : 84), fabsf(g_eng.master_db) >= 0.5f ? TEXT : FAINT, b);
     }
-    /* load / diagnostics */
-    if (g_set.show_stats) {
-        snprintf(b, sizeof b, "DSP %d%%  %d Hz  %.0f fps", (int)(g_eng.cb_load * 100), g_eng.rate, g_ui.fps);
-        text_c(F_SEMI, 13, SCREEN_W / 2, y0 + h - 15, FAINT, b);
-    }
+    /* the last line: a running recording, load / diagnostics */
+    char rec[32]; int blink, rs = cp ? 13 : 15, rec_on = rec_label(rec, sizeof rec, &blink);
+    b[0] = 0;
+    if (g_set.show_stats) snprintf(b, sizeof b, "DSP %d%%  %d Hz  %.0f fps", (int)(g_eng.cb_load * 100), g_eng.rate, g_ui.fps);
+    if (rec_on) {
+        int w = 15 + (int)text_w(F_BOLD, rs, rec), all = w + (b[0] ? 14 + (int)text_w(F_SEMI, 13, b) : 0);
+        int x = (SCREEN_W - all) / 2, y = y0 + h - 3 - rs;
+        if (blink) { col(MTC); fill(x, y + (cp ? 4 : 5), 9, 9); }
+        text(F_BOLD, rs, x + 15, y, MTC, rec);
+        if (b[0]) text(F_SEMI, 13, x + w + 14, y0 + h - 15, FAINT, b);
+        g_rec_shown = 1;
+    } else if (b[0]) text_c(F_SEMI, 13, SCREEN_W / 2, y0 + h - 15, FAINT, b);
 }
 
 /* ---- hint bar -------------------------------------------------------------------
@@ -2265,13 +2293,18 @@ static void draw_pane_hints(int y0, int browser) {
             t1 = "@DPAD L/R move grid  U/D BPM   @Y beat on playhead   @A beat 1 here   @X metronome";
             t2 = "[sticks scrub   ]@L1/@R1 1 bar   @L2/@R2 16 bars   @START play   @B back   hold @SELECT";
         }
+    } else if (g_ui.settings && g_bd.open == BD_KEYS) {
+        if (g_ui.kb_hints) { t1 = "type    BACKSPACE delete"; t2 = "ENTER done    ESC cancel"; }
+        else { t1 = "@DPAD move    @A type    @Y space    @X delete"; t2 = "@L1 ABC / abc    @R1 suggestion    @START done    @B cancel"; }
+    } else if (g_ui.settings && g_ui.sub == SUB_RECDIR) {
+        t1 = "@UP / @DOWN choose    @A or @RIGHT open    @LEFT up a folder"; t2 = "@L1 / @R1 page    @B cancel";
     } else if (g_ui.settings && g_ui.sub == 1) {
         t1 = "@UP / @DOWN choose    @A assign a pad button    @X MIDI learn    @Y clear";
         t2 = "@L1 / @R1 page    @B back (saves)    @SELECT + @START quit";
     } else if (g_ui.settings && g_ui.sub == 3) {
         t1 = "@UP / @DOWN scroll";
         t2 = "@B back    @SELECT + @START quit";
-    } else if (g_ui.settings && (g_ui.sub == 2 || g_ui.sub == 4 || g_ui.sub == 5 || g_ui.sub == 6 || g_ui.sub == 7 || g_ui.sub == 8)) {
+    } else if (g_ui.settings && (g_ui.sub == 2 || g_ui.sub == 4 || g_ui.sub == 5 || g_ui.sub == 6 || g_ui.sub == 7 || g_ui.sub == 8 || g_ui.sub == SUB_FX)) {
         t1 = "@UP / @DOWN choose    @LEFT / @RIGHT change (applies at once)";
         t2 = "@B back (saves)    @SELECT + @START quit";
     } else if (g_ui.settings) {
@@ -2650,6 +2683,11 @@ static void draw_keys_dlg(void) {
     int x = (SCREEN_W - w) / 2, y = (SCREEN_H - 44 - h) / 2; if (y < 10) y = 10;
     dlg_panel(x, y, w, h);
     text(F_BOLD, 20, x + 20, y + 12, TEXT, g_bd.title);
+    if (g_bd.file == 1) {                                 /* how the next file will be called */
+        char ex[128]; rec_file_example(g_bd.text, ex, sizeof ex);
+        float tw = text_w(F_BOLD, 20, g_bd.title), most = w - 60 - tw, ew = text_w(F_SEMI, 17, ex);
+        text_fit(F_SEMI, 17, x + w - 20 - (ew < most ? ew : most), y + 14, most, DIM, ex);
+    }
     col(BG); fill(x + 20, y + 44, w - 40, 48); col(LINE); frame(x + 20, y + 44, w - 40, 48);
     text_fit(F_SEMI, 24, x + 32, y + 54, w - 70, TEXT, g_bd.text[0] ? g_bd.text : "");
     float cw = text_w(F_SEMI, 24, g_bd.text); if (cw > w - 70) cw = (float)(w - 70);
@@ -2660,7 +2698,7 @@ static void draw_keys_dlg(void) {
             int kx = x + 20 + c * kw, on = g_bd.kr == r && g_bd.kc == c;
             if (on) { selbar(kx + 2, yy + 2, kw - 4, kh - 4); col(TEXT); frame(kx + 2, yy + 2, kw - 4, kh - 4); frame(kx + 3, yy + 3, kw - 6, kh - 6); }
             else { col(BG); fill(kx + 2, yy + 2, kw - 4, kh - 4); col(LINE); frame(kx + 2, yy + 2, kw - 4, kh - 4); }
-            char k[2] = { BD_KEYMAP[r][c], 0 };
+            char k[2] = { bd_key(r, c), 0 };
             text_c(F_BOLD, 20, kx + kw / 2, yy + 11, TEXT, k);
             hit(kx, yy, kw, kh, HIT_KEY, r * 16 + c);
         }
@@ -3323,8 +3361,9 @@ int settings_row_height(int n) {
     int h=SCREEN_H<560?40:50, available=(SCREEN_H-112)/n;
     return h<available?h:available;
 }
-static void draw_rows_page(const char *title, int n, const char *(*name)(int), void (*value)(int, char *, size_t),
-                           const char *const *info, int ninfo) {
+/* lead: how many of the info lines are bright */
+static void draw_rows_page_lead(const char *title, int n, const char *(*name)(int), void (*value)(int, char *, size_t),
+                                const char *const *info, int ninfo, int lead) {
     char b[300];
     backdrop();
     surface(0, 0, SCREEN_W, 50);
@@ -3338,7 +3377,9 @@ static void draw_rows_page(const char *title, int n, const char *(*name)(int), v
         text(F_SEMI, 20, 22, ty, sel ? TEXT : DIM, name(i));
         value(i, b, sizeof b);
         float vx = SCREEN_W - 50, w = text_w(F_BOLD, 17, b);
-        text(F_BOLD, 17, vx - w, ty + 2, sel ? DECKC[0] : TEXT, b);
+        float mw = vx - 22 - text_w(F_SEMI, 20, name(i)) - 30;   /* room for "<" behind the label */
+        if (w > mw) w = mw;                                      /* a long file name: cut */
+        text_fit(F_BOLD, 17, (int)(vx - w), ty + 2, mw, sel ? DECKC[0] : TEXT, b);
         if (sel) { text(F_BOLD, 20, vx - w - 22, ty, DIM, "<"); text(F_BOLD, 20, vx + 14, ty, DIM, ">"); }
         if (!strcmp(title, "LAYOUT") && (i == 9 || i == 10)) {
             /* Keep the theme preview swatches with the controls in Layout,
@@ -3356,8 +3397,44 @@ static void draw_rows_page(const char *title, int n, const char *(*name)(int), v
     int y = top + n * row_h + 8;
     surface(8, y, SCREEN_W - 16, SCREEN_H - 44 - y - 8);
     for (int i = 0; i < ninfo && y + 8 + i * 22 + 18 < SCREEN_H - 52; i++)
-        text_fit(F_SEMI, 15, 20, y + 8 + i * 22, SCREEN_W - 40, i == 0 ? TEXT : DIM, info[i]);
+        text_fit(F_SEMI, 15, 20, y + 8 + i * 22, SCREEN_W - 40, i < lead ? TEXT : DIM, info[i]);
     draw_hints(SCREEN_H - 44);
+}
+static void draw_rows_page(const char *title, int n, const char *(*name)(int), void (*value)(int, char *, size_t),
+                           const char *const *info, int ninfo) {
+    draw_rows_page_lead(title, n, name, value, info, ninfo, 1);
+}
+
+/* Effect settings: the texts are broken between words to the width of the page.
+ * A text that does not fit as a whole is left out, with all behind it. */
+static void draw_fx_page(void) {
+    enum { LINES = 16, LEN = 200 };
+    static char line[LINES][LEN];
+    const char *info[LINES], *s;
+    int n = fx_page_rows(), y = 56 + n * settings_row_height(n) + 8, room = 0, used = 0, lead = 0;
+    while (room < LINES && y + 8 + room * 22 + 18 < SCREEN_H - 52) room++;    /* as draw_rows_page_lead */
+    for (int k = 0; (s = fxparam_help(g_ui.fx_page, k)); k++) {
+        int at = used;
+        while (*s && at < room) {
+            char *b = line[at];
+            size_t len = 0, fits = 0;                 /* up to the last word that fits */
+            while (s[len] && len < LEN - 1) {
+                size_t e = len; while (s[e] == ' ') e++;
+                while (s[e] && s[e] != ' ') e++;
+                if (e >= LEN) break;
+                memcpy(b, s, e); b[e] = 0;
+                if (fits && text_w(F_SEMI, 15, b) > SCREEN_W - 40) break;
+                len = fits = e;
+            }
+            if (!fits) break;                         /* never: a word of 200 letters */
+            b[fits] = 0; info[at++] = b;
+            s += fits; while (*s == ' ') s++;
+        }
+        if (*s) break;
+        used = at;
+        if (!k) lead = used;
+    }
+    draw_rows_page_lead("EFFECT SETTINGS", n, fx_page_row_name, fx_page_row_value, info, used, lead);
 }
 static void draw_stems_page(void) {
     static char mem[160], use[160];
@@ -3412,6 +3489,12 @@ static const char *const CREDITS[] = {
     "LApple Lossless (ALAC) decoder",
     "DApple Inc.  \xC2\xB7  Apache License 2.0",
     "DM4A (Apple Lossless) decoding",
+    "LLAME 3.100",
+    "DThe LAME Project  \xC2\xB7  LGPL v2 or later",
+    "DRecording to MP3",
+    "LlibFLAC 1.5.0",
+    "DJosh Coalson, Xiph.Org Foundation  \xC2\xB7  BSD (Xiph)",
+    "DRecording to FLAC",
     "Lstb_truetype",
     "DSean Barrett  \xC2\xB7  public domain or MIT",
     "DFont rendering",
@@ -3424,6 +3507,12 @@ static const char *const CREDITS[] = {
     "HFONT",
     "LBarlow Condensed",
     "DJeremy Tribby  \xC2\xB7  SIL Open Font License 1.1",
+    "H",
+    "HSOUNDS",
+    "LSonic Palimpsest Impulse Response library",
+    "D\xC2\xA9 2022 by Sonic Palimpsest team, University of Kent  \xC2\xB7  CC BY 4.0",
+    "DRESPONSE: Air Raid Shelter, HMS Ocelot, House Cellar, Ropery (renamed)",
+    "Dresearch.kent.ac.uk/sonic-palimpsest  \xC2\xB7  creativecommons.org/licenses/by/4.0",
     "H",
     "HPLATFORM",
     "LPortMaster",
@@ -3459,11 +3548,57 @@ static void draw_credits(void) {
     draw_hints(SCREEN_H - 44);
 }
 
+/* Settings > Recording directory, or RESPONSE's Sound folder (recui.c) */
+static void draw_recdir(void) {
+    char b[1100];
+    backdrop();
+    surface(0, 0, SCREEN_W, 48);
+    text(F_BOLD, 24, 14, 10, TEXT, g_rd.use == RDF_IMPULSES ? "SOUND FOLDER" : "RECORDING DIRECTORY");
+    int imp = g_rd.use == RDF_IMPULSES, ro = g_rd.read_only && !imp;
+    if (imp) snprintf(b, sizeof b, g_rd.path[0] ? "%d WAV file%s here" : "", g_rd.wavs, g_rd.wavs == 1 ? "" : "s");
+    else if (g_rd.read_only) snprintf(b, sizeof b, "READ ONLY");
+    else if (g_rd.free >= 0) snprintf(b, sizeof b, g_rd.free >= 10LL << 30 ? "%.0f GB free" : "%.1f GB free", g_rd.free / 1073741824.0);
+    else b[0] = 0;
+    text_r(F_SEMI, 17, SCREEN_W - 14, 15, ro ? MTC : DIM, b);
+    const char *p = g_rd.path;                            /* the end of a long path matters most */
+    if (!p[0]) p = "THIS COMPUTER";
+    while (text_w(F_SEMI, 17, p) > SCREEN_W - 60 && strchr(p + 1, '/')) p = strchr(p + 1, '/');
+    snprintf(b, sizeof b, "%s%s", p == g_rd.path || p[0] == 'T' ? "" : "...", p);
+    text_fit(F_SEMI, 17, 14, 56, SCREEN_W - 28, LOOPC, b);
+    const int top = 86, row_h = SCREEN_H >= 700 ? 48 : 40, rows = (SCREEN_H - 52 - top) / row_h;
+    if (g_rd.sel < g_rd.scroll) g_rd.scroll = g_rd.sel;
+    if (g_rd.sel >= g_rd.scroll + rows) g_rd.scroll = g_rd.sel - rows + 1;
+    for (int r = 0; r < rows && g_rd.scroll + r < g_rd.n; r++) {
+        int i = g_rd.scroll + r, y = top + r * row_h, sel = i == g_rd.sel;
+        const RecDirItem *it = &g_rd.it[i];
+        if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
+        else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
+        int ty = y + (row_h - 3 - 24) / 2, off = g_rd.read_only && it->kind <= RD_NEW && !(imp && it->kind == RD_USE);
+        Col c = off ? FAINT : it->kind <= RD_NEW ? GOOD : it->kind == RD_PLACE ? DECKC[0] : sel ? TEXT : DIM;
+        text_fit(it->kind == RD_DIR ? F_SEMI : F_BOLD, 20, 22, ty, SCREEN_W - 80, c, it->name);
+        if (it->kind >= RD_PLACE) text_r(F_BOLD, 20, SCREEN_W - 22, ty, FAINT, ">");
+        hit(0, y, SCREEN_W, row_h, HIT_ITEM, i);
+    }
+    if (g_rd.n > rows) {
+        int th = rows * row_h, bh = th * rows / g_rd.n, by = top + (th - bh) * g_rd.scroll / (g_rd.n - rows);
+        col(LINE); fill(SCREEN_W - 6, top, 4, th); col(DIM); fill(SCREEN_W - 6, by, 4, bh);
+    }
+    draw_hints(SCREEN_H - 44);
+}
+
+static void draw_settings_page(void);
 static void draw_settings(void) {
+    g_nhits[screen_index] = 0;
+    draw_settings_page();
+    if (g_bd.open == BD_KEYS) draw_keys_dlg();
+}
+static void draw_settings_page(void) {
+    if (g_ui.sub == SUB_RECDIR) { draw_recdir(); return; }
     if (g_ui.sub == 1) { draw_mapping(); return; }
     if (g_ui.sub == 2) { draw_audio(); return; }
     if (g_ui.sub == 4) { draw_gain(); return; }
     if (g_ui.sub == 5) { draw_stems_page(); return; }
+    if (g_ui.sub == SUB_FX) { draw_fx_page(); return; }
     if (g_ui.sub == 8) {
         const char *info[]={"Connect stereo line-level timecode to inputs 1 and 2. Turn direct monitoring off.",
           "Relative controls speed and direction. Absolute also follows needle position.",
@@ -3551,15 +3686,16 @@ static void draw_settings(void) {
     text_c(F_SEMI, 13, SCREEN_W / 2, bottom - 10, FAINT, b);
     surface(8, help_y, SCREEN_W - 16, help_h);
     col(LOOPC); fill(8, help_y, SCREEN_W - 16, 3);
+    int rec_row = settings_rec_row(settings_row_at(g_ui.set_sel));
     const char *help = "Choose a setting with UP / DOWN. LEFT / RIGHT changes it immediately.";
     switch (g_ui.set_tab) {
     case 0: help = "Multiplayer controls role, session, sharing and peer status. Wi-Fi association stays in the handheld OS; client cue copies play through the selected physical output."; break;
-    case 1: help = "Audio Outputs selects the physical master device, output mode, cue devices, and the library-client cue output."; break;
+    case 1: help = rec_row >= 0 ? rec_row_help(rec_row) : "Audio Outputs selects the physical master device, output mode, cue devices, the library-client cue output, and records the set."; break;
     case 2: help = "Cue & Headphones controls cue buttons, cue mix, level, and master-in-headphones behavior."; break;
     case 3: help = "Gain & Safety controls auto-gain, manual trim, the leveler and the soft limiter."; break;
     case 4: help = "Decks controls the deck mode, screen arrangement and per-deck display options."; break;
     case 5: help = "Playback controls beat grids, quantization, pitch range, key lock and sync behavior."; break;
-    case 6: help = "Controls includes pad / MIDI mapping and the FX actions for each deck."; break;
+    case 6: help = "Controls includes pad / MIDI mapping, the FX actions, the effect settings and the stick dead zone."; break;
     case 7: help = "Library controls played marks, key display source and the BPM analysis range for this folder."; break;
     case 8: help = "Stems settings apply when a track has a Stems folder or sibling stem files."; break;
     case 9: help = "DVS decodes line-level timecode. Connect inputs, disable direct monitoring, then enable capture."; break;
@@ -3568,8 +3704,26 @@ static void draw_settings(void) {
     case 12: help = "decks4all 1.6.3 · Kim Schultz · @kimschultz.jpg · kimschultz.com.br"; break;
     }
     text_fit(F_SEMI, 15, 20, help_y + 14, SCREEN_W - 40, TEXT, help);
-    text(F_SEMI, 13, 20, help_y + 39, DIM, "A / RIGHT changes the selected row · B backs out and saves · L1 / R1 changes tab");
+    char st[300];
+    if (rec_row >= 0) { rec_status_line(st, sizeof st); text_fit(F_SEMI, 13, 20, help_y + (help_h > 90 ? 64 : 39), SCREEN_W - 40, GOOD, st); }
+    if (rec_row < 0 || help_h > 90) text(F_SEMI, 13, 20, help_y + 39, DIM, "A / RIGHT changes the selected row · B backs out and saves · L1 / R1 changes tab");
     draw_hints(hint_y);
+}
+
+/* the recording, on a screen without a crossfader */
+static void draw_rec_badge(int player) {
+    int shown = g_rec_shown, blink; g_rec_shown = 0;
+    char b[32];
+    if (screen_index || shown || !rec_label(b, sizeof b, &blink)) return;
+    int w = (int)text_w(F_BOLD, 15, b) + 34, x, y;
+    if (g_ui.settings || g_ui.browser || g_ed.open) { x = SCREEN_W - w - 8; y = SCREEN_H - 44 - 26; }
+    else if (player) { x = (SCREEN_W - w) / 2; y = 4; }
+    else { x = SCREEN_W * 2 / 3 - w; y = HDR_H - 24; }     /* deck A's header, between the marks and the times */
+    cola(PANEL, 230); fill(x, y, w, 22);
+    col(MTC); frame(x, y, w, 22);
+    if (blink) fill(x + 8, y + 7, 9, 9);
+    text(F_BOLD, 15, x + 24, y + 2, TEXT, b);
+    text_flush();
 }
 
 /* ---- frame --------------------------------------------------------------- */
@@ -4128,6 +4282,7 @@ void ui_draw(SDL_Renderer *r) {
     else if (player) draw_player();
     else draw_double_deck();
     text_flush();                                   /* everything above lies over text */
+    draw_rec_badge(player);
     if (g_ui.toast[0] && SDL_GetTicks() < g_ui.toast_until) {
         float w = text_w(F_SEMI, 20, g_ui.toast) + 40;
         int x = (int)((SCREEN_W - w) / 2), y = player ? SCREEN_H/2-25 : HDR_H + 38 + WAVE_H - 10;   /* over the phase row (252 at 720) */

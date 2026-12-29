@@ -37,7 +37,13 @@ working. Please use it for new internal names too.
 | `src/main.c` | `main()`, command line, pad/keyboard/gamepad input, button repeat, the frame loop and idle logic, `screen_pick()`, the offline test mode (`run_test`, `run_cmd`) |
 | `src/plat.c`, `src/plat.h` | everything per operating system: folders, safe file replace, thread priority, desktop/handheld mode, MIDI backends, the handheld FN key |
 | `src/engine.c` | the audio engine: SDL audio callback, decks, sync PLL, quantized play, key lock (WSOLA, NEON on ARM), 3-band EQ, filters, crossfader, headphone cue, output routing |
-| `src/fx.c` | the stick FX (filters, echo, roll, reverb, gate, crush, flanger, noise) |
+| `src/fx.c` | the stick FX (filters, echo, roll, reverb, gate, crush, flanger, noise, freeze, and the playing of swell and response) |
+| `src/fxparam.c`, `src/fxparam.h` | stick effect settings: the rows, choices and defaults of Settings > CONTROLS > Effect settings, stick curves, maximum strength, saving (no SDL, so the unit test builds without it) |
+| `src/convolve.c`, `src/convolve.h` | partitioned convolution of a mono input with a stereo impulse, NEON on ARM; parts of 512 frames (the output delay), 4096 after the first 8192 (no SDL, no threads) |
+| `src/impulse.c`, `src/impulse.h` | the impulses of SWELL (calculated) and RESPONSE (read from a WAV file), levelled (no SDL, no threads) |
+| `src/impport.h` | the lock-free exchange between one effect slot and the thread that makes impulses |
+| `src/impbank.c`, `src/impbank.h` | the thread that makes impulses, and RESPONSE's folder of WAV files |
+| `src/record.c`, `src/recfile.c`, `src/recui.c` | set recording: the audio callback only copies the limited master into a ring (22 s at 48 kHz), a writer thread does the rest (start / stop, limits, 4 GB parts, falling back to another folder: `record.c`); file formats, names and the resampler (`recfile.c`, no SDL, no `od2.h`); settings rows, folder chooser, button (`recui.c`) |
 | `src/track.c` | decoding (dr_mp3 / dr_flac / dr_wav, M4A in `src/m4a.c`: minimp4 demuxing, FAAD2 for AAC, Apple's ALAC decoder for Apple Lossless) on a loader thread, chunked PCM storage, analysis cache files, grid override files, stem loading (`load_stems`: the stems replace the track's PCM, memory budget `pcm_budget`, falls back to the plain track) |
 | `src/stems.c` | stems: finding them next to a track (`stems_find`, name synonyms), lining them up with the track (`stems_offset`, correlation of the first 30 s), free memory (`mem_available_mb`), summing them (`stems_mix_sample`) |
 | `src/analysis.c` | BPM, beat grid, first beat, waveform bands |
@@ -61,8 +67,33 @@ working. Please use it for new internal names too.
 | second audio device (TWO DEVICES mode) | plays the headphone cue from a lock-free ring (`cuering.c`) in 256-frame blocks; the reader resamples by a few hundred ppm to hold a constant delay | SDL audio |
 | `od2-loader` (one per load) | decodes a track into chunks, publishes `frames_ready`, analyses if not cached | low (+ nice 8 on Linux) |
 | `od2-library` | analyses library tracks that have no cache yet; pauses while a deck loads | low (+ nice 15 on Linux) |
+| `od2-impulses` | makes and frees the impulses of SWELL and RESPONSE (`impbank.c`); not started in an offline render | low |
 
 Playback starts as soon as the first chunk is decoded; the rest streams in.
+
+## Data flow of one audio block
+
+### Impulse effects: audio thread and background thread
+
+Each of the four effect slots has an `ImpPort` (`impport.h`) of three atomics:
+
+- `want` (audio -> background): type, sound and length packed into one number,
+  written on every block, also at rest, so the impulse is ready before the push.
+- `ready` (background -> audio): a finished `ImpItem` (the impulse's spectra).
+- `done` (audio -> background): an item the audio no longer plays, to be freed.
+
+Each pointer has one owner at a time. The audio thread takes a new item and
+cross-fades to it (`conv_run` with `next`), or swaps at once when the slot is
+at rest. It never wakes the background thread (that takes a lock): the thread
+looks by itself, every 20 ms while a slot wants something, else every 200 ms.
+A SWELL, whose length follows the tempo, is made at most every 250 ms per slot.
+The name of the user's chosen file reaches the thread under a mutex which the
+audio thread never takes; the audio thread knows only a number for it
+(`fxparam_sound_key()`). In the offline test mode there is no thread: the render calls
+`impbank_render()` before each block, so a script gives the same bytes again.
+
+`fx_one_impulse()` (`fx.c`, called before the two `fx_process()` of a deck)
+lets only the newest impulse effect of a deck sound.
 
 ## Data flow of one audio block
 
@@ -242,7 +273,8 @@ on the deck screen; the backspin itself is in `deck_render()` (`spin_req` /
 `spin`), using the reverse-capable resampling path.
 
 **A new stick FX:** add it to `fx.c` (keep it allocation-free and cheap),
-and to the FX name list used by the settings rows.
+give it a number and a name in `fxparam.h` / `fxparam.c`, and there its own
+rows, their defaults and its description.
 
 **A credit:** add lines to `CREDITS[]` in `ui.c` and the library to
 `THIRD_PARTY.md`.
@@ -254,7 +286,8 @@ per-user folder on desktops):
 
 | File | Content |
 |--|--|
-| `settings.conf` | `key=value` settings |
+| `settings.conf` | `key=value` settings; per stick effect `fxp_<effect>_curve`, `_max` and `_1` .. `_4` (its own rows), and `fxp_object_file` (the name of RESPONSE's WAV file, empty if there is none) and `fxp_object_dir` (its folder, empty for `impulses/`) |
+| `impulses/` | WAV files for RESPONSE, only read. Made if missing, unless `fxp_object_dir` names another folder, and filled that one time from `impulses/` beside the program (`assets/impulses` in the source; in the PortMaster, Linux, Windows and Mac packages) |
 | `mapping.conf` | `pad plain|select|start BUTTON ACTION`, `fn BUTTON ACTION` (the FN layer: a line of its own, so versions before it skip it) and `midi note|cc CHANNEL NUMBER ACTION` lines |
 | `cache/*.od2` | analysis per track (BPM, grid, waveform bands), keyed by path + size + mtime |
 | `cache/*.grid` | hand-edited beat grids |
@@ -288,6 +321,21 @@ No audio or video hardware needed; runs faster than real time.
 
 `OD2_RES=WxH` picks the screen size in test mode (default 720x720).
 The log ends with `test: N playing blocks, 0 silent (dropouts)`.
+
+### Stick effects
+`make fxparam-test`, `fx-test`, `convolve-test`, `impulse-test` and
+`impbank-test` are unit tests; `test/stick_curve.sh`, `test/impulse_render.sh`,
+`test/fx_page.sh` and `test/impulse_dir.sh` run the host build. All are part of `make checks`.
+`make convolve-bench` (`convolve-bench-arm` for the handheld) builds a program
+that times the convolution: `convolve_bench convolvers frames seconds`.
+
+`fx-test` compares the untouched settings bit for bit with the effect code of
+1.6.3 (`test/fx_reference.inc`). Test commands: `fxp_<effect>_<what>=N` (`what`
+is `curve`, `max`, `1` to `4`, e.g. `fxp_echo_max=80`; RESPONSE is `object`),
+`fxp_object_file=NAME` (choose RESPONSE's file), `fxsound` (log its Sound row,
+sound key and help line), `midifxA=N` (deck A's MIDI FX knob), `rawdz=V` (logs
+the dead zone's result for a raw stick value V), `cbload` (log the average and
+highest audio callback load since the last `cbload`).
 
 ### Screenshot regression (do this before every release)
 Take the same screenshots with the previous release and your build at
@@ -325,7 +373,8 @@ identical unless you meant to change it. Then look at 640x480 and
 | `OD2_FPS` | frame rate cap (normally from Settings) |
 | `OD2_RATE`, `OD2_BLOCK` | audio sample rate and block size |
 | `OD2_MIDI_DEV` | MIDI device: a path on Linux, part of the name on Windows/macOS |
-| `OD2_BTN_*`, `OD2_AXIS_*`, `OD2_INVERT_*`, `OD2_DEADZONE` | raw joystick layout (set by the PortMaster launcher) |
+| `OD2_BTN_*`, `OD2_AXIS_*`, `OD2_INVERT_*` | raw joystick layout (set by the PortMaster launcher) |
+| `OD2_DEADZONE` | stick dead zone as a fraction, 0.05 to 0.30 (default 0.14); the Settings > CONTROLS row is used once it was changed |
 | `OD2_PAD_DEBUG=1` | shows raw button numbers on screen |
 | `OD2_LOG_STDERR=1` | desktop: log to the terminal instead of `log.txt` |
 | `OD2_DEBUG_TEMPO=1` | prints the tempo decisions (octave check) for each analysed track |

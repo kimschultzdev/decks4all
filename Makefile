@@ -23,10 +23,12 @@ SRC = src/main.c src/engine.c src/track.c src/decoder.c src/analysis.c src/libra
       src/settings.c src/fx.c src/editor.c src/mapping.c src/fonts.c src/third.c src/plat.c src/key.c \
       src/stems.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
       src/m4a.c $(wildcard third_party/faad2/libfaad/*.c) \
+      src/recfile.c src/record.c src/recui.c $(wildcard third_party/lame/*.c) $(wildcard third_party/flac/src/*.c) \
       third_party/alac/alac_dec.c third_party/alac/ag_dec.c third_party/alac/dp_dec.c \
       third_party/alac/matrix_dec.c third_party/alac/ALACBitUtilities.c \
-      src/cuering.c src/remote_copy.c
-HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
+      src/cuering.c src/remote_copy.c src/fxparam.c src/convolve.c src/impulse.c src/impbank.c
+HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h src/fxparam.h src/convolve.h src/impport.h src/impulse.h src/impbank.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h) \
+      src/recfile.h src/record.h $(wildcard third_party/lame/*.h) third_party/flac/flac_config.h $(wildcard third_party/flac/include/*/*.h) $(wildcard third_party/flac/src/include/*/*.h) $(wildcard third_party/flac/src/deduplication/*.c)
 
 CFLAGS  ?= -O3
 CFLAGS  += -fno-math-errno -std=gnu11 -Wall -Wno-misleading-indentation -Wno-unused-function
@@ -110,6 +112,7 @@ SDCARD ?= /Volumes/STORAGE/games-internal/roms/ports
 sd: build/decks4all.aarch64
 	@test -d "$(SDCARD)/decks4all" || (echo "SD card not found at $(SDCARD)"; exit 1)
 	cp build/decks4all.aarch64 port/decks4all/CONTROLS.md port/decks4all/port.json "$(SDCARD)/decks4all/"
+	cp -r assets/impulses "$(SDCARD)/decks4all/"
 	cp port/decks4all.sh "$(SDCARD)/"
 	@echo "installed on the SD card: $(SDCARD)/decks4all"
 
@@ -117,6 +120,7 @@ port: build/decks4all.aarch64
 	rm -rf build/port && mkdir -p build/port dist
 	cp -r port/. build/port/
 	cp LICENSE THIRD_PARTY.md assets/decks4all-splash.png build/port/decks4all/
+	cp -r assets/impulses build/port/decks4all/
 	cp build/decks4all.aarch64 build/port/decks4all/
 	chmod 755 "build/port/decks4all.sh" build/port/decks4all/decks4all.aarch64
 	cd build/port && rm -f ../../dist/$(NAME)-PortMaster.zip && zip -qrX ../../dist/$(NAME)-PortMaster.zip "decks4all.sh" decks4all
@@ -148,6 +152,7 @@ linux: build/linux/decks4all.x86_64
 	cp platform/linux/decks4all.sh platform/linux/install-desktop-entry.sh platform/linux/README-Linux.txt \
 	   platform/icons/decks4all.png port/decks4all/CONTROLS.md LICENSE THIRD_PARTY.md assets/decks4all-splash.png "build/linux/pkg/decks4all/"
 	cp port/decks4all/LICENSE.font-barlow.txt cross/LICENSE-SDL2.txt "build/linux/pkg/decks4all/"
+	cp -r assets/impulses "build/linux/pkg/decks4all/"
 	chmod 755 "build/linux/pkg/decks4all/decks4all" "build/linux/pkg/decks4all/"*.sh
 	cd build/linux/pkg && tar --owner=0 --group=0 -czf ../../../dist/$(NAME)-Linux-x86_64.tar.gz decks4all
 	@echo "dist/$(NAME)-Linux-x86_64.tar.gz"
@@ -172,6 +177,7 @@ windows: build/win/decks4all.exe
 	cp build/win/decks4all.exe "build/win/pkg/decks4all/decks4all.exe"
 	cp platform/windows/README-Windows.txt port/decks4all/CONTROLS.md LICENSE THIRD_PARTY.md assets/decks4all-splash.png \
 	   port/decks4all/LICENSE.font-barlow.txt cross/LICENSE-SDL2.txt "build/win/pkg/decks4all/"
+	cp -r assets/impulses "build/win/pkg/decks4all/"
 	cd build/win/pkg && rm -f ../../../dist/$(NAME)-Windows.zip && zip -qrX ../../../dist/$(NAME)-Windows.zip "decks4all"
 	@echo "dist/$(NAME)-Windows.zip"
 
@@ -208,7 +214,7 @@ android-tools:
 	sh platform/android/prepare.sh
 android:
 	sh platform/android/package.sh
-checks: host tempo-test
+checks: host tempo-test fxparam-test fx-test convolve-test impulse-test impbank-test record-test
 	sh test/touch.sh
 	sh test/split_deck.sh
 	sh test/player_test.sh
@@ -224,6 +230,83 @@ checks: host tempo-test
 	sh test/cache_long.sh
 	sh test/seek_test.sh
 	sh test/cue_level.sh
+	sh test/stick_curve.sh
+	sh test/fx_page.sh
+	sh test/impulse_render.sh
+	sh test/impulse_dir.sh
+	sh test/record.sh
+	sh test/record_settings.sh
+
+.PHONY: fxparam-test
+fxparam-test: build/fxparam_test
+	./build/fxparam_test
+build/fxparam_test: test/fxparam_test.c src/fxparam.c src/fxparam.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/fxparam_test.c src/fxparam.c -lm
+
+.PHONY: fx-test
+fx-test: build/fx_test
+	./build/fx_test
+# no fused multiply-add: equal arithmetic then gives equal bits (same_sound)
+build/fx_test: test/fx_test.c test/fx_reference.inc src/fx.c src/fxparam.c src/fxparam.h src/od2.h \
+		src/impulse.c src/impulse.h src/impport.h src/convolve.c src/convolve.h test/dr_wav_impl.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -O2 -ffp-contract=off -DIMP_AFTER_GIVE=fx_test_race -DIMP_ON_RUN=fx_test_run $$(sdl2-config --cflags) -Isrc -o $@ test/fx_test.c src/fx.c src/fxparam.c src/impulse.c src/convolve.c test/dr_wav_impl.c -lm
+
+.PHONY: convolve-test convolve-bench convolve-bench-arm
+convolve-test: build/convolve_test build/convolve_test_c
+	./build/convolve_test
+	./build/convolve_test_c
+build/convolve_test: test/convolve_test.c src/convolve.c src/convolve.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/convolve_test.c src/convolve.c -lm
+# the plain C path, which the handheld does not use
+build/convolve_test_c: test/convolve_test.c src/convolve.c src/convolve.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DCV_NO_NEON -o $@ test/convolve_test.c src/convolve.c -lm
+.PHONY: impulse-test
+impulse-test: build/impulse_test
+	./build/impulse_test
+build/impulse_test: test/impulse_test.c src/impulse.c src/impulse.h src/impport.h src/fxparam.h src/convolve.c src/convolve.h test/dr_wav_impl.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/impulse_test.c src/impulse.c src/convolve.c test/dr_wav_impl.c -lm
+# the thread that makes impulses, against a stand-in for the audio thread
+.PHONY: impbank-test
+impbank-test: build/impbank_test
+	./build/impbank_test
+build/impbank_test: test/impbank_test.c src/impbank.c src/impbank.h src/impulse.c src/impulse.h src/impport.h src/convolve.c src/convolve.h src/od2.h src/fxparam.c src/fxparam.h test/dr_wav_impl.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -Isrc -o $@ test/impbank_test.c src/impbank.c src/impulse.c src/convolve.c src/fxparam.c test/dr_wav_impl.c $$(sdl2-config --libs) -lm -lpthread
+# computing time of the convolution: build/convolve_bench[.aarch64] convolvers frames seconds
+convolve-bench: build/convolve_bench
+build/convolve_bench: test/convolve_bench.c src/convolve.c src/convolve.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/convolve_bench.c src/convolve.c -lm
+# for the handheld, built like the aarch64 target; needs no SDL
+convolve-bench-arm: build/convolve_bench.aarch64
+build/convolve_bench.aarch64: test/convolve_bench.c src/convolve.c src/convolve.h
+	@mkdir -p build
+ifneq ($(HAVE_GCC_ARM),)
+	$(CC_ARM) $(ARM_CFLAGS) -mcpu=cortex-a35 -o $@ test/convolve_bench.c src/convolve.c -lm
+	$(STRIP_ARM) $@
+else
+	$(ZIG) cc -target aarch64-linux-gnu.2.29 -mcpu=cortex_a35 $(ARM_CFLAGS) -o $@ test/convolve_bench.c src/convolve.c -lm -s
+endif
+
+# the recorder: file formats and names; ring, start / stop, limits, errors
+REC_LIB = src/recfile.c src/third.c $(wildcard third_party/lame/*.c) $(wildcard third_party/flac/src/*.c)
+.PHONY: record-test
+record-test: build/recfile_test build/record_test
+	rm -rf build/rec_test && mkdir -p build/rec_test/a build/rec_test/b
+	./build/recfile_test build/rec_test/a
+	./build/record_test build/rec_test/b
+	rm -rf build/rec_test
+build/recfile_test: test/recfile_test.c $(REC_LIB) src/recfile.h
+	mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -o $@ test/recfile_test.c $(REC_LIB) -lm
+build/record_test: test/record_test.c src/record.c src/record.h $(REC_LIB) src/recfile.h
+	mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -Wl,--wrap=fwrite,--wrap=fsync -o $@ test/record_test.c src/record.c $(REC_LIB) $$(sdl2-config --libs) -lm
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

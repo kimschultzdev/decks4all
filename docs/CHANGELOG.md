@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+- **Stick effect settings** (Settings > CONTROLS): Effect settings opens a
+  page with the rows of each stick effect: a stick curve (LINEAR, SOFT, HARD,
+  SWITCH), a maximum strength (10-100 %) and the effect's own rows, with a
+  description of the effect under them. Stick dead zone (5-30 %, default 14 %)
+  for both sticks; `OD2_DEADZONE` is the default until it is changed. With the
+  settings untouched the older effects sound exactly as before. NOISE can fade
+  the track with the push (Track underneath, 100 % by default), has four noise
+  types (WHITE, PURPLE, BROWN, PERLIN) and a Width from the centre to both
+  sides. A push that gives no effect does not lock; a locked effect follows
+  changes of its curve and maximum. A held stick keeps sounding on the Effect
+  settings page. Saved in `settings.conf` (`src/fxparam.c`, `src/fxparam.h`).
+- **FREEZE** stick effect, after NOISE: holds the first moment after the push as a
+  drone, with a Repeat time of 25 to 500 ms. ECHO with Repeats above 55 % can ring out
+  up to 25 s instead of the usual 6 s. A linked version without the effect
+  ignores the choice.
+- **SWELL and RESPONSE** stick effects, after FREEZE: a reverse-reverb-like
+  swell that lands on the beat, and the track played
+  through a room or a thing: the first 4 s of a WAV file. Spring, Metal Plate, Pipe,
+  Tin Can, Large Church, Burst and Wash-Out files and four recordings of the
+  Sonic Palimpsest library (CC BY 4.0, see THIRD_PARTY.md) come with the app and can be deleted (folder `impulses` in the data folder, or another one chosen with RESPONSE's
+  Sound folder row, in the folder chooser of the recorder). Of the two, one sounds per deck at a
+  time; the newest push wins. They use partitioned convolution, with the
+  impulses made on a background thread (`src/convolve.c`, `src/impulse.c`,
+  `src/impbank.c`). A long value in a settings row is now cut to fit. A linked
+  version without these effects ignores the choice.
+- **Set recording:** Settings > AUDIO OUTPUTS records the master to WAV,
+  FLAC, MP3 160 or 320 kbit/s at 44.1 or 48 kHz, started by a double click
+  (SELECT, can be changed) or with the audio. Directory chooser with new
+  folders, base name, number or date, limit of 1-4 hours (`src/record.c`,
+  `src/recfile.c`, `src/recui.c`). LAME and libFLAC are built from bundled
+  source on every platform.
+
 ## 1.6.3
 
 - **Exact seeking** for every decoder (`decoder_seek`), the base for playing

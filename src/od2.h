@@ -20,6 +20,8 @@
 #ifndef OD2_H
 #define OD2_H
 
+#include "fxparam.h"
+#include "impport.h"
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -297,8 +299,7 @@ typedef struct {
 } Wsola;
 
 /* ---- stick FX (fx.c) ---------------------------------------------------- */
-enum { FX_OFF, FX_LPF, FX_HPF, FX_ECHO, FX_REVERB, FX_ROLL, FX_GATE, FX_CRUSH, FX_FLANGER, FX_NOISE, NFX };
-extern const char *FX_NAMES[NFX], *FX_SHORT[NFX];
+extern const char *FX_SHORT[NFX];          /* FX_NAMES: fxparam.h */
 #define FL_MAX 1024
 typedef struct FxSlot {
     int    type;                  /* effect the state belongs to */
@@ -312,12 +313,36 @@ typedef struct FxSlot {
     double g_ph; float g_env;                            /* gate */
     float  c_hold[2], c_ph;                              /* crush */
     float  fl[2][FL_MAX]; int fw; double lfo;            /* flanger */
-    uint32_t rng; float n_ic[2];                         /* noise */
+    uint32_t rng; float n_dry;                           /* noise; the track's gain under it */
+    int    n_type, n_new; float n_mid, n_side;                  /* its type now; shares of the common and the sides' noise */
+    struct { float x, ic[2]; double ph[2]; float g[2][2]; } n_ch[2];  /* common, sides: colour, filter, PERLIN's two layers */
+    /* FREEZE: eight delay lines at the start of eb */
+    int    c_len[8], c_pos[8], c_state, c_left; float c_lp[8], c_out, c_in, c_dry;
+    float  c_level, c_floor;      /* FREEZE: highest amount caught, lowest since the release */
+    int    c_base[8];             /* c_len at a Repeat time of 100 ms */
+    float  c_rep;                 /* FREEZE: the Repeat time c_len is set to, seconds */
+    int    c_wait;                /* FREEZE: released, the amount not yet below 0.04 */
+    float  since;                 /* seconds since the stick let go */
+    /* SWELL and RESPONSE */
+    ImpPort imp;                  /* to and from the thread that makes impulses */
+    ImpItem *i_cur, *i_next;      /* playing; cross-fading to */
+    Conv  *conv;
+    float  i_in, i_dry;           /* gains into the effect and of the track */
+    float  i_gate;                /* gain of what the effect adds */
+    int    i_wait, i_held;        /* fx_one_impulse: the other slot's turn; effect held */
+    float  i_amt, i_low;          /* ... the amount last handed to it; its low while waiting */
+    unsigned i_seq;               /* stepped when the impulses are given away */
 } FxSlot;
 void  fx_init(FxSlot *s, int rate);
+/* frees the impulses and the convolver; only once neither the audio nor the
+ * thread that makes impulses runs */
+void  fx_drop_impulses(FxSlot *s);
 void  fx_process(FxSlot *s, int type, float amount, float *buf, int n, double bpm, double phase0, int rate);
+/* before the two fx_process of a deck: sets the amount of an impulse effect that
+ * has to wait for the other slot's to 0, so give it copies of the amounts */
+void  fx_one_impulse(FxSlot fx[2], const int type[2], float amount[2]);
 float fx_filter_hz(int type, float amount);
-float fx_division(float amount);
+float fx_division_of(int type, float amount);   /* beat length of ROLL, GATE, ECHO */
 
 /* ---- decks & mixer (engine.c) ------------------------------------------ */
 #define NHOTCUES 8
@@ -424,6 +449,10 @@ typedef struct Engine {
     float   master_vu;
     _Atomic int underruns;
     double  cb_load;              /* callback time / block time */
+    /* the test command cbload: sum, count and highest since it last asked */
+    double  cb_sum, cb_peak;
+    long    cb_n;
+    atomic_int cb_reset;          /* asked: the audio thread starts them again */
     /* offline rendering */
     int     offline;
     /* settings */
@@ -631,7 +660,8 @@ int  client_lib_count(int j);
 unsigned client_lib_revision(int j);
 const RemoteLibEntry *client_lib_entry(int j, int i);
 const char *client_lib_path(int j, int i);
-const char *od2_music_dir(void);
+const char *od2_music_dir(void);                          /* the folder opened last */
+const char *od2_music_home(void);                         /* the user's music folder, always the same one */
 float mapping_jog(int k);
 void link_sticks(int k, float *jog, float fx[2]);
 void imported_grid_save(const char *,const char *,double,double);
@@ -784,6 +814,7 @@ enum {
     ACT_SHIFT_DOWN, ACT_SHIFT_UP, ACT_SHIFT_RESET, ACT_REV_TOGGLE, ACT_SLIP_REV,
     ACT_A_JOG, ACT_B_JOG, ACT_A_JOG64, ACT_B_JOG64,
     ACT_MIX_MODE,
+    ACT_RECORD,
     NACT
 };
 typedef struct { uint8_t type, ch, num; } MidiBind;      /* type 0 none, 1 note, 2 CC */
@@ -796,6 +827,7 @@ int         mapping_layer_used(int layer);                /* any button on that 
 extern MidiBind g_midi_map[NACT];
 extern float    g_midi_fx[2];                             /* MIDI FX knobs, -1..1 */
 const char *action_name(int act);
+const char *mapping_action_key(int act);                  /* its name in mapping.conf */
 int         action_deck(int act);                         /* 0 A, 1 B, -1 neither */
 int         action_continuous(int act);
 void        mapping_defaults(void);
@@ -830,7 +862,7 @@ typedef struct {
     int   relayout;               /* Text size changed: lay the screen out again */
     int   fx_lock[2][2];          /* [deck][0 up, 1 down] stick FX locked (stick + SELECT) */
     int   hc_bank[2];             /* HOT CUE mode stick: -1 rest, 0 up (cues 1-4), 1 down (cues 5-8) */
-    float fx_lock_val[2][2];      /* the locked amounts, 0..1 */
+    float fx_lock_val[2][2];      /* the locked pushes, 0..1 (after the learned reach) */
     float zoom;                   /* seconds visible in the deck waveforms */
     char  toast[160];
     Uint32 toast_until;
@@ -847,6 +879,7 @@ typedef struct {
     int   mixmode_sel[2];         /* each deck's selected strip control, see mixmode_control() */
     int   sub;                    /* settings submenu: 0 none, 1 mapping, 2 audio */
     int   sub_sel, sub_scroll;
+    int   fx_page;                /* Effect settings page: the effect shown, FX_* */
     int   map_wait;               /* waiting for a pad button to assign */
     Uint32 map_wait_until;
     int   map_confirm;
@@ -865,6 +898,7 @@ typedef struct {
     BdItem it[40]; int n, sel, scroll;
     char   text[64]; int kr, kc;  /* on-screen keyboard: text, key row / column */
     int    purpose;               /* what the keyboard / confirm is for */
+    int    file, small;           /* keyboard for 1 a recording's name, 2 a folder; small letters */
     int    move;                  /* MOVE: the held row, -1 none */
     char   move_path[1024];       /* the held track, for B (cancel) */
 } BrowserDlg;
@@ -872,6 +906,7 @@ extern BrowserDlg g_bd;
 #define BD_KEYROWS 4
 #define BD_KEYCOLS 10
 extern const char *BD_KEYMAP[BD_KEYROWS];
+char bd_key(int row, int col);     /* the character on that key now */
 /* mouse hit areas recorded while the browser is drawn */
 enum { HIT_NONE, HIT_TAB, HIT_CLOSE, HIT_SETTINGS, HIT_ROW, HIT_HDR, HIT_SIDE, HIT_ITEM, HIT_KEY, HIT_KEYACT, HIT_PAGE, HIT_OUTSIDE };
 int  ui_browser_hit(int x, int y, int *arg);
@@ -942,11 +977,55 @@ typedef struct {
     int list_sort;                /* sort inside playlists / PREPARE / HISTORY: 0 list order, else SORT_* + 1 */
     int prep_autoremove;          /* a played track leaves PREPARE */
     int client_cue_output;        /* library-sharing client sends the temporary cue to its selected physical output */
+    int deadzone;                 /* stick dead zone in %, 0 = never changed (stick_deadzone()) */
+    /* Settings > AUDIO OUTPUTS: recording (record.h, recui.c) */
+    int rec_on, rec_start, rec_fmt, rec_rate;  /* REC_START_*, REC_WAV.., 44100 / 48000 */
+    int rec_date, rec_limit;                   /* name ends with date and time; hours, 0 none */
+    char rec_dir[1024];           /* "" = RECORDINGS in the music folder */
+    char rec_base[48];
+    char imp_dir[1024];           /* RESPONSE's own WAV files; "" = impulses in the data folder */
 } Settings;
 enum { BC_ARTIST = 1, BC_BPM = 2, BC_KEY = 4, BC_TIME = 8, BC_ALBUM = 16, BC_GENRE = 32, BC_LUFS = 64, BC_TAGS = 128, BC_FILE = 256 };
 #define BC_DEFAULT (BC_ARTIST | BC_BPM | BC_KEY | BC_TIME | BC_ALBUM | BC_GENRE | BC_TAGS)
 #define NBCOLS 9
 int settings_row_height(int n);
+#define SUB_FX 13                 /* g_ui.sub: Effect settings (fxparam.h), the rows of g_ui.fx_page */
+const char *fx_page_row_name(int i);
+void        fx_page_row_value(int i, char *buf, size_t n);
+void        fx_page_row_change(int i, int dir);
+int         fx_page_rows(void);
+int         fx_page_row_repeats(int i);
+int         fx_page_row_is_reset(int i);
+void        impulse_dir(char *b, size_t n, int standard);  /* RESPONSE's own WAV files: the folder in use, or the standard one */
+int         impulse_dir_set(const char *path);             /* returns the WAV files listed, -1: no such folder */
+/* recording: what the user sees (recui.c) */
+#define NRECROWS 8
+#define SUB_RECDIR 11             /* g_ui.sub: the folder chooser */
+int  settings_rec_row(int setting);                       /* 0..NRECROWS-1, -1: another setting */
+const char *rec_row_name(int i);
+void rec_row_value(int i, char *b, size_t n);
+void rec_row_change(int i, int dir);
+const char *rec_row_help(int i);
+const char *rec_format_name(int fmt);
+void rec_tick(void);                                      /* every frame */
+void rec_button(void);                                    /* ACT_RECORD pressed */
+void rec_status_line(char *b, size_t n);
+void rec_file_example(const char *base, char *b, size_t n);
+void rec_name_keyboard(void);                             /* main.c: opens the keyboard dialog */
+void rec_folder_keyboard(void);
+/* the folder chooser: for the recordings, or for RESPONSE's own WAV files (then
+ * it goes back to the Effect settings page, and a read-only folder will do) */
+enum { RDF_REC, RDF_IMPULSES };
+enum { RD_USE, RD_NEW, RD_UP, RD_PLACE, RD_DIR };
+#define RECDIR_MAX 512
+typedef struct { int kind; char name[256], path[1024]; } RecDirItem;
+typedef struct { char path[1024]; int use, back_sel, wavs, n, sel, scroll, read_only; long long free; RecDirItem it[RECDIR_MAX]; } RecDir;
+extern RecDir g_rd;
+void recdir_open(int use);                                /* RDF_* */
+void path_tail(const char *s, char *b, size_t n, size_t max);   /* the end of a path that fits in max characters */
+void recdir_go(const char *path);
+void recdir_press(int b);
+void recdir_make(const char *name);
 #define DVS_ROWS 6
 void dvs_stop(void);
 void dvs_quit(void);
@@ -1002,6 +1081,7 @@ void deck_perform(Deck *,int,int);
 void deck_hot(Deck *d, int slot);
 void deck_reloop(Deck *d);
 extern Settings g_set;
+int stick_deadzone(void);                          /* the stick dead zone in use, in % */
 /* Layout mode 3 is double-deck on the host and single-deck on its assigned
  * handheld clients. Mode 4 (DOUBLE DECK MULTIPLAYER) is double-deck on both
  * host and clients: every device sees both decks, clients control remotely. */
@@ -1119,6 +1199,7 @@ extern _Atomic int g_bpm_lo;
 int  ui_init(SDL_Renderer *r);
 void ui_draw(SDL_Renderer *r);
 void ui_toast(const char *fmt, ...);
+void ui_toast_for(Uint32 ms, const char *fmt, ...);        /* shown for ms instead of the usual time */
 void ui_apply_look(void);                 /* g_set.skin / palette / wave */
 void ui_backdrop_lost(void);              /* SDL_RENDER_TARGETS_RESET: repaint the background */
 #define NSKINS 3

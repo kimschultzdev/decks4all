@@ -423,6 +423,7 @@ HPF lock frequency (300–1500 Hz, default 600), master gain (manual, -12 to
 +6 dB), key lock on new decks, pitch range (±6 / ±10 / ±16 / WIDE ±100 %),
 quantize, DSP/FPS readout, default waveform zoom, crossfader curve, and the
 four stick FX: **Deck A stick UP / DOWN, Deck B stick UP / DOWN**,
+**Effect settings** (see Stick FX), **Stick dead zone**,
 **Play button quantization**, **Gain & loudness** (a page of its own, see
 below), **Played-track marks** (RIGHT clears them), **Key shown**, **BPM range
 for this folder** (AUTO, or one octave from 60 - 120 up to 130 - 260 BPM:
@@ -469,8 +470,158 @@ Your 1.1 skin carries over: SKY GLASS is now FRUTIGER AERO · SKY and DESKTOP
 - **GATE** tempo-synced chop, same divisions as ROLL, deeper push = harder chop.
 - **CRUSH** bit depth and sample-rate reduction.
 - **FLANGER** slow sweep over 8 beats.
-- **NOISE** a white-noise riser laid over the track.
+- **NOISE** a white-noise riser laid over the track. With **Track underneath**
+  below 100 % the push also fades the track out; at 0 % only the noise is left at a
+  full push. **Noise type** chooses its colour and **Width** spreads it from the
+  centre to both sides (see Effect settings).
+- **FREEZE** catches the first moment after the push (a quarter of a second, up
+  to 0.7 s with a long Repeat time) and holds it as a steady drone while the push
+  or the lock lasts. New sound no longer enters it. With SWITCH, its default, it starts at the switch point and lets
+  go when the push falls below 40 %; with the other curves it starts as
+  soon as the strength passes 4 % and lets go below half of the highest strength it
+  reached. Easing the stick back less than that does not lower the drone;
+  letting go fades it out (Fade-out).
+- **SWELL** each hit swells up behind itself, like a reversed reverb, and stops
+  dead on the beat, one **Length** later. It follows the deck's tempo (120 BPM
+  when none is known).
+- **RESPONSE** the track played through a room or a thing, from a WAV file: a spring,
+  a metal plate, a pipe, a tin can and a large church come with the app, others you add.
 - **OFF** that direction does nothing.
+
+For SWELL and RESPONSE the first half of the push brings the effect in,
+and the second half fades the track down to **Track underneath** (at 100 % it
+does not fade). Letting go brings the track back, and what is inside the effect
+rings out: SWELL for a second at most, RESPONSE for the length of its file, at
+most 4 s. The sound of each is made in the
+background: after a change of Length or Sound the old one plays until the new
+one is ready, a moment later. Just after the effect is first chosen, the track
+may pass unchanged for that moment. On linked devices, when the other device
+pushes SWELL or RESPONSE and this deck's own choice for that direction is a
+different effect, the sound is made at each push, so it comes in a moment late.
+
+**One of the two per deck:** SWELL and RESPONSE sound one at a time on
+each deck. The newest push wins; the other fades out in 30 ms, also when it is
+only ringing out. A locked one stays locked and comes back when the newest is
+released (after about a third of a second, because a released stick fades out
+softly). All other effects combine freely, and the decks do not affect each
+other. The reason is the load on the handheld.
+
+
+#### Effect settings (Settings > CONTROLS)
+**Effect settings** (its value shows EDIT) opens a page for one effect at a time.
+The first row chooses the effect (it never goes to OFF); the rows below belong to it. Last
+is **Reset this effect** (press A). Changes are heard at once, so a held or
+locked effect can be adjusted by ear (a held stick keeps sounding on this
+page). The lines under the rows describe the effect, how it sounds, and the
+settings that do not explain themselves; a small screen shows the first of them.
+
+With a maximum of 85 % or less a filter never mutes the deck. ECHO, ROLL
+and GATE pick the beat division from the strength (1/2, then 1/4 from 35 %, 1/8
+from 60 %, 1/16 from 85 %), so a lower maximum also leaves out the shortest ones. With a maximum
+of 50 % SWELL and RESPONSE never fade the track.
+
+Rows on every effect:
+
+| Row | Choices | Default |
+|--|--|--|
+| Stick curve | LINEAR, SOFT, HARD, SWITCH | LINEAR (FREEZE: SWITCH) |
+| Maximum strength | 10 % to 100 %, steps of 5 | 100 % |
+
+- **LINEAR** is the push as it is. **SOFT** is the push squared, so small
+  pushes give little. **HARD** is 1 - (1 - push) squared, so small pushes give
+  a lot. **SWITCH** is on above 50 % of the push and off below 40 %, so it does
+  not flutter in between.
+- **Maximum strength** scales the whole travel: at 70 % a full push gives 70 %
+  and half a push 35 % (LINEAR). The effect does not stop part of the way
+  through the push. It applies to both decks and both directions.
+- The order is: dead zone, learned reach, stick curve, maximum strength.
+- A MIDI FX knob follows the maximum strength of its effect, not the stick
+  curve.
+
+Rows of each effect:
+
+| Effect | Row | Choices | Default |
+|--|--|--|--|
+| LOW-PASS, HIGH-PASS | Resonance | SOFT, NORMAL, SHARP | NORMAL |
+| ECHO | Repeats | 20 % to 85 %, steps of 5 | 55 % |
+| ECHO | Loudness | 25 % to 100 %, steps of 5 | 75 % |
+| REVERB | Length | SHORT, NORMAL, LONG | NORMAL |
+| REVERB | Brightness | DARK, NORMAL, BRIGHT | NORMAL |
+| ROLL | Beat length | FROM THE STICK, 1/2 BEAT, 1/4 BEAT, 1/8 BEAT, 1/16 BEAT | FROM THE STICK |
+| GATE | Beat length | as ROLL | FROM THE STICK |
+| GATE | Open time | 25 %, 50 %, 75 % | 50 % |
+| CRUSH | Type | BOTH, BITS ONLY, SAMPLE RATE ONLY | BOTH |
+| FLANGER | Sweep | 2 BEATS, 4 BEATS, 8 BEATS, 16 BEATS | 8 BEATS |
+| FLANGER | Feedback | LOW, NORMAL, HIGH | NORMAL |
+| NOISE | Loudness | 25 % to 200 %, steps of 25 | 100 % |
+| NOISE | Track underneath | 0 %, 50 %, 100 % | 100 % |
+| NOISE | Noise type | WHITE (hiss), PURPLE (thinner, sharper hiss), BROWN (deep rumble that opens up), PERLIN (soft, wavering tone that rises) | WHITE |
+| NOISE | Width | 0 % (centre) to 100 % (each side has its own noise), steps of 25 | 0 % |
+| FREEZE | Track underneath | 0 %, 50 %, 100 % | 0 % |
+| FREEZE | Fade-out | 0.2 s, 1 s, 4 s | 1 s |
+| FREEZE | Repeat time | 25, 50, 100, 200, 350, 500 ms | 100 ms |
+| SWELL | Length | 1/2 BEAT, 1 BEAT, 2 BEATS | 1 BEAT |
+| SWELL | Track underneath | 0 %, 50 %, 100 % | 50 % |
+| RESPONSE | Sound | the WAV files in the Sound folder | Spring, or the first file |
+| RESPONSE | Sound folder | any folder (press A) | **impulses** in the app's data folder |
+| RESPONSE | Track underneath | 0 %, 50 %, 100 % | 0 % |
+
+A SWELL is at most 1 s long: a longer Length is halved until it fits, so it
+still ends on a beat division (at 100 BPM, 2 BEATS would be 1.2 s and becomes
+1 beat). A few thousandths of a second over still count as 1 s, so 2 BEATS at
+120 BPM stays 2 beats also when the deck runs at 119.99.
+
+**Repeat time** is how long the caught sound takes, on average, to come round
+again: FREEZE repeats it through eight delays of different length (0.6 to 1.3
+times the set value), so the repeats blur into each other. Short times turn the
+drone into a buzzing tone, long ones let you hear the caught sound come back.
+Changed while FREEZE sounds, it catches the track anew with the new time.
+
+#### Your own sounds for RESPONSE
+RESPONSE plays WAV files only. Spring, Metal Plate, Pipe, Tin Can, Large Church,
+three Burst and four Wash-Out files and four recorded rooms (Air Raid Shelter,
+HMS Ocelot, House Cellar, Ropery; Sonic Palimpsest team, CC BY 4.0) come with the app, in the folder **impulses** beside the program. They are copied to the data
+folder once, when its own **impulses** folder is first made. Delete there what
+you do not need; it does not come back. With no file at all the row says
+**NONE** and the track plays unchanged.
+
+Put your WAV files into the folder **impulses** in the app's data folder, next to
+`settings.conf` (on the handheld `data/impulses`). The app makes the folder if
+it is missing, and reads it at start and each time Effect settings is opened.
+
+**Sound folder**, the row under Sound, takes another folder, for example on a
+USB stick: A opens the same folder list as Recording directory. The number of
+WAV files in the folder shown is at the top right, **USE THIS FOLDER** takes
+it, **STANDARD FOLDER** leads back to `impulses`, B leaves without a change.
+A folder that can only be read will do; network shares are not listed. Only
+the standard folder is made when it is missing: if a chosen one is not there
+(the stick is not in), the row says **NOT FOUND**, and opening Effect settings
+again looks for it once more. **Reset this effect** does not change the folder.
+
+- WAV at any sample rate, 16, 24 or 32 bit, mono or stereo; of a file with more
+  channels the first two are used.
+- Up to 32 files, sorted by name, in the **Sound** row
+  shown without `.wav`.
+- A quiet start (below -60 dB of the loudest point) is skipped; it is looked
+  for in the first 10 s. From there the first 4 s are used, and a cut end
+  fades out over half a second. Long files load the handheld more than short ones.
+- All files are brought to the same loudness. A file with a strong ringing
+  tone, or a long one, may come out quieter.
+- The choice is saved by file name. If the file is missing or cannot be read
+  (a silent file counts as that), the track plays unchanged, the line under the
+  page says **<name> not found: the track plays unchanged.** or **<name> cannot
+  be read: the track plays unchanged.**, and the choice is kept for when the file is back.
+
+With the settings untouched the older effects sound exactly as before.
+Echo with Repeats above 55 % can ring out longer than the usual 6 s, at most 25 s.
+
+**Stick dead zone** (below the four stick action rows) is 5 % to 30 % in steps
+of 1, 14 % by default, for both sticks. Until it is changed, `OD2_DEADZONE` in
+`pad.conf` sets it.
+
+With two linked devices, the curve and the maximum come from the controller
+that is pushed; the sound settings, and your own files, come from the device
+that plays. A version without FREEZE, SWELL or RESPONSE ignores those choices.
 
 ### Crossfader curves
 - **SMOOTH** equal power: constant loudness all the way across (default).
@@ -600,6 +751,34 @@ both sides).
 A deck in the headphones shows **HP CUE**. The bottom of the page shows the
 device that is actually in use and what the headphones are hearing right now
 (and `log.txt` has it too).
+
+## Recording the set (Settings > AUDIO OUTPUTS)
+
+Records what the audience hears, after the master limiter, to a file. The
+headphone cue is never in it. **Master output recording** is OFF at first:
+switch it ON before the record button does anything (until then a double click
+only says that recording is off).
+
+| Row | Choices |
+|---|---|
+| Master output recording | OFF / ON |
+| Start / stop recording | DOUBLE CLICK BUTTON (the record button), or SYNC TO AUDIO OUTPUT: starts with the first sound and ends after 60 s of silence |
+| Recording format | WAV, FLAC, MP3 160 KBIT, MP3 320 KBIT |
+| Recording sampling rate | 44.1 / 48 KHZ |
+| Recording directory | A opens a folder list: USB sticks first, any folder, "+ NEW FOLDER" |
+| Base filename | `REC-` by default; A opens the keyboard (L1 small letters, R1 suggestions). The number or date follows with a `_`, unless the name ends in `-` or `_` |
+| Filename extension | 3 DIGIT NUMBER (`REC-001.wav`) or DATE / TIME (`REC-2026-12-24_22-15-00.wav`) |
+| Record limit | OFF, 1, 2, 3 or 4 hours |
+
+The record button is **SELECT, pressed twice quickly** on the deck screen or in
+BROWSE. Holding SELECT for its layer works as before. Another button can be
+chosen in Settings > Button & MIDI mapping ("Record start / stop"). While
+recording, a red dot and the time are shown.
+
+Changes to format, rate, directory and name count from the next file. If the
+directory is missing or a write fails, the recording goes on in RECORDINGS in
+the music folder. It does not start with less than 100 MB free.
+There is nothing to record in the SPLIT DECK modes, which have no master.
 
 ## Grid editor (from BROWSE, press L2)
 Fixes the beat grid of **one track** (the selected one) — the automatic

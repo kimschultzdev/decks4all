@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The stick effects **ROLL** and **GATE** follow the push without steps, from
+  1/2 beat to 1/16.
+
 ## 1.6.3
 
 - **Exact seeking** for every decoder (`decoder_seek`), the base for playing

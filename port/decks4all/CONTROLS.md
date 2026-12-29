@@ -464,9 +464,11 @@ Your 1.1 skin carries over: SKY GLASS is now FRUTIGER AERO · SKY and DESKTOP
   shorter), locked to that deck's BPM; repeats ring out after you let go, keeping
   the division you chose.
 - **REVERB** small room-to-hall wash; also rings out after you let go.
-- **ROLL** loops a beat slice from the next grid line (1/2, 1/4, 1/8, 1/16 beat
-  as you push deeper); the track keeps running underneath and comes back in time.
-- **GATE** tempo-synced chop, same divisions as ROLL, deeper push = harder chop.
+- **ROLL** loops a beat slice from the next grid line that gets shorter without
+  steps as you push deeper (1/2 beat down to 1/16); the track keeps running
+  underneath and comes back in time.
+- **GATE** chop that starts on the beat, same lengths as ROLL, deeper push =
+  faster and harder chop.
 - **CRUSH** bit depth and sample-rate reduction.
 - **FLANGER** slow sweep over 8 beats.
 - **NOISE** a white-noise riser laid over the track.

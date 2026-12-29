@@ -50,9 +50,12 @@ static inline float frand(uint32_t *r) {
     *r ^= *r << 13; *r ^= *r >> 17; *r ^= *r << 5;
     return (int32_t)*r * (1.0f / 2147483648.0f);
 }
-/* stick depth -> beat division, shared by ROLL and GATE */
+/* stick depth -> beat division: ECHO, and the grid ROLL starts on */
 static float division(float a) { return a < 0.35f ? 0.5f : a < 0.6f ? 0.25f : a < 0.85f ? 0.125f : 0.0625f; }
-float fx_division(float a) { return division(a); }
+/* the beat length at a push: ROLL and GATE without steps, 1/2 .. 1/16 */
+float fx_division_of(int type, float a) {
+    return type == FX_ROLL || type == FX_GATE ? 0.5f * exp2f(-3.f * clampf(a, 0, 1)) : division(a);
+}
 
 /* zero big buffers a slice per block after a tail dies, so the next use
  * starts clean without a millisecond-long memset in one callback */
@@ -70,7 +73,7 @@ static void reset_state(FxSlot *s, int type) {
     s->ed = 0; s->elp[0] = s->elp[1] = 0; s->ed_old = 0; s->exf = 0; s->e_div = 0; s->e_pend = 0; s->e_cnt = 0;
     memset(s->rc_lp, 0, sizeof s->rc_lp);
     s->r_state = 0; s->r_xf = 0;
-    s->g_env = 1; s->c_ph = 0; s->fw = 0; s->n_ic[0] = s->n_ic[1] = 0;
+    s->g_env = 1; s->g_x = -1; s->c_ph = 0; s->fw = 0; s->n_ic[0] = s->n_ic[1] = 0;
     memset(s->fl, 0, sizeof s->fl);
     if (type == FX_ECHO) s->clear_pos = 0;          /* stale echo: clear lazily */
     if (type == FX_REVERB) {
@@ -204,40 +207,48 @@ static void run_reverb(FxSlot *s, float *buf, int n) {
     s->send = send1;
 }
 
-/* ---- roll: loop a beat slice from the next grid line; deck keeps running -- */
+/* ---- roll: loop a beat slice from the next grid line; deck keeps running --
+ * Half a beat is recorded, the longest slice there is. The loop begins as soon as
+ * the length of the push is there, and that length may change at any moment: the
+ * round being played closes where it now ends, or goes on to the new end. */
 static void run_roll(FxSlot *s, float *buf, int n, double bpm, double phase0, int rate) {
+    enum { FL = 48 };                                 /* frames of the fades at both ends */
     float a = s->amt;
     double b = bpm > 0 ? bpm : 120.0;
     double bpf = b / 60.0 / rate;                     /* beats per output frame */
-    float div = division(a);
-    int len = (int)(div * 60.0 / b * rate); if (len < 64) len = 64; if (len > ROLL_MAX) len = ROLL_MAX;
+    float div = fx_division_of(FX_ROLL, a), grid = division(a);
+    int len = (int)(div * 60.0 / b * rate); if (len < 2 * FL) len = 2 * FL; if (len > ROLL_MAX) len = ROLL_MAX;
+    int full = (int)(0.5 * 60.0 / b * rate); if (full < len) full = len; if (full > ROLL_MAX) full = ROLL_MAX;
     if (a < 0.04f) { if (s->r_state == 3) s->r_xf = 1; s->r_state = 0; }
-    else if (s->r_state == 0) { s->r_state = 1; s->r_div = div; s->r_slot = -1e18; }
-    else if (div != s->r_div) {
-        if (s->r_state == 3 && len <= s->r_cap) { s->r_len = len; s->r_div = div; if (s->r_pos >= len) s->r_pos %= len; }
-        else { s->r_state = 1; s->r_div = div; s->r_slot = -1e18; }
-    }
+    else if (s->r_state == 0) { s->r_state = 1; s->r_div = grid; s->r_slot = -1e18; }
+    else if (s->r_state == 1 && grid != s->r_div) { s->r_div = grid; s->r_slot = -1e18; }
     for (int i = 0; i < n; i++) {
         float l = buf[2 * i], r = buf[2 * i + 1];
         if (s->r_state == 1) {
-            /* start capturing on the next division line of the grid */
+            /* start recording on the next line of the grid */
             int go = phase0 < -1e8;
             if (!go) {
                 double slot = floor((phase0 + i * bpf) / s->r_div);
                 if (s->r_slot > -1e17 && slot != s->r_slot) go = 1;
                 s->r_slot = slot;
             }
-            if (go) { s->r_state = 2; s->r_pos = 0; s->r_len = len; }
+            if (go) { s->r_state = 2; s->r_cap = 0; }
         }
-        if (s->r_state == 2) {
-            s->ro[2 * s->r_pos] = l; s->ro[2 * s->r_pos + 1] = r;
-            if (++s->r_pos >= s->r_len) { s->r_state = 3; s->r_cap = s->r_len; s->r_pos = 0; }
-        } else if (s->r_state == 3) {
-            int fl = 48, p = s->r_pos;
-            float e = p < fl ? (float)p / fl : p > s->r_len - fl ? (float)(s->r_len - p) / fl : 1.f;
+        int looping = s->r_state == 3;
+        if (s->r_state >= 2 && s->r_cap < full) {
+            s->ro[2 * s->r_cap] = l; s->ro[2 * s->r_cap + 1] = r;
+            s->r_cap++;
+            if (s->r_state == 2 && s->r_cap >= len) { s->r_state = 3; s->r_pos = s->r_out = 0; }
+        }
+        if (looping) {
+            int p = s->r_pos, end = len < s->r_cap ? len : s->r_cap;
+            if (!s->r_out && p >= end - FL) s->r_out = FL;
+            float e = p < FL ? (float)p / FL : 1.f;
+            if (s->r_out) e = fminf(e, (float)s->r_out / FL);
             buf[2 * i] = s->ro[2 * p] * e; buf[2 * i + 1] = s->ro[2 * p + 1] * e;
             s->r_last[0] = buf[2 * i]; s->r_last[1] = buf[2 * i + 1];
-            if (++s->r_pos >= s->r_len) s->r_pos = 0;
+            s->r_pos++;
+            if (s->r_out && !--s->r_out) s->r_pos = 0;
         }
         if (s->r_xf > 0) {                             /* back to the live deck */
             buf[2 * i] = l * (1 - s->r_xf) + s->r_last[0] * s->r_xf;
@@ -247,12 +258,14 @@ static void run_roll(FxSlot *s, float *buf, int n, double bpm, double phase0, in
     }
 }
 
-/* ---- gate: tempo-synced chop, depth grows with the stick ------------------- */
+/* ---- gate: tempo-synced chop, depth grows with the stick -------------------
+ * It starts on the beat grid and then goes its own way, since the length moves
+ * with the push. */
 static void run_gate(FxSlot *s, float *buf, int n, double bpm, double phase0, int rate) {
-    float a = s->amt, div = division(a), depth = clampf(a * 1.6f, 0, 1);
+    float a = s->amt, div = fx_division_of(FX_GATE, a), depth = clampf(a * 1.6f, 0, 1);
     double b = bpm > 0 ? bpm : 120.0, bpf = b / 60.0 / rate;
     double ph = phase0 > -1e8 ? phase0 : s->g_ph;
-    double x = ph / div; x -= floor(x);
+    double x = s->g_x >= 0 ? s->g_x : ph / 0.5; x -= floor(x);
     double inc = bpf / div;
     for (int i = 0; i < n; i++) {
         float open = x < 0.5 ? 1.f : 0.f;
@@ -261,7 +274,7 @@ static void run_gate(FxSlot *s, float *buf, int n, double bpm, double phase0, in
         buf[2 * i] *= gn; buf[2 * i + 1] *= gn;
         x += inc; if (x >= 1) x -= 1;
     }
-    s->g_ph = ph + n * bpf;
+    s->g_ph = ph + n * bpf; s->g_x = x;
 }
 
 /* ---- crush: bit depth and sample-rate reduction ---------------------------- */
@@ -335,7 +348,7 @@ void fx_process(FxSlot *s, int type, float target, float *buf, int n, double bpm
     if (target < 0) target = 0; if (target > 1) target = 1;
     s->target = target;
     s->amt += (target - s->amt) * 0.3f;               /* ~5 ms smoothing */
-    if (s->amt < 1e-4f && target == 0) s->amt = 0;
+    if (s->amt < 1e-4f && target == 0) { s->amt = 0; s->g_x = -1; }
     int spill = type == FX_ECHO || type == FX_REVERB;
     if (s->amt > 0) {
         s->clear_pos = -1;

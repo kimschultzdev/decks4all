@@ -308,8 +308,8 @@ typedef struct FxSlot {
     float *eb; int ew; float ed, elp[2];                 /* echo */
     float  ed_old, exf, e_div, e_pend, target; int e_cnt;
     float *rb; int rc_len[4], rc_pos[4], ra_len[2][2], ra_pos[2][2]; float rc_lp[4];   /* reverb */
-    float *ro; int r_state, r_len, r_pos, r_cap; float r_div, r_xf, r_last[2]; double r_slot;  /* roll */
-    double g_ph; float g_env;                            /* gate */
+    float *ro; int r_state, r_pos, r_cap, r_out; float r_div, r_xf, r_last[2]; double r_slot;  /* roll */
+    double g_ph, g_x; float g_env;                       /* gate; g_x: place in the step, -1 at rest */
     float  c_hold[2], c_ph;                              /* crush */
     float  fl[2][FL_MAX]; int fw; double lfo;            /* flanger */
     uint32_t rng; float n_ic[2];                         /* noise */
@@ -317,7 +317,7 @@ typedef struct FxSlot {
 void  fx_init(FxSlot *s, int rate);
 void  fx_process(FxSlot *s, int type, float amount, float *buf, int n, double bpm, double phase0, int rate);
 float fx_filter_hz(int type, float amount);
-float fx_division(float amount);
+float fx_division_of(int type, float amount);   /* beat length of ROLL, GATE, ECHO */
 
 /* ---- decks & mixer (engine.c) ------------------------------------------ */
 #define NHOTCUES 8

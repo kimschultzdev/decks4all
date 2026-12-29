@@ -144,6 +144,26 @@ static void pad_config(void) {
     g_inv[2] = envi("OD2_INVERT_RX", 0) ? -1 : 1; g_inv[3] = envi("OD2_INVERT_RY", 0) ? -1 : 1;
 }
 
+/* The stick dead zone in percent: the setting once it was changed, else
+ * OD2_DEADZONE (a fraction, pad.conf), else 14. axis() asks every frame, so
+ * the environment is read once. */
+int stick_deadzone(void) {
+    static int env;
+    if (g_set.deadzone) return g_set.deadzone;
+    if (!env) {
+        float f = envf("OD2_DEADZONE", 0.14f) * 100;
+        env = f > 30 ? 30 : f >= 5 ? (int)lrintf(f) : 5;
+    }
+    return env;
+}
+/* a raw stick value without the dead zone, rescaled to -1..1 */
+static float dead_zone(float v) {
+    float dz = stick_deadzone() / 100.f, av = fabsf(v);
+    if (av < dz) return 0;
+    v = (v < 0 ? -1 : 1) * (av - dz) / (1 - dz);
+    return v > 1 ? 1 : v < -1 ? -1 : v;
+}
+
 static float g_fake_axis[4]; static int g_fake_on;   /* test mode: stickAx= etc. */
 static float axis(int a) {
     float v;
@@ -154,10 +174,7 @@ static float axis(int a) {
         v = SDL_GameControllerGetAxis(g_gc, ax[a]) / 32767.f;
     } else if (g_joy) v = SDL_JoystickGetAxis(g_joy, g_axis[a]) / 32767.f * g_inv[a];
     else return 0;
-    float dz = envf("OD2_DEADZONE", 0.14f), av = fabsf(v);
-    if (av < dz) return 0;
-    v = (v < 0 ? -1 : 1) * (av - dz) / (1 - dz);
-    return v > 1 ? 1 : v < -1 ? -1 : v;
+    return dead_zone(v);
 }
 
 /* ---- actions ------------------------------------------------------------- */
@@ -1083,6 +1100,10 @@ static void rows_menu_press(int b, int n, void (*change)(int, int)) {
 static void settings_press(int b) {
     if (g_ui.sub == 1) { mapping_menu_press(b); return; }
     if (g_ui.sub == 5) { rows_menu_press(b, NSTEMROWS, stem_row_change); return; }
+    if (g_ui.sub == SUB_FX) {
+        if (b == B_RIGHT && fxparam_row_is_reset(g_ui.fx_page, g_ui.sub_sel)) return;   /* Reset: A only */
+        rows_menu_press(b, fxparam_rows(g_ui.fx_page), fx_page_row_change); return;
+    }
     if (g_ui.sub == 8) { rows_menu_press(b, DVS_ROWS, dvs_change); return; }
     if (g_ui.sub == 7 || g_ui.sub == 6) {
         if (g_ui.sub == 7) rows_menu_press(b, LINK_ROWS, link_change);
@@ -1272,6 +1293,36 @@ static void editor_continuous(float dt, const float *st) {
  * layer's tempo / volume and the jog do not jump in. */
 static int g_stick_used[2];
 static float reach_scale(int a, float v);
+
+/* A stick push (-1..1 after reach_scale, + up) as a signed effect amount: the
+ * curve and maximum of the effect in that direction. SWITCH keeps a state per
+ * deck and direction; the side the stick is not on is off again, and at rest
+ * both are. */
+static int g_fx_switch[2][2];                      /* [deck][0 up, 1 down] */
+static float fx_stick(int k, float s) {
+    int dir = s < 0;
+    if (s == 0) { g_fx_switch[k][0] = g_fx_switch[k][1] = 0; return 0; }
+    g_fx_switch[k][!dir] = 0;
+    float a = fxparam_shape(g_eng.fx_type[k][dir], fabsf(s), &g_fx_switch[k][dir]);
+    return dir ? -a : a;
+}
+/* a MIDI FX knob: the maximum, no curve */
+static float fx_midi(int k) {
+    float m = g_midi_fx[k], a = fxparam_limit(g_eng.fx_type[k][m < 0], fabsf(m));
+    return m < 0 ? -a : a;
+}
+/* deck k's stick at x, y as the effect target: a mostly vertical push (not in
+ * hot cue mode), else the MIDI knob. Also called at rest: SWITCH turns off. */
+static float fx_target(int k, float x, float y) {
+    float push = 0;                                    /* + up */
+    if (fabsf(y) > fabsf(x) && !g_set.hc_mode[k]) push = -reach_scale(k * 2 + 1, y);
+    float a = fx_stick(k, push);
+    return push == 0 ? fx_midi(k) : a;                 /* a MIDI FX knob, when the stick rests */
+}
+/* A lock keeps the push; the effect's curve and maximum shape it every frame.
+ * Its SWITCH state starts as the stick's was when locking. */
+static int g_fx_lock_switch[2][2];                 /* [deck][0 up, 1 down] */
+
 static void select_gestures(void) {
     for (int k = 0; k < (layout_single_deck()?1:2); k++) {
         float x = axis(k * 2), y = axis(k * 2 + 1);
@@ -1282,8 +1333,12 @@ static void select_gestures(void) {
             const char *nm = dir ? "DOWN" : "UP";
             if (g_ui.fx_lock[k][dir]) { g_ui.fx_lock[k][dir] = 0; ui_toast("DECK %c  %s FX UNLOCKED", 'A' + k, nm); }
             else {
-                g_ui.fx_lock[k][dir] = 1; g_ui.fx_lock_val[k][dir] = fabsf(s);
-                ui_toast("DECK %c  %s FX LOCKED  (stick %s + SELECT to unlock)", 'A' + k, nm, dir ? "down" : "up");
+                float amt = fabsf(fx_stick(k, s));      /* nothing to hold at 0 (SWITCH below half) */
+                if (amt > 0) {
+                    g_ui.fx_lock[k][dir] = 1; g_ui.fx_lock_val[k][dir] = fabsf(s);
+                    g_fx_lock_switch[k][dir] = g_fx_switch[k][dir];
+                    ui_toast("DECK %c  %s FX LOCKED  (stick %s + SELECT to unlock)", 'A' + k, nm, dir ? "down" : "up");
+                }
             }
             g_stick_used[k] = 1;
         } else if (fabsf(reach_scale(k * 2, x)) >= 0.75f) {
@@ -1465,8 +1520,14 @@ static void fn_source(int src, int down) {
 /* Handheld sticks rarely reach full scale (the R36 Ultra tops out near 80 %).
  * The FX amount is scaled by the furthest the stick has been seen to go, so
  * a full push always means full effect -- a full filter cut, for example. */
-static float g_reach[4] = { 0.72f, 0.72f, 0.72f, 0.72f };
+static float g_reach[4];
 static float reach_scale(int a, float v) {
+    /* measured after the dead zone, so a changed dead zone starts it again */
+    static int dz;
+    if (stick_deadzone() != dz) {
+        dz = stick_deadzone();
+        for (int i = 0; i < 4; i++) g_reach[i] = 0.72f;
+    }
     float av = fabsf(v);
     if (av > g_reach[a]) g_reach[a] = av > 1 ? 1 : av;
     float r = v / g_reach[a];
@@ -1596,7 +1657,10 @@ static void continuous(float dt) {
             if (fabsf(x) < 0.15f && fabsf(y) < 0.15f) g_stick_used[k] = 0;
             else x = y = 0;
         }
-        if (g_ui.settings || g_ed.open) { d->jog = 0; }
+        if (g_ui.settings && g_ui.sub == SUB_FX) {     /* tuning by ear: only the effect */
+            d->jog = 0;
+            ftarget = fx_target(k, x, y);
+        } else if (g_ui.settings || g_ed.open) { d->jog = 0; }
         else if (g_ui.browser) {
             d->jog = 0;
             if (k == 0 && fabsf(y) > 0.2f && !g_bd.open && g_bd.move < 0) {
@@ -1618,7 +1682,7 @@ static void continuous(float dt) {
             if (fabsf(x) >= fabsf(y)) d->jog = x;
             else { d->jog = 0; mixmode_stick(d, k, reach_scale(k * 2 + 1, y), dt); }
             if (!d->jog) d->jog = mapping_jog(k);
-            ftarget = g_midi_fx[k];                        /* a MIDI FX knob still works */
+            ftarget = fx_midi(k);                          /* a MIDI FX knob still works */
         } else {
             if (layout_single_deck()) {
                 float rx=st[2], ry=st[3];
@@ -1631,15 +1695,15 @@ static void continuous(float dt) {
                     mixer_set(ch,mixer_value(ch)-ry*.9f*dt);
                 }
             }
-            if (fabsf(x) >= fabsf(y)) { d->jog = x; }
-            else { d->jog = 0; if (!g_set.hc_mode[k]) ftarget = -reach_scale(k * 2 + 1, y); }
+            d->jog = fabsf(x) >= fabsf(y) ? x : 0;
+            ftarget = fx_target(k, x, y);                      /* the stick as an effect */
             if (!d->jog) d->jog=mapping_jog(k);
-            if (ftarget == 0) ftarget = g_midi_fx[k];          /* a MIDI FX knob, when the stick rests */
         }
         /* the two effects are independent: a locked one holds (everywhere), the
          * other still follows the stick */
         float tg[2] = { ftarget > 0 ? ftarget : 0, ftarget < 0 ? -ftarget : 0 };
-        for (int i = 0; i < 2; i++) if (g_ui.fx_lock[k][i]) tg[i] = g_ui.fx_lock_val[k][i];
+        for (int i = 0; i < 2; i++) if (g_ui.fx_lock[k][i])
+            tg[i] = fxparam_shape(g_eng.fx_type[k][i], g_ui.fx_lock_val[k][i], &g_fx_lock_switch[k][i]);
         float jog=d->jog;
         if (dragging && drags[k].moved && drags[k].playing && now - drags[k].at < 80)
             jog = drags[k].jog;
@@ -1673,11 +1737,12 @@ static void continuous(float dt) {
                 if (g_ui.sub == 2 && g_ui.sub_sel == 6 && cue_level_hold(b, now)) continue;
                 if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
                     g_repeat_at[b] = now;
-                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : audio_row_count();
+                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : g_ui.sub == SUB_FX ? fxparam_rows(g_ui.fx_page) : audio_row_count();
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
                     else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                     else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
+                    else if (g_ui.sub == SUB_FX && fxparam_row_repeats(g_ui.fx_page, g_ui.sub_sel)) fx_page_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                 }
             }
     } else if (g_ui.settings) {
@@ -2034,6 +2099,11 @@ static void run_cmd(const char *c) {
         g_ui.mixmode, mixmode_control(0, g_ui.mixmode_sel[0]), mixmode_control(1, g_ui.mixmode_sel[1]),
         g_eng.deck[0].volume, g_eng.deck[0].eq[0], g_eng.deck[0].eq[1], g_eng.deck[0].eq[2],
         g_eng.deck[1].volume, g_eng.deck[1].eq[0], g_eng.deck[1].eq[1], g_eng.deck[1].eq[2], g_ui.mixer_open);
+    else if (IS("midifxA")) g_midi_fx[0] = (float)v;
+    else if (IS("rawdz")) od2_log("rawdz: %.2f -> %.2f (dead zone %d %%)", v, dead_zone((float)v), stick_deadzone());
+    else if (!strncmp(c, "fxp_", 4) && eq) {          /* fxp_<effect>_<what>=N, as in settings.conf */
+        char k[64]; snprintf(k, sizeof k, "%.*s", (int)(eq - c), c); fxparam_load(k, (int)v);
+    }
     else if (IS("vols")) od2_log("vols: A %.3f B %.3f xfade %.3f midi_fx %.2f %.2f", g_eng.deck[0].volume, g_eng.deck[1].volume, g_eng.xfade, g_midi_fx[0], g_midi_fx[1]);
     else if (IS("fxstate")) od2_log("fxstate: A up %.2f dn %.2f lock %d/%d | B up %.2f dn %.2f lock %d/%d",
         g_eng.deck[0].fx_amt[0], g_eng.deck[0].fx_amt[1], g_ui.fx_lock[0][0], g_ui.fx_lock[0][1],
@@ -2645,8 +2715,8 @@ int main(int argc, char **argv) {
                         } else if (sub==2) {
                             int i=(y-56)/audio_row_height();
                             if (y>=56 && i<audio_row_count()) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }
-                        } else if (sub>=5 && sub<=8) {
-                            int count=sub==5?NSTEMROWS:sub==6?NLAYOUTROWS:sub==7?LINK_ROWS:DVS_ROWS;
+                        } else if ((sub>=5 && sub<=8) || sub==SUB_FX) {
+                            int count=sub==5?NSTEMROWS:sub==6?NLAYOUTROWS:sub==7?LINK_ROWS:sub==SUB_FX?fxparam_rows(g_ui.fx_page):DVS_ROWS;
                             int i=(y-56)/settings_row_height(count);
                             if (i>=0 && i<count) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }
                         } else settings_press(x<SCREEN_W/2?B_LEFT:B_A);

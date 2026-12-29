@@ -423,6 +423,7 @@ HPF lock frequency (300–1500 Hz, default 600), master gain (manual, -12 to
 +6 dB), key lock on new decks, pitch range (±6 / ±10 / ±16 / WIDE ±100 %),
 quantize, DSP/FPS readout, default waveform zoom, crossfader curve, and the
 four stick FX: **Deck A stick UP / DOWN, Deck B stick UP / DOWN**,
+**Effect settings** (see Stick FX), **Stick dead zone**,
 **Play button quantization**, **Gain & loudness** (a page of its own, see
 below), **Played-track marks** (RIGHT clears them), **Key shown**, **BPM range
 for this folder** (AUTO, or one octave from 60 - 120 up to 130 - 260 BPM:
@@ -469,8 +470,88 @@ Your 1.1 skin carries over: SKY GLASS is now FRUTIGER AERO · SKY and DESKTOP
 - **GATE** tempo-synced chop, same divisions as ROLL, deeper push = harder chop.
 - **CRUSH** bit depth and sample-rate reduction.
 - **FLANGER** slow sweep over 8 beats.
-- **NOISE** a white-noise riser laid over the track.
+- **NOISE** a white-noise riser laid over the track. With **Track underneath**
+  below 100 % the push also fades the track out; at 0 % only the noise is left at a
+  full push. **Noise type** chooses its colour and **Width** spreads it from the
+  centre to both sides (see Effect settings).
+- **FREEZE** catches the first moment after the push (a quarter of a second, up
+  to 0.7 s with a long Repeat time) and holds it as a steady drone while the push
+  or the lock lasts. New sound no longer enters it. With SWITCH, its default, it starts at the switch point and lets
+  go when the push falls below 40 %; with the other curves it starts as
+  soon as the strength passes 4 % and lets go below half of the highest strength it
+  reached. Easing the stick back less than that does not lower the drone;
+  letting go fades it out (Fade-out).
 - **OFF** that direction does nothing.
+
+#### Effect settings (Settings > CONTROLS)
+**Effect settings** (its value shows EDIT) opens a page for one effect at a time.
+The first row chooses the effect (it never goes to OFF); the rows below belong to it. Last
+is **Reset this effect** (press A). Changes are heard at once, so a held or
+locked effect can be adjusted by ear (a held stick keeps sounding on this
+page). The lines under the rows describe the effect, how it sounds, and the
+settings that do not explain themselves; a small screen shows the first of them.
+
+With a maximum of 85 % or less a filter never mutes the deck. ECHO, ROLL
+and GATE pick the beat division from the strength (1/2, then 1/4 from 35 %, 1/8
+from 60 %, 1/16 from 85 %), so a lower maximum also leaves out the shortest ones.
+
+Rows on every effect:
+
+| Row | Choices | Default |
+|--|--|--|
+| Stick curve | LINEAR, SOFT, HARD, SWITCH | LINEAR (FREEZE: SWITCH) |
+| Maximum strength | 10 % to 100 %, steps of 5 | 100 % |
+
+- **LINEAR** is the push as it is. **SOFT** is the push squared, so small
+  pushes give little. **HARD** is 1 - (1 - push) squared, so small pushes give
+  a lot. **SWITCH** is on above 50 % of the push and off below 40 %, so it does
+  not flutter in between.
+- **Maximum strength** scales the whole travel: at 70 % a full push gives 70 %
+  and half a push 35 % (LINEAR). The effect does not stop part of the way
+  through the push. It applies to both decks and both directions.
+- The order is: dead zone, learned reach, stick curve, maximum strength.
+- A MIDI FX knob follows the maximum strength of its effect, not the stick
+  curve.
+
+Rows of each effect:
+
+| Effect | Row | Choices | Default |
+|--|--|--|--|
+| LOW-PASS, HIGH-PASS | Resonance | SOFT, NORMAL, SHARP | NORMAL |
+| ECHO | Repeats | 20 % to 85 %, steps of 5 | 55 % |
+| ECHO | Loudness | 25 % to 100 %, steps of 5 | 75 % |
+| REVERB | Length | SHORT, NORMAL, LONG | NORMAL |
+| REVERB | Brightness | DARK, NORMAL, BRIGHT | NORMAL |
+| ROLL | Beat length | FROM THE STICK, 1/2 BEAT, 1/4 BEAT, 1/8 BEAT, 1/16 BEAT | FROM THE STICK |
+| GATE | Beat length | as ROLL | FROM THE STICK |
+| GATE | Open time | 25 %, 50 %, 75 % | 50 % |
+| CRUSH | Type | BOTH, BITS ONLY, SAMPLE RATE ONLY | BOTH |
+| FLANGER | Sweep | 2 BEATS, 4 BEATS, 8 BEATS, 16 BEATS | 8 BEATS |
+| FLANGER | Feedback | LOW, NORMAL, HIGH | NORMAL |
+| NOISE | Loudness | 25 % to 200 %, steps of 25 | 100 % |
+| NOISE | Track underneath | 0 %, 50 %, 100 % | 100 % |
+| NOISE | Noise type | WHITE (hiss), PURPLE (thinner, sharper hiss), BROWN (deep rumble that opens up), PERLIN (soft, wavering tone that rises) | WHITE |
+| NOISE | Width | 0 % (centre) to 100 % (each side has its own noise), steps of 25 | 0 % |
+| FREEZE | Track underneath | 0 %, 50 %, 100 % | 0 % |
+| FREEZE | Fade-out | 0.2 s, 1 s, 4 s | 1 s |
+| FREEZE | Repeat time | 25, 50, 100, 200, 350, 500 ms | 100 ms |
+
+**Repeat time** is how long the caught sound takes, on average, to come round
+again: FREEZE repeats it through eight delays of different length (0.6 to 1.3
+times the set value), so the repeats blur into each other. Short times turn the
+drone into a buzzing tone, long ones let you hear the caught sound come back.
+Changed while FREEZE sounds, it catches the track anew with the new time.
+
+With the settings untouched the older effects sound exactly as before.
+Echo with Repeats above 55 % can ring out longer than the usual 6 s, at most 25 s.
+
+**Stick dead zone** (below the four stick action rows) is 5 % to 30 % in steps
+of 1, 14 % by default, for both sticks. Until it is changed, `OD2_DEADZONE` in
+`pad.conf` sets it.
+
+With two linked devices, the curve and the maximum come from the controller
+that is pushed; the sound settings come from the device that plays. A version
+without FREEZE ignores that choice.
 
 ### Crossfader curves
 - **SMOOTH** equal power: constant loudness all the way across (default).

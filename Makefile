@@ -25,8 +25,8 @@ SRC = src/main.c src/engine.c src/track.c src/decoder.c src/analysis.c src/libra
       src/m4a.c $(wildcard third_party/faad2/libfaad/*.c) \
       third_party/alac/alac_dec.c third_party/alac/ag_dec.c third_party/alac/dp_dec.c \
       third_party/alac/matrix_dec.c third_party/alac/ALACBitUtilities.c \
-      src/cuering.c src/remote_copy.c
-HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
+      src/cuering.c src/remote_copy.c src/fxparam.c
+HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h src/fxparam.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
 
 CFLAGS  ?= -O3
 CFLAGS  += -fno-math-errno -std=gnu11 -Wall -Wno-misleading-indentation -Wno-unused-function
@@ -208,7 +208,7 @@ android-tools:
 	sh platform/android/prepare.sh
 android:
 	sh platform/android/package.sh
-checks: host tempo-test
+checks: host tempo-test fxparam-test fx-test
 	sh test/touch.sh
 	sh test/split_deck.sh
 	sh test/player_test.sh
@@ -224,6 +224,23 @@ checks: host tempo-test
 	sh test/cache_long.sh
 	sh test/seek_test.sh
 	sh test/cue_level.sh
+	sh test/stick_curve.sh
+	sh test/fx_page.sh
+
+.PHONY: fxparam-test
+fxparam-test: build/fxparam_test
+	./build/fxparam_test
+build/fxparam_test: test/fxparam_test.c src/fxparam.c src/fxparam.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test/fxparam_test.c src/fxparam.c -lm
+
+.PHONY: fx-test
+fx-test: build/fx_test
+	./build/fx_test
+# -ffp-contract=off: the reference and src/fx.c must round alike
+build/fx_test: test/fx_test.c test/fx_reference.inc src/fx.c src/fxparam.c src/fxparam.h src/od2.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -O2 -ffp-contract=off $$(sdl2-config --cflags) -Isrc -o $@ test/fx_test.c src/fx.c src/fxparam.c -lm
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

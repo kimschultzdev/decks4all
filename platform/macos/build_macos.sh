@@ -79,6 +79,7 @@ plutil -replace CFBundleShortVersionString -string "$V" "$APP/Contents/Info.plis
 plutil -replace CFBundleVersion -string "$V" "$APP/Contents/Info.plist"
 cp build/mac/decks4all.icns "$APP/Contents/Resources/"
 cp port/decks4all/CONTROLS.md LICENSE THIRD_PARTY.md assets/decks4all-splash.png "$APP/Contents/Resources/" 2>/dev/null || true
+cp -R assets/impulses "$APP/Contents/Resources/"
 # Homebrew's sdl2-compat dynamically loads SDL3 beside its own library.
 BIN="$APP/Contents/MacOS/decks4all"
 SDL_DYLIB=$(otool -L "$BIN" | awk '/^[[:space:]]*\/.*libSDL2.*dylib/ {print $1;exit}')

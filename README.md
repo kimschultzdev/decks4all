@@ -60,6 +60,7 @@ Ideas and feature wishes are welcome too. Thank you for playing with it!
   - low-pass and high-pass (both go all the way to silence)
   - beat-synced echo and roll
   - reverb, gate, crush, flanger, noise, freeze
+  - swell (a reversed-reverb rise that stops on the beat) and response (the track through a room or a thing, from a WAV file; 16 sounds included)
   - every effect has its own settings, a stick curve and a maximum strength
 - **3-band isolator EQ per deck**, for DJ controllers:
   - Linkwitz-Riley crossovers at 250 Hz and 2.5 kHz

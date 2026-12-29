@@ -18,6 +18,7 @@
 #define _GNU_SOURCE
 #include "od2.h"
 #include "record.h"
+#include "impbank.h"
 #ifdef OD2_DRAWCOUNT
 #include "../test/drawcount.h"
 DrawCount g_drawcount;                          /* make drawcount: see test/drawcount.h */
@@ -1134,8 +1135,8 @@ static void settings_press(int b) {
     if (g_ui.sub == 1) { mapping_menu_press(b); return; }
     if (g_ui.sub == 5) { rows_menu_press(b, NSTEMROWS, stem_row_change); return; }
     if (g_ui.sub == SUB_FX) {
-        if (b == B_RIGHT && fxparam_row_is_reset(g_ui.fx_page, g_ui.sub_sel)) return;   /* Reset: A only */
-        rows_menu_press(b, fxparam_rows(g_ui.fx_page), fx_page_row_change); return;
+        if (b == B_RIGHT && fx_page_row_is_reset(g_ui.sub_sel)) return;   /* Reset: A only */
+        rows_menu_press(b, fx_page_rows(), fx_page_row_change); return;
     }
     if (g_ui.sub == 8) { rows_menu_press(b, DVS_ROWS, dvs_change); return; }
     if (g_ui.sub == 7 || g_ui.sub == 6) {
@@ -1801,12 +1802,12 @@ static void continuous(float dt) {
                 if (g_ui.sub == 2 && g_ui.sub_sel == 6 && cue_level_hold(b, now)) continue;
                 if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
                     g_repeat_at[b] = now;
-                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : g_ui.sub == SUB_FX ? fxparam_rows(g_ui.fx_page) : audio_row_count();
+                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : g_ui.sub == SUB_FX ? fx_page_rows() : audio_row_count();
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
                     else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                     else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
-                    else if (g_ui.sub == SUB_FX && fxparam_row_repeats(g_ui.fx_page, g_ui.sub_sel)) fx_page_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
+                    else if (g_ui.sub == SUB_FX && fx_page_row_repeats(g_ui.sub_sel)) fx_page_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                 }
             }
     } else if (g_ui.settings) {
@@ -2168,10 +2169,22 @@ static void run_cmd(const char *c) {
         g_eng.deck[1].volume, g_eng.deck[1].eq[0], g_eng.deck[1].eq[1], g_eng.deck[1].eq[2], g_ui.mixer_open);
     else if (IS("midifxA")) g_midi_fx[0] = (float)v;
     else if (IS("rawdz")) od2_log("rawdz: %.2f -> %.2f (dead zone %d %%)", v, dead_zone((float)v), stick_deadzone());
+    else if (IS("fxp_object_file")) { fxparam_choose(eq ? eq + 1 : ""); impbank_file_sync(); }
+    else if (IS("fxdir")) { char v[128]; fx_page_row_value(4, v, sizeof v); od2_log("fxdir: %s", v); }   /* on RESPONSE's page */
+    else if (IS("fxsound")) {                         /* RESPONSE's Sound row, its key and the first line under the page */
+        char v[FXP_NAME]; fxparam_row_value(FX_OBJECT, 3, v, sizeof v);
+        const char *h = fxparam_help(FX_OBJECT, 0);
+        od2_log("fxsound: %s | key %d | help %s", v, fxparam_sound_key(), h ? h : "");
+    }
     else if (!strncmp(c, "fxp_", 4) && eq) {          /* fxp_<effect>_<what>=N, as in settings.conf */
         char k[64]; snprintf(k, sizeof k, "%.*s", (int)(eq - c), c); fxparam_load(k, (int)v);
     }
     else if (IS("vols")) od2_log("vols: A %.3f B %.3f xfade %.3f midi_fx %.2f %.2f", g_eng.deck[0].volume, g_eng.deck[1].volume, g_eng.xfade, g_midi_fx[0], g_midi_fx[1]);
+    else if (IS("cbload")) {                          /* for measurements on the handheld */
+        long n = atomic_load(&g_eng.cb_reset) ? 0 : g_eng.cb_n;     /* 0: no block since */
+        od2_log("cbload: avg %.1f %% max %.1f %%", n ? g_eng.cb_sum * 100 / n : 0, n ? g_eng.cb_peak * 100 : 0);
+        atomic_store(&g_eng.cb_reset, 1);
+    }
     else if (IS("fxstate")) od2_log("fxstate: A up %.2f dn %.2f lock %d/%d | B up %.2f dn %.2f lock %d/%d",
         g_eng.deck[0].fx_amt[0], g_eng.deck[0].fx_amt[1], g_ui.fx_lock[0][0], g_ui.fx_lock[0][1],
         g_eng.deck[1].fx_amt[0], g_eng.deck[1].fx_amt[1], g_ui.fx_lock[1][0], g_ui.fx_lock[1][1]);
@@ -2791,7 +2804,7 @@ int main(int argc, char **argv) {
                             int i=(y-56)/audio_row_height();
                             if (y>=56 && i<audio_row_count()) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }
                         } else if ((sub>=5 && sub<=8) || sub==SUB_FX) {
-                            int count=sub==5?NSTEMROWS:sub==6?NLAYOUTROWS:sub==7?LINK_ROWS:sub==SUB_FX?fxparam_rows(g_ui.fx_page):DVS_ROWS;
+                            int count=sub==5?NSTEMROWS:sub==6?NLAYOUTROWS:sub==7?LINK_ROWS:sub==SUB_FX?fx_page_rows():DVS_ROWS;
                             int i=(y-56)/settings_row_height(count);
                             if (i>=0 && i<count) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }
                         } else settings_press(x<SCREEN_W/2?B_LEFT:B_A);

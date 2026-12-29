@@ -1,11 +1,12 @@
 /* decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
  * SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE */
 /* The recorder's side that the user sees: Settings > AUDIO OUTPUTS rows, the
- * folder chooser, the double click, messages. record.c does the recording. */
+ * folder chooser (also for RESPONSE's own WAV files), the double click, messages. record.c does the recording. */
 #define _GNU_SOURCE
 #include "od2.h"
 #include "plat.h"
 #include "record.h"
+#include "fxparam.h"
 #include <dirent.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -58,7 +59,7 @@ static const char *const ROWS[NRECROWS] = { "Master output recording", "Start / 
 const char *rec_row_name(int i) { return i >= 0 && i < NRECROWS ? ROWS[i] : ""; }
 
 /* the end of a path or name that fits in max characters */
-static void tail(const char *s, char *b, size_t n, size_t max) {
+void path_tail(const char *s, char *b, size_t n, size_t max) {
     size_t l = strlen(s);
     if (l <= max) { snprintf(b, n, "%s", s); return; }
     const char *p = s + l - max;
@@ -79,8 +80,8 @@ void rec_row_value(int i, char *b, size_t n) {
         break;
     case 2: snprintf(b, n, "%s", rec_format_name(g_set.rec_fmt)); break;
     case 3: snprintf(b, n, "%s", g_set.rec_rate == 48000 ? "48 KHZ" : "44.1 KHZ"); break;
-    case 4: current_dir(t, sizeof t); tail(t, b, n, 26); break;
-    case 5: tail(g_set.rec_base, b, n, 26); break;
+    case 4: current_dir(t, sizeof t); path_tail(t, b, n, 26); break;
+    case 5: path_tail(g_set.rec_base, b, n, 26); break;
     case 6: snprintf(b, n, "%s", g_set.rec_date ? "DATE AND TIME" : "3-DIGIT NUMBER"); break;
     case 7: if (g_set.rec_limit) snprintf(b, n, "%d H", g_set.rec_limit); else snprintf(b, n, "OFF"); break;
     default: b[0] = 0;
@@ -93,7 +94,7 @@ void rec_row_change(int i, int dir) {
     case 1: g_set.rec_start = !g_set.rec_start; break;
     case 2: g_set.rec_fmt = (g_set.rec_fmt + dir + NRECFMT) % NRECFMT; break;
     case 3: g_set.rec_rate = g_set.rec_rate == 48000 ? 44100 : 48000; break;
-    case 4: recdir_open(); break;
+    case 4: recdir_open(RDF_REC); break;
     case 5: rec_name_keyboard(); break;
     case 6: g_set.rec_date = !g_set.rec_date; break;
     case 7: g_set.rec_limit = (g_set.rec_limit + dir + 5) % 5; break;
@@ -171,7 +172,7 @@ void rec_status_line(char *b, size_t n) {
         if (fr >= 10LL << 30) snprintf(room, sizeof room, "  \xC2\xB7  %lld GB free, about %.0f h", fr >> 30, h);
         else snprintf(room, sizeof room, "  \xC2\xB7  %.1f GB free, about %.*f h", fr / 1073741824.0, h < 10 ? 1 : 0, h);
     }
-    tail(g_seen.dir, d, sizeof d, 30);
+    path_tail(g_seen.dir, d, sizeof d, 30);
     snprintf(b, n, "%s%s/%s%s", !g_seen.there && g_set.rec_dir[0] ? "FOLDER NOT FOUND: " : "Next: ", d, f, room);
 }
 
@@ -204,7 +205,7 @@ static int above(const char *p, char *b, size_t n) {
 static void list(const char *path, const char *select) {
     char p[1024], u[1024]; snprintf(p, sizeof p, "%s", path);
     for (char *c = p; *c; c++) if (*c == '\\') *c = '/';
-    g_rd.n = 0; g_rd.sel = g_rd.scroll = 0;
+    g_rd.n = g_rd.wavs = 0; g_rd.sel = g_rd.scroll = 0;
     snprintf(g_rd.path, sizeof g_rd.path, "%s", p);
     DIR *d = p[0] ? opendir(p) : NULL;                   /* first: this mounts a stick */
     g_rd.read_only = p[0] && access(p, W_OK) != 0;
@@ -212,6 +213,7 @@ static void list(const char *path, const char *select) {
     if (p[0]) { add(RD_USE, "USE THIS FOLDER", p); add(RD_NEW, "+ NEW FOLDER", p); }
     if (above(p, u, sizeof u)) add(RD_UP, "UP A FOLDER", u);
     if (!inside(p, od2_music_home())) add(RD_PLACE, "MUSIC FOLDER", od2_music_home());
+    if (g_rd.use == RDF_IMPULSES) { char def[1100]; impulse_dir(def, sizeof def, 1); if (strcmp(p, def)) add(RD_PLACE, "STANDARD FOLDER", def); }
     static char m[8][1024]; int k = plat_media(m, 8);
     for (int i = 0; i < k; i++) if (!inside(p, m[i]) && !plat_network(m[i])) { const char *s = strrchr(m[i], '/'); add(RD_PLACE, s ? s + 1 : m[i], m[i]); }
     char dr[26][8]; int nd = p[0] ? 0 : plat_drives(dr, 26);
@@ -224,7 +226,9 @@ static void list(const char *path, const char *select) {
             char f[1300]; join(f, sizeof f, p, e->d_name);
             if (plat_network(f)) continue;                 /* read-only, and may not answer */
             struct stat st;
-            if (strlen(f) < sizeof g_rd.it[0].path && stat(f, &st) == 0 && S_ISDIR(st.st_mode)) add(RD_DIR, e->d_name, f);
+            if (strlen(f) >= sizeof g_rd.it[0].path || stat(f, &st)) continue;
+            if (S_ISDIR(st.st_mode)) add(RD_DIR, e->d_name, f);
+            else if (S_ISREG(st.st_mode)) g_rd.wavs += fxparam_file_name(e->d_name);
         }
         closedir(d);
     }
@@ -232,12 +236,14 @@ static void list(const char *path, const char *select) {
     for (int i = 0; select && i < g_rd.n; i++) if (!strcmp(g_rd.it[i].path, select) && g_rd.it[i].kind >= RD_PLACE) g_rd.sel = i;
 }
 
-void recdir_open(void) {
-    char p[1100], u[1100]; current_dir(p, sizeof p);
+void recdir_open(int use) {
+    char p[1100], u[1100];
+    g_rd.use = use; g_rd.back_sel = g_ui.sub_sel;
+    if (use == RDF_IMPULSES) impulse_dir(p, sizeof p, 0); else current_dir(p, sizeof p);
     DIR *d;
     while (!(d = opendir(p)) && above(p, u, sizeof u) && strcmp(p, u)) snprintf(p, sizeof p, "%s", u);
     if (d) closedir(d);
-    if (!g_set.rec_dir[0] && !inside(p, od2_music_home())) snprintf(p, sizeof p, "%s", od2_music_home());
+    if (use == RDF_REC && !g_set.rec_dir[0] && !inside(p, od2_music_home())) snprintf(p, sizeof p, "%s", od2_music_home());
     list(p, NULL);
     g_ui.sub = SUB_RECDIR; g_ui.sub_sel = 0; g_ui.sub_scroll = 0;
 }
@@ -249,8 +255,27 @@ static void up(void) {
     if (above(from, u, sizeof u) && strcmp(u, from)) list(u, from);
 }
 
+static void leave(void) {
+    g_ui.sub = g_rd.use == RDF_IMPULSES ? SUB_FX : 0;
+    if (g_ui.sub) g_ui.sub_sel = g_rd.back_sel;
+}
+
+static void use_folder(void) {
+    if (g_rd.use == RDF_IMPULSES) {
+        int n = impulse_dir_set(g_rd.path);
+        char t[64]; path_tail(g_rd.path, t, sizeof t, 40);
+        if (n > 0) ui_toast("%d WAV FILE%s IN %s", n, n == 1 ? "" : "S", t);
+        else ui_toast("NO WAV FILES IN %s", t);
+    } else {
+        char def[1100]; default_dir(def, sizeof def);
+        snprintf(g_set.rec_dir, sizeof g_set.rec_dir, "%s", strcmp(g_rd.path, def) ? g_rd.path : "");
+        ui_toast("RECORDING TO %.60s", g_rd.path);
+    }
+    leave(); settings_save();
+}
+
 void recdir_press(int b) {
-    if (g_rd.n <= 0) { g_ui.sub = 0; return; }
+    if (g_rd.n <= 0) { leave(); return; }
     RecDirItem it = g_rd.it[g_rd.sel];
     switch (b) {
     case B_UP:   g_rd.sel = (g_rd.sel + g_rd.n - 1) % g_rd.n; break;
@@ -262,16 +287,11 @@ void recdir_press(int b) {
     case B_A:
         if (it.kind == RD_UP) up();
         else if (it.kind >= RD_PLACE) list(it.path, NULL);
-        else if (g_rd.read_only) ui_toast("THIS FOLDER IS READ ONLY");
+        else if (g_rd.read_only && !(it.kind == RD_USE && g_rd.use == RDF_IMPULSES)) ui_toast("THIS FOLDER IS READ ONLY");
         else if (it.kind == RD_NEW) rec_folder_keyboard();
-        else {
-            char def[1100]; default_dir(def, sizeof def);
-            snprintf(g_set.rec_dir, sizeof g_set.rec_dir, "%s", strcmp(g_rd.path, def) ? g_rd.path : "");
-            g_ui.sub = 0; settings_save();
-            ui_toast("RECORDING TO %.60s", g_rd.path);
-        }
+        else use_folder();
         break;
-    case B_B: case B_START: g_ui.sub = 0; break;
+    case B_B: case B_START: leave(); break;
     }
 }
 

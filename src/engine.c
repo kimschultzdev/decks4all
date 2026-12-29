@@ -32,6 +32,7 @@
 #include "od2.h"
 #include "record.h"
 #include "cuering.h"
+#include "impbank.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -897,6 +898,9 @@ static int preview_route(void) {
 }
 
 void engine_render(float *out, int frames) {
+    /* offline this thread makes the impulses, here: not the audio callback, and
+     * not part of the block's time */
+    if (g_eng.offline) impbank_render(frames);
     Uint64 t0 = SDL_GetPerformanceCounter();
     static int remote_sync_seen;
     const int split=split_decks(g_eng.out_mode);
@@ -966,8 +970,12 @@ void engine_render(float *out, int frames) {
             gain_stage(d, db, n, d->playing || d->cue_preview);
             eq_run(d, db, n, g_eng.rate);                  /* deck -> GAIN -> EQ -> FX -> cue / fader */
             double bpm = deck_bpm(d);
-            fx_process(&d->fx[0], g_eng.fx_type[k][0], d->fx_amt[0], db, n, bpm, ph0, g_eng.rate);
-            fx_process(&d->fx[1], g_eng.fx_type[k][1], d->fx_amt[1], db, n, bpm, ph0, g_eng.rate);
+            /* copies: the amounts the display and the lock see stay the stick's */
+            int fxt[2] = { g_eng.fx_type[k][0], g_eng.fx_type[k][1] };
+            float fxa[2] = { d->fx_amt[0], d->fx_amt[1] };
+            fx_one_impulse(d->fx, fxt, fxa);
+            fx_process(&d->fx[0], fxt[0], fxa[0], db, n, bpm, ph0, g_eng.rate);
+            fx_process(&d->fx[1], fxt[1], fxa[1], db, n, bpm, ph0, g_eng.rate);
             hpf_run(d, db, n, g_eng.rate);
             /* headphone cue: after the FX, before the channel fader */
             float pt = g_eng.pfl[k] ? 1.f : 0.f, pg = g_eng.pfl_g[k];
@@ -1106,6 +1114,11 @@ void engine_render(float *out, int frames) {
     double dt = (double)(SDL_GetPerformanceCounter() - t0) / SDL_GetPerformanceFrequency();
     double blk = (double)frames / g_eng.rate;
     g_eng.cb_load = g_eng.cb_load * 0.95 + 0.05 * (dt / blk);
+    /* for cbload: only this thread writes them, also to start again */
+    if (atomic_exchange_explicit(&g_eng.cb_reset, 0, memory_order_relaxed))
+        g_eng.cb_sum = g_eng.cb_peak = g_eng.cb_n = 0;
+    g_eng.cb_sum += dt / blk; g_eng.cb_n++;
+    if (dt / blk > g_eng.cb_peak) g_eng.cb_peak = dt / blk;
 
     /* publish positions for the display, seqlock style */
     atomic_fetch_add_explicit(&g_eng.ui_seq, 1, memory_order_acq_rel);
@@ -1396,6 +1409,7 @@ static void fx_setup(void) {
         for (int s = 0; s < 2; s++) fx_init(&g_eng.deck[k].fx[s], g_eng.rate);
     g_eng.fx_type[0][0] = g_eng.fx_type[1][0] = FX_HPF;
     g_eng.fx_type[0][1] = g_eng.fx_type[1][1] = FX_LPF;
+    impbank_start(g_eng.rate, g_eng.offline);   /* makes what the slots ask for */
 }
 
 int engine_open(int want_rate, int block, int offline) {
@@ -1455,6 +1469,9 @@ void engine_close(void) {
     g_eng.dev = 0;
     if (g_eng.cue_dev) SDL_CloseAudioDevice(g_eng.cue_dev);
     g_eng.cue_dev = 0;
+    impbank_stop();                          /* no audio and no maker: the slots' impulses are ours */
+    for (int k = 0; k < 2; k++)
+        for (int s = 0; s < 2; s++) fx_drop_impulses(&g_eng.deck[k].fx[s]);
     for (int k = 0; k < 2; k++) { track_release(g_eng.deck[k].track); g_eng.deck[k].track = NULL; }
 }
 

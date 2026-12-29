@@ -17,6 +17,16 @@
   drone, with a Repeat time of 25 to 500 ms. ECHO with Repeats above 55 % can ring out
   up to 25 s instead of the usual 6 s. A linked version without the effect
   ignores the choice.
+- **SWELL and RESPONSE** stick effects, after FREEZE: a reverse-reverb-like
+  swell that lands on the beat, and the track played
+  through a room or a thing: the first 4 s of a WAV file. Spring, Metal Plate, Pipe,
+  Tin Can, Large Church, Burst and Wash-Out files and four recordings of the
+  Sonic Palimpsest library (CC BY 4.0, see THIRD_PARTY.md) come with the app and can be deleted (folder `impulses` in the data folder, or another one chosen with RESPONSE's
+  Sound folder row, in the folder chooser of the recorder). Of the two, one sounds per deck at a
+  time; the newest push wins. They use partitioned convolution, with the
+  impulses made on a background thread (`src/convolve.c`, `src/impulse.c`,
+  `src/impbank.c`). A long value in a settings row is now cut to fit. A linked
+  version without these effects ignores the choice.
 - **Set recording:** Settings > AUDIO OUTPUTS records the master to WAV,
   FLAC, MP3 160 or 320 kbit/s at 44.1 or 48 kHz, started by a double click
   (SELECT, can be changed) or with the audio. Directory chooser with new

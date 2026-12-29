@@ -17,6 +17,7 @@ Everything below is also listed in the app under Settings > Credits.
 | stb_image v2.34 (Sean Barrett and contributors) | JPEG and PNG cover decoding | `third_party/stb_image.h` | public domain or MIT, see the end of the file |
 | stb_image_write (Sean Barrett) | screenshots in the offline test mode | `third_party/stb_image_write.h` | public domain or MIT, see the end of the file |
 | Barlow Condensed font (Jeremy Tribby) | all text | `assets/*.ttf`, embedded in `src/fonts.c` | SIL Open Font License 1.1 (`assets/OFL.txt`, `port/decks4all/LICENSE.font-barlow.txt`) |
+| [Sonic Palimpsest Impulse Response library](https://research.kent.ac.uk/sonic-palimpsest/impulse-responses/), © 2022 by Sonic Palimpsest team, University of Kent | recorded sounds for the RESPONSE effect | `assets/impulses/`: `Air Raid Shelter.wav`, `HMS Ocelot.wav`, `House Cellar.wav`, `Ropery.wav`; selected and renamed; the notice is also in `assets/impulses/CREDITS.txt` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | PortMaster (the PortMaster team) | launcher conventions, gptokeyb on handhelds | not shipped; the port uses the handheld's PortMaster | MIT |
 
 Operating system interfaces used directly (no extra libraries): ALSA raw

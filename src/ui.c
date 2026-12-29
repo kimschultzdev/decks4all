@@ -3411,7 +3411,7 @@ static void draw_fx_page(void) {
     enum { LINES = 16, LEN = 200 };
     static char line[LINES][LEN];
     const char *info[LINES], *s;
-    int n = fxparam_rows(g_ui.fx_page), y = 56 + n * settings_row_height(n) + 8, room = 0, used = 0, lead = 0;
+    int n = fx_page_rows(), y = 56 + n * settings_row_height(n) + 8, room = 0, used = 0, lead = 0;
     while (room < LINES && y + 8 + room * 22 + 18 < SCREEN_H - 52) room++;    /* as draw_rows_page_lead */
     for (int k = 0; (s = fxparam_help(g_ui.fx_page, k)); k++) {
         int at = used;
@@ -3508,6 +3508,12 @@ static const char *const CREDITS[] = {
     "LBarlow Condensed",
     "DJeremy Tribby  \xC2\xB7  SIL Open Font License 1.1",
     "H",
+    "HSOUNDS",
+    "LSonic Palimpsest Impulse Response library",
+    "D\xC2\xA9 2022 by Sonic Palimpsest team, University of Kent  \xC2\xB7  CC BY 4.0",
+    "DRESPONSE: Air Raid Shelter, HMS Ocelot, House Cellar, Ropery (renamed)",
+    "Dresearch.kent.ac.uk/sonic-palimpsest  \xC2\xB7  creativecommons.org/licenses/by/4.0",
+    "H",
     "HPLATFORM",
     "LPortMaster",
     "DThe PortMaster team  \xC2\xB7  launcher and gptokeyb on handhelds",
@@ -3542,16 +3548,18 @@ static void draw_credits(void) {
     draw_hints(SCREEN_H - 44);
 }
 
-/* Settings > Recording directory (recui.c) */
+/* Settings > Recording directory, or RESPONSE's Sound folder (recui.c) */
 static void draw_recdir(void) {
     char b[1100];
     backdrop();
     surface(0, 0, SCREEN_W, 48);
-    text(F_BOLD, 24, 14, 10, TEXT, "RECORDING DIRECTORY");
-    if (g_rd.read_only) snprintf(b, sizeof b, "READ ONLY");
+    text(F_BOLD, 24, 14, 10, TEXT, g_rd.use == RDF_IMPULSES ? "SOUND FOLDER" : "RECORDING DIRECTORY");
+    int imp = g_rd.use == RDF_IMPULSES, ro = g_rd.read_only && !imp;
+    if (imp) snprintf(b, sizeof b, g_rd.path[0] ? "%d WAV file%s here" : "", g_rd.wavs, g_rd.wavs == 1 ? "" : "s");
+    else if (g_rd.read_only) snprintf(b, sizeof b, "READ ONLY");
     else if (g_rd.free >= 0) snprintf(b, sizeof b, g_rd.free >= 10LL << 30 ? "%.0f GB free" : "%.1f GB free", g_rd.free / 1073741824.0);
     else b[0] = 0;
-    text_r(F_SEMI, 17, SCREEN_W - 14, 15, g_rd.read_only ? MTC : DIM, b);
+    text_r(F_SEMI, 17, SCREEN_W - 14, 15, ro ? MTC : DIM, b);
     const char *p = g_rd.path;                            /* the end of a long path matters most */
     if (!p[0]) p = "THIS COMPUTER";
     while (text_w(F_SEMI, 17, p) > SCREEN_W - 60 && strchr(p + 1, '/')) p = strchr(p + 1, '/');
@@ -3565,7 +3573,7 @@ static void draw_recdir(void) {
         const RecDirItem *it = &g_rd.it[i];
         if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
         else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
-        int ty = y + (row_h - 3 - 24) / 2, off = g_rd.read_only && it->kind <= RD_NEW;
+        int ty = y + (row_h - 3 - 24) / 2, off = g_rd.read_only && it->kind <= RD_NEW && !(imp && it->kind == RD_USE);
         Col c = off ? FAINT : it->kind <= RD_NEW ? GOOD : it->kind == RD_PLACE ? DECKC[0] : sel ? TEXT : DIM;
         text_fit(it->kind == RD_DIR ? F_SEMI : F_BOLD, 20, 22, ty, SCREEN_W - 80, c, it->name);
         if (it->kind >= RD_PLACE) text_r(F_BOLD, 20, SCREEN_W - 22, ty, FAINT, ">");

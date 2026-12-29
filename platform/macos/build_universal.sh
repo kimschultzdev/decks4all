@@ -33,6 +33,7 @@ for arch in universal arm64 x86_64; do
     plutil -replace LSMinimumSystemVersion -string 11.0 "$c/Info.plist"
     cp platform/icons/decks4all.icns assets/decks4all-splash.png port/decks4all/CONTROLS.md \
        LICENSE THIRD_PARTY.md cross/LICENSE-SDL2.txt port/decks4all/LICENSE.font-barlow.txt "$c/Resources/"
+    cp -R assets/impulses "$c/Resources/"
     if [ "$arch" = universal ]; then
         cp "$out/decks4all" "$c/MacOS/"
         cp "$work/$lib" "$c/Frameworks/"

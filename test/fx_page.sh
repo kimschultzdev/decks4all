@@ -108,5 +108,102 @@ saved deadzone 15; saved fxp_hpf_curve 1
 run single-b 'single_deck = 2\nwifi_role = 1\nfx_bu = 7\n' s3 A DOWN RIGHT B
 saved fxp_crush_curve 1; saved fxp_hpf_curve 0
 
+# RESPONSE's files: its Sound row is the fourth, the files stand there by name,
+# without .wav. fxsound: the row, the key and the line under the page.
+wavfile() {   # wavfile <path> <seconds> <Hz>
+  ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=$3:duration=$2" -ac 1 -ar 44100 "$1"
+}
+sound() {     # sound <N> <sed expression>: from the Nth fxsound line
+  grep '] fxsound:' "$base/$name.log" | sed -n "$1p" | sed -n "$2"
+}
+own() {       # own <name>: an impulses folder with two files for the next run
+  mkdir -p "$base/$1/impulses"
+  wavfile "$base/$1/impulses/Zz long name of a recording in a very big empty stairwell, take 14 (stereo).wav" 0.3 300
+  wavfile "$base/$1/impulses/bell.wav" 0.3 600
+}
+prekeys() {   # like run, with the folder made first
+  name=$1; own "$name"; conf="$base/$name/settings.conf"; printf '%b' "$2" > "$conf"; shift 2
+  keys "$@"
+  env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy OD2_TEST=1 OD2_PACE=1 OD2_DATA="$base/$name" OD2_MUSIC="$base/music" \
+    OD2_SECONDS=$secs OD2_SCRIPT="$script" build/decks4all.host >"$base/$name.log" 2>&1 || fail "exit"
+}
+row() { sound "$1" 's/.*fxsound: \(.*\) | key .*/\1/p'; }
+key() { sound "$1" 's/.*| key \([0-9]*\) |.*/\1/p'; }
+helpline() { sound "$1" 's/.*| help //p'; }
+is() { [ "$2" = "$3" ] || fail "$1: expected '$3', got '$2'"; echo "fx_page: $name: $1 = $2"; }
+
+# choose it, leave: saved by name and read back
+prekeys own 'fx_au = 14\n' s5 A DOWN DOWN DOWN RIGHT RIGHT '~5' =fxsound B
+saved fxp_object_file bell.wav; saved fxp_object_1 0
+is row "$(row 1)" bell
+[ "$(key 1)" -ge 1 ] || fail "key of a file: $(key 1)"
+keys s5 A =fxsound B
+env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy OD2_TEST=1 OD2_PACE=1 OD2_DATA="$base/$name" OD2_MUSIC="$base/music" \
+  OD2_SECONDS=$secs OD2_SCRIPT="$script" build/decks4all.host >"$base/$name.log" 2>&1 || fail "exit"
+is "row after a restart" "$(row 1)" bell
+saved fxp_object_file bell.wav
+# LEFT from the first is the last file; a long name is saved and loaded whole
+long="Zz long name of a recording in a very big empty stairwell, take 14 (stereo)"
+prekeys longname 'fx_au = 14\n' s5 A DOWN DOWN DOWN LEFT =fxsound B
+saved fxp_object_file "$long.wav"; is row "$(row 1)" "$long"
+# Reset goes back to the first file, or to Spring.wav where there is one
+prekeys reset "fx_au = 14\nfxp_object_file = $long.wav\n" s5 A DOWN DOWN DOWN DOWN DOWN DOWN A =fxsound B
+saved fxp_object_file bell.wav; is row "$(row 1)" bell
+mkdir -p "$base/spring/impulses"; wavfile "$base/spring/impulses/Spring.wav" 0.3 500
+prekeys spring 'fx_au = 14\n' s5 A =fxsound B
+saved fxp_object_file Spring.wav; is row "$(row 1)" Spring
+# no file at all: the page says what to do
+name=empty; mkdir -p "$base/$name/impulses"; conf="$base/$name/settings.conf"; printf 'fx_au = 14\n' >"$conf"
+keys s5 A DOWN DOWN DOWN RIGHT =fxsound B
+env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy OD2_TEST=1 OD2_PACE=1 OD2_DATA="$base/$name" OD2_MUSIC="$base/music" \
+  OD2_SECONDS=$secs OD2_SCRIPT="$script" build/decks4all.host >"$base/$name.log" 2>&1 || fail "exit"
+is row "$(row 1)" NONE; is key "$(key 1)" 0; saved fxp_object_file ""
+is help "$(helpline 1)" "No sound: put WAV files into the Sound folder and open this page again."
+prekeys slash 'fx_au = 14\nfxp_object_file = ../x.wav\n' s5 A =fxsound B
+saved fxp_object_file bell.wav
+
+# file_replaced: replaced while the app runs; reopening the page finds it, and
+# the key goes up. Then deleted: the line under the page says so. Then a broken
+# one. The files are changed here as soon as the app has logged where it is.
+name=replaced; own $name; conf="$base/$name/settings.conf"; printf 'fx_au = 14\nfxp_object_file = bell.wav\n' >"$conf"
+keys s5 A =fxsound B '~3' s5 A =fxsound B '~30' s5 A '~3' =fxsound B '~30' s5 A '~5' =fxsound B '~30' s5 A '~5' =fxsound B
+: >"$base/$name.log"
+after() {     # after <N> <command>...: runs it once the app has logged N fxsound lines
+  n=$1; shift
+  i=0; while [ "$(grep -c '] fxsound:' "$base/replaced.log")" -lt "$n" ]; do
+    i=$((i + 1)); [ $i -lt 400 ] || return 1; sleep 0.05
+  done
+  "$@"
+}
+bell="$base/$name/impulses/bell.wav"
+env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy OD2_TEST=1 OD2_PACE=1 OD2_DATA="$base/$name" OD2_MUSIC="$base/music" \
+  OD2_SECONDS=$secs OD2_SCRIPT="$script" build/decks4all.host >"$base/$name.log" 2>&1 &
+app=$!
+after 2 wavfile "$bell" 0.5 800 || fail "no second fxsound line"
+after 3 rm "$bell" || fail "no third fxsound line"
+after 4 sh -c ': >"$1"' sh "$bell" || fail "no fourth fxsound line"
+wait $app || fail "exit"
+is "key, nothing changed" "$(key 2)" "$(key 1)"
+[ "$(key 3)" -gt "$(key 2)" ] || fail "replaced file: key $(key 2), then $(key 3)"
+echo "fx_page: $name: replaced: key $(key 2) -> $(key 3)"
+is "help, replaced" "$(helpline 3 | cut -c1-27)" "Makes the track sound as if"
+[ "$(key 4)" -gt "$(key 3)" ] || fail "deleted file: key $(key 3), then $(key 4)"
+is "help, deleted" "$(helpline 4)" "bell.wav not found: the track plays unchanged."
+is "row, deleted" "$(row 4)" bell
+is "help, broken" "$(helpline 5)" "bell.wav cannot be read: the track plays unchanged."
+saved fxp_object_file bell.wav
+
+# a broken file that no deck would play (RESPONSE is on none): still reported
+name=unasked; own $name; conf="$base/$name/settings.conf"; printf 'fx_au = 2\nfxp_object_file = broken.wav\n' >"$conf"
+: >"$base/$name/impulses/broken.wav"
+keys s5 A '~10' =fxsound B
+env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy OD2_TEST=1 OD2_PACE=1 OD2_DATA="$base/$name" OD2_MUSIC="$base/music" \
+  OD2_SECONDS=$secs OD2_SCRIPT="$script" build/decks4all.host >"$base/$name.log" 2>&1 || fail "exit"
+is "help, on no deck" "$(helpline 1)" "broken.wav cannot be read: the track plays unchanged."
+
+# the test command
+prekeys cmd 'fx_au = 14\n' '=fxp_object_file=bell.wav' s5 A =fxsound B
+is row "$(row 1)" bell; saved fxp_object_file bell.wav
+
 echo "fx_page: passed"
 rm -rf "$base"

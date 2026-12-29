@@ -481,7 +481,31 @@ Your 1.1 skin carries over: SKY GLASS is now FRUTIGER AERO · SKY and DESKTOP
   soon as the strength passes 4 % and lets go below half of the highest strength it
   reached. Easing the stick back less than that does not lower the drone;
   letting go fades it out (Fade-out).
+- **SWELL** each hit swells up behind itself, like a reversed reverb, and stops
+  dead on the beat, one **Length** later. It follows the deck's tempo (120 BPM
+  when none is known).
+- **RESPONSE** the track played through a room or a thing, from a WAV file: a spring,
+  a metal plate, a pipe, a tin can and a large church come with the app, others you add.
 - **OFF** that direction does nothing.
+
+For SWELL and RESPONSE the first half of the push brings the effect in,
+and the second half fades the track down to **Track underneath** (at 100 % it
+does not fade). Letting go brings the track back, and what is inside the effect
+rings out: SWELL for a second at most, RESPONSE for the length of its file, at
+most 4 s. The sound of each is made in the
+background: after a change of Length or Sound the old one plays until the new
+one is ready, a moment later. Just after the effect is first chosen, the track
+may pass unchanged for that moment. On linked devices, when the other device
+pushes SWELL or RESPONSE and this deck's own choice for that direction is a
+different effect, the sound is made at each push, so it comes in a moment late.
+
+**One of the two per deck:** SWELL and RESPONSE sound one at a time on
+each deck. The newest push wins; the other fades out in 30 ms, also when it is
+only ringing out. A locked one stays locked and comes back when the newest is
+released (after about a third of a second, because a released stick fades out
+softly). All other effects combine freely, and the decks do not affect each
+other. The reason is the load on the handheld.
+
 
 #### Effect settings (Settings > CONTROLS)
 **Effect settings** (its value shows EDIT) opens a page for one effect at a time.
@@ -493,7 +517,8 @@ settings that do not explain themselves; a small screen shows the first of them.
 
 With a maximum of 85 % or less a filter never mutes the deck. ECHO, ROLL
 and GATE pick the beat division from the strength (1/2, then 1/4 from 35 %, 1/8
-from 60 %, 1/16 from 85 %), so a lower maximum also leaves out the shortest ones.
+from 60 %, 1/16 from 85 %), so a lower maximum also leaves out the shortest ones. With a maximum
+of 50 % SWELL and RESPONSE never fade the track.
 
 Rows on every effect:
 
@@ -535,12 +560,57 @@ Rows of each effect:
 | FREEZE | Track underneath | 0 %, 50 %, 100 % | 0 % |
 | FREEZE | Fade-out | 0.2 s, 1 s, 4 s | 1 s |
 | FREEZE | Repeat time | 25, 50, 100, 200, 350, 500 ms | 100 ms |
+| SWELL | Length | 1/2 BEAT, 1 BEAT, 2 BEATS | 1 BEAT |
+| SWELL | Track underneath | 0 %, 50 %, 100 % | 50 % |
+| RESPONSE | Sound | the WAV files in the Sound folder | Spring, or the first file |
+| RESPONSE | Sound folder | any folder (press A) | **impulses** in the app's data folder |
+| RESPONSE | Track underneath | 0 %, 50 %, 100 % | 0 % |
+
+A SWELL is at most 1 s long: a longer Length is halved until it fits, so it
+still ends on a beat division (at 100 BPM, 2 BEATS would be 1.2 s and becomes
+1 beat). A few thousandths of a second over still count as 1 s, so 2 BEATS at
+120 BPM stays 2 beats also when the deck runs at 119.99.
 
 **Repeat time** is how long the caught sound takes, on average, to come round
 again: FREEZE repeats it through eight delays of different length (0.6 to 1.3
 times the set value), so the repeats blur into each other. Short times turn the
 drone into a buzzing tone, long ones let you hear the caught sound come back.
 Changed while FREEZE sounds, it catches the track anew with the new time.
+
+#### Your own sounds for RESPONSE
+RESPONSE plays WAV files only. Spring, Metal Plate, Pipe, Tin Can, Large Church,
+three Burst and four Wash-Out files and four recorded rooms (Air Raid Shelter,
+HMS Ocelot, House Cellar, Ropery; Sonic Palimpsest team, CC BY 4.0) come with the app, in the folder **impulses** beside the program. They are copied to the data
+folder once, when its own **impulses** folder is first made. Delete there what
+you do not need; it does not come back. With no file at all the row says
+**NONE** and the track plays unchanged.
+
+Put your WAV files into the folder **impulses** in the app's data folder, next to
+`settings.conf` (on the handheld `data/impulses`). The app makes the folder if
+it is missing, and reads it at start and each time Effect settings is opened.
+
+**Sound folder**, the row under Sound, takes another folder, for example on a
+USB stick: A opens the same folder list as Recording directory. The number of
+WAV files in the folder shown is at the top right, **USE THIS FOLDER** takes
+it, **STANDARD FOLDER** leads back to `impulses`, B leaves without a change.
+A folder that can only be read will do; network shares are not listed. Only
+the standard folder is made when it is missing: if a chosen one is not there
+(the stick is not in), the row says **NOT FOUND**, and opening Effect settings
+again looks for it once more. **Reset this effect** does not change the folder.
+
+- WAV at any sample rate, 16, 24 or 32 bit, mono or stereo; of a file with more
+  channels the first two are used.
+- Up to 32 files, sorted by name, in the **Sound** row
+  shown without `.wav`.
+- A quiet start (below -60 dB of the loudest point) is skipped; it is looked
+  for in the first 10 s. From there the first 4 s are used, and a cut end
+  fades out over half a second. Long files load the handheld more than short ones.
+- All files are brought to the same loudness. A file with a strong ringing
+  tone, or a long one, may come out quieter.
+- The choice is saved by file name. If the file is missing or cannot be read
+  (a silent file counts as that), the track plays unchanged, the line under the
+  page says **<name> not found: the track plays unchanged.** or **<name> cannot
+  be read: the track plays unchanged.**, and the choice is kept for when the file is back.
 
 With the settings untouched the older effects sound exactly as before.
 Echo with Repeats above 55 % can ring out longer than the usual 6 s, at most 25 s.
@@ -550,8 +620,8 @@ of 1, 14 % by default, for both sticks. Until it is changed, `OD2_DEADZONE` in
 `pad.conf` sets it.
 
 With two linked devices, the curve and the maximum come from the controller
-that is pushed; the sound settings come from the device that plays. A version
-without FREEZE ignores that choice.
+that is pushed; the sound settings, and your own files, come from the device
+that plays. A version without FREEZE, SWELL or RESPONSE ignores those choices.
 
 ### Crossfader curves
 - **SMOOTH** equal power: constant loudness all the way across (default).

@@ -11,9 +11,9 @@
 
 /* the stick effects; OFF is no effect. New ones are appended: the numbers are saved. */
 enum { FX_OFF, FX_LPF, FX_HPF, FX_ECHO, FX_REVERB, FX_ROLL, FX_GATE, FX_CRUSH, FX_FLANGER, FX_NOISE,
-       /* 10 stays free: FREEZE has the number it was first used with, since numbers
-        * are saved and sent to linked devices */
-       FX_FREEZE = 11, NFX };
+       /* 10 and 13 stay free: the others have the numbers they were first used
+        * with, since numbers are saved and sent to linked devices */
+       FX_FREEZE = 11, FX_SWELL, FX_OBJECT = 14, NFX };
 int  fx_exists(int type);                            /* also FX_OFF */
 int  fx_step(int type, int dir);                     /* the next one, FX_OFF among them */
 
@@ -41,5 +41,22 @@ float fxparam_limit(int type, float x);              /* maximum only */
 int   fxparam_load(const char *key, int v);          /* 1: the key was an effect key */
 void  fxparam_save(FILE *f);
 
+
+/* RESPONSE's "Sound" row: the WAV files of its folder. impbank.c lists them and
+ * reads the chosen one; the choice is saved by name. With nothing chosen the
+ * standard one is taken as soon as files are listed: Spring.wav, else the
+ * first. All of this is the interface thread's, but for the key and the ok. */
+#define FXP_FILES     32                             /* listed at most */
+#define FXP_NAME     256                             /* bytes of a name, with its end */
+int   fxparam_file_name(const char *name);           /* 1: a name the row can take */
+void  fxparam_files(const char *const *names, int n);   /* the folder's, in row order */
+const char *fxparam_file(void);                      /* the chosen file's name, or "": there is none */
+void  fxparam_choose(const char *name);              /* "" or no file name: the standard one */
+void  fxparam_file_touch(void);                      /* the chosen file is another one now */
+/* 0 no file, else a new number for every choice and every touch. It is the
+ * `arg` of a RESPONSE key; also the audio thread calls these two. */
+int   fxparam_sound_key(void);
+int   fxparam_sound_ok(void);                        /* a file is chosen and, as far as known, can be played */
+void  fxparam_file_state(int state);                 /* 0 fine, 1 not found, 2 cannot be read */
 
 #endif

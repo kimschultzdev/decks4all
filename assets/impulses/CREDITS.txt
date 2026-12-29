@@ -1,0 +1,14 @@
+Air Raid Shelter.wav, HMS Ocelot.wav, House Cellar.wav and Ropery.wav are
+recordings from Chatham Historic Dockyard:
+
+  Sonic Palimpsest Impulse Response library
+  (c) 2022 by Sonic Palimpsest team, University of Kent
+  https://research.kent.ac.uk/sonic-palimpsest/impulse-responses/
+  Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+  Changes: four files selected and renamed for decks4all.
+
+The licence comes without warranties. The Sonic Palimpsest team does not
+endorse decks4all.
+
+All other WAV files here were calculated for decks4all; no recording is in them.
+They are under the licence of decks4all, GPL-3.0-or-later.

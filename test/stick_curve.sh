@@ -151,11 +151,12 @@ run old 'fps = 60\n' "$save"
 saved deadzone 0
 saved fxp_hpf_curve 0; saved fxp_hpf_max 100; saved fxp_hpf_1 1
 saved fxp_echo_1 7; saved fxp_echo_2 10; saved fxp_freeze_curve 3
-for fx in lpf:1 hpf:1 echo:2 reverb:2 roll:1 gate:2 crush:1 flanger:2 noise:4 freeze:3; do
+for fx in lpf:1 hpf:1 echo:2 reverb:2 roll:1 gate:2 crush:1 flanger:2 noise:4 freeze:3 swell:2 object:2; do
   for k in curve max $(seq "${fx#*:}"); do
     grep -q "^fxp_${fx%:*}_$k = " "$conf" || fail "fxp_${fx%:*}_$k is not saved"
   done
 done
+grep -q "^fxp_object_file = $" "$conf" || fail "fxp_object_file is not saved"
 # what was saved is what is loaded again
 run keep 'deadzone = 22\nfxp_hpf_curve = 2\nfxp_hpf_max = 35\nfxp_hpf_1 = 2\nfxp_freeze_2 = 0\n' "$save"
 saved deadzone 22; saved fxp_hpf_curve 2; saved fxp_hpf_max 35; saved fxp_hpf_1 2; saved fxp_freeze_2 0

@@ -21,6 +21,7 @@
 #define OD2_H
 
 #include "fxparam.h"
+#include "impport.h"
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -322,9 +323,24 @@ typedef struct FxSlot {
     float  c_rep;                 /* FREEZE: the Repeat time c_len is set to, seconds */
     int    c_wait;                /* FREEZE: released, the amount not yet below 0.04 */
     float  since;                 /* seconds since the stick let go */
+    /* SWELL and RESPONSE */
+    ImpPort imp;                  /* to and from the thread that makes impulses */
+    ImpItem *i_cur, *i_next;      /* playing; cross-fading to */
+    Conv  *conv;
+    float  i_in, i_dry;           /* gains into the effect and of the track */
+    float  i_gate;                /* gain of what the effect adds */
+    int    i_wait, i_held;        /* fx_one_impulse: the other slot's turn; effect held */
+    float  i_amt, i_low;          /* ... the amount last handed to it; its low while waiting */
+    unsigned i_seq;               /* stepped when the impulses are given away */
 } FxSlot;
 void  fx_init(FxSlot *s, int rate);
+/* frees the impulses and the convolver; only once neither the audio nor the
+ * thread that makes impulses runs */
+void  fx_drop_impulses(FxSlot *s);
 void  fx_process(FxSlot *s, int type, float amount, float *buf, int n, double bpm, double phase0, int rate);
+/* before the two fx_process of a deck: sets the amount of an impulse effect that
+ * has to wait for the other slot's to 0, so give it copies of the amounts */
+void  fx_one_impulse(FxSlot fx[2], const int type[2], float amount[2]);
 float fx_filter_hz(int type, float amount);
 float fx_division_of(int type, float amount);   /* beat length of ROLL, GATE, ECHO */
 
@@ -433,6 +449,10 @@ typedef struct Engine {
     float   master_vu;
     _Atomic int underruns;
     double  cb_load;              /* callback time / block time */
+    /* the test command cbload: sum, count and highest since it last asked */
+    double  cb_sum, cb_peak;
+    long    cb_n;
+    atomic_int cb_reset;          /* asked: the audio thread starts them again */
     /* offline rendering */
     int     offline;
     /* settings */
@@ -963,6 +983,7 @@ typedef struct {
     int rec_date, rec_limit;                   /* name ends with date and time; hours, 0 none */
     char rec_dir[1024];           /* "" = RECORDINGS in the music folder */
     char rec_base[48];
+    char imp_dir[1024];           /* RESPONSE's own WAV files; "" = impulses in the data folder */
 } Settings;
 enum { BC_ARTIST = 1, BC_BPM = 2, BC_KEY = 4, BC_TIME = 8, BC_ALBUM = 16, BC_GENRE = 32, BC_LUFS = 64, BC_TAGS = 128, BC_FILE = 256 };
 #define BC_DEFAULT (BC_ARTIST | BC_BPM | BC_KEY | BC_TIME | BC_ALBUM | BC_GENRE | BC_TAGS)
@@ -972,6 +993,11 @@ int settings_row_height(int n);
 const char *fx_page_row_name(int i);
 void        fx_page_row_value(int i, char *buf, size_t n);
 void        fx_page_row_change(int i, int dir);
+int         fx_page_rows(void);
+int         fx_page_row_repeats(int i);
+int         fx_page_row_is_reset(int i);
+void        impulse_dir(char *b, size_t n, int standard);  /* RESPONSE's own WAV files: the folder in use, or the standard one */
+int         impulse_dir_set(const char *path);             /* returns the WAV files listed, -1: no such folder */
 /* recording: what the user sees (recui.c) */
 #define NRECROWS 8
 #define SUB_RECDIR 11             /* g_ui.sub: the folder chooser */
@@ -987,12 +1013,16 @@ void rec_status_line(char *b, size_t n);
 void rec_file_example(const char *base, char *b, size_t n);
 void rec_name_keyboard(void);                             /* main.c: opens the keyboard dialog */
 void rec_folder_keyboard(void);
+/* the folder chooser: for the recordings, or for RESPONSE's own WAV files (then
+ * it goes back to the Effect settings page, and a read-only folder will do) */
+enum { RDF_REC, RDF_IMPULSES };
 enum { RD_USE, RD_NEW, RD_UP, RD_PLACE, RD_DIR };
 #define RECDIR_MAX 512
 typedef struct { int kind; char name[256], path[1024]; } RecDirItem;
-typedef struct { char path[1024]; int n, sel, scroll, read_only; long long free; RecDirItem it[RECDIR_MAX]; } RecDir;
+typedef struct { char path[1024]; int use, back_sel, wavs, n, sel, scroll, read_only; long long free; RecDirItem it[RECDIR_MAX]; } RecDir;
 extern RecDir g_rd;
-void recdir_open(void);
+void recdir_open(int use);                                /* RDF_* */
+void path_tail(const char *s, char *b, size_t n, size_t max);   /* the end of a path that fits in max characters */
 void recdir_go(const char *path);
 void recdir_press(int b);
 void recdir_make(const char *name);

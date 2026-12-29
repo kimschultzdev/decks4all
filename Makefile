@@ -25,8 +25,8 @@ SRC = src/main.c src/engine.c src/track.c src/decoder.c src/analysis.c src/libra
       src/m4a.c $(wildcard third_party/faad2/libfaad/*.c) \
       third_party/alac/alac_dec.c third_party/alac/ag_dec.c third_party/alac/dp_dec.c \
       third_party/alac/matrix_dec.c third_party/alac/ALACBitUtilities.c \
-      src/cuering.c src/remote_copy.c
-HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
+      src/cuering.c src/sysclock.c src/remote_copy.c
+HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h src/sysclock.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
 
 CFLAGS  ?= -O3
 CFLAGS  += -fno-math-errno -std=gnu11 -Wall -Wno-misleading-indentation -Wno-unused-function
@@ -224,6 +224,7 @@ checks: host tempo-test
 	sh test/cache_long.sh
 	sh test/seek_test.sh
 	sh test/cue_level.sh
+	sh test/clock_settings.sh
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

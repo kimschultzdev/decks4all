@@ -1119,6 +1119,7 @@ extern _Atomic int g_bpm_lo;
 int  ui_init(SDL_Renderer *r);
 void ui_draw(SDL_Renderer *r);
 void ui_toast(const char *fmt, ...);
+void ui_toast_for(Uint32 ms, const char *fmt, ...);        /* shown for ms instead of the usual time */
 void ui_apply_look(void);                 /* g_set.skin / palette / wave */
 void ui_backdrop_lost(void);              /* SDL_RENDER_TARGETS_RESET: repaint the background */
 #define NSKINS 3

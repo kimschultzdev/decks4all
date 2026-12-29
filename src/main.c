@@ -17,6 +17,7 @@
  * command is one more IS("name") line there. See docs/ARCHITECTURE.md. */
 #define _GNU_SOURCE
 #include "od2.h"
+#include "sysclock.h"
 #ifdef OD2_DRAWCOUNT
 #include "../test/drawcount.h"
 DrawCount g_drawcount;                          /* make drawcount: see test/drawcount.h */
@@ -1083,6 +1084,7 @@ static void rows_menu_press(int b, int n, void (*change)(int, int)) {
 static void settings_press(int b) {
     if (g_ui.sub == 1) { mapping_menu_press(b); return; }
     if (g_ui.sub == 5) { rows_menu_press(b, NSTEMROWS, stem_row_change); return; }
+    if (g_ui.sub == SUB_CLOCK) { rows_menu_press(b, NCLOCKROWS, clock_row_change); return; }
     if (g_ui.sub == 8) { rows_menu_press(b, DVS_ROWS, dvs_change); return; }
     if (g_ui.sub == 7 || g_ui.sub == 6) {
         if (g_ui.sub == 7) rows_menu_press(b, LINK_ROWS, link_change);
@@ -1673,11 +1675,12 @@ static void continuous(float dt) {
                 if (g_ui.sub == 2 && g_ui.sub_sel == 6 && cue_level_hold(b, now)) continue;
                 if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
                     g_repeat_at[b] = now;
-                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : audio_row_count();
+                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : g_ui.sub == SUB_CLOCK ? NCLOCKROWS : audio_row_count();
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
                     else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                     else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
+                    else if (g_ui.sub == SUB_CLOCK && g_ui.sub_sel >= CLK_YEAR && g_ui.sub_sel <= CLK_MINUTE) clock_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                 }
             }
     } else if (g_ui.settings) {
@@ -2015,7 +2018,7 @@ static void run_cmd(const char *c) {
     else if (IS("cuelvl")) { g_set.cue_level = (int)v; g_eng.cue_level = v / 100.f; }
     else if (IS("mono")) { g_set.master_mono = (int)v; g_eng.master_mono = (int)v; }
     else if (IS("subsel")) g_ui.sub_sel = (int)v;
-    else if (IS("sub")) { g_ui.sub = (int)v; g_ui.sub_sel = 0; }
+    else if (IS("sub")) { g_ui.sub = (int)v; g_ui.sub_sel = 0; if (g_ui.sub == SUB_CLOCK) sysclock_open(); }
     else if (!strncmp(c, "midi=", 5)) {               /* midi=90 24 64: raw bytes in hex */
         uint8_t mb[64]; int mn = 0; const char *p = c + 5;
         while (*p && mn < 64) { char *e2; long x = strtol(p, &e2, 16); if (e2 == p) break; mb[mn++] = (uint8_t)x; p = e2; while (*p == ' ' || *p == '_') p++; }
@@ -2227,6 +2230,7 @@ static int run_test(void) {
         }
         if (!remote_library_client()) editor_poll();
         mapping_midi_poll();
+        sysclock_tick();
         static int was_playing[2];
         engine_render(buf, 512);
         for (int k = 0; k < 2; k++) {              /* phase at the moment a deck starts */
@@ -2361,6 +2365,7 @@ static void text_size_apply(SDL_Renderer *r) {
 }
 
 int main(int argc, char **argv) {
+    { int rc = sysclock_main(argc, argv); if (rc >= 0) return rc; }
     if (getenv("OD2_TEST")) return run_test();
     /* command line (desktop): [--size WxH] [--fullscreen] [music folder] */
     const char *arg_music = NULL, *arg_size = NULL; int arg_full = -1;
@@ -2480,6 +2485,7 @@ int main(int argc, char **argv) {
     double work_acc = 0; int work_n = 0;
     double next_mem = last + 15;
     while (!g_quit) {
+        sysclock_tick();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
@@ -2645,8 +2651,8 @@ int main(int argc, char **argv) {
                         } else if (sub==2) {
                             int i=(y-56)/audio_row_height();
                             if (y>=56 && i<audio_row_count()) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }
-                        } else if (sub>=5 && sub<=8) {
-                            int count=sub==5?NSTEMROWS:sub==6?NLAYOUTROWS:sub==7?LINK_ROWS:DVS_ROWS;
+                        } else if ((sub>=5 && sub<=8) || sub==SUB_CLOCK) {
+                            int count=sub==5?NSTEMROWS:sub==6?NLAYOUTROWS:sub==7?LINK_ROWS:sub==SUB_CLOCK?NCLOCKROWS:DVS_ROWS;
                             int i=(y-56)/settings_row_height(count);
                             if (i>=0 && i<count) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }
                         } else settings_press(x<SCREEN_W/2?B_LEFT:B_A);

@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Stick effect settings** (Settings > CONTROLS): Effect settings opens a
+  page with the rows of each stick effect: a stick curve (LINEAR, SOFT, HARD,
+  SWITCH), a maximum strength (10-100 %) and the effect's own rows, with a
+  description of the effect under them. Stick dead zone (5-30 %, default 14 %)
+  for both sticks; `OD2_DEADZONE` is the default until it is changed. With the
+  settings untouched the older effects sound exactly as before. NOISE can fade
+  the track with the push (Track underneath, 100 % by default), has four noise
+  types (WHITE, PURPLE, BROWN, PERLIN) and a Width from the centre to both
+  sides. A push that gives no effect does not lock; a locked effect follows
+  changes of its curve and maximum. A held stick keeps sounding on the Effect
+  settings page. Saved in `settings.conf` (`src/fxparam.c`, `src/fxparam.h`).
+- **FREEZE** stick effect, after NOISE: holds the first moment after the push as a
+  drone, with a Repeat time of 25 to 500 ms. ECHO with Repeats above 55 % can ring out
+  up to 25 s instead of the usual 6 s. A linked version without the effect
+  ignores the choice.
+
 ## 1.6.3
 
 - **Exact seeking** for every decoder (`decoder_seek`), the base for playing

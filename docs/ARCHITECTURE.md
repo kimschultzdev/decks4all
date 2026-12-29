@@ -37,7 +37,8 @@ working. Please use it for new internal names too.
 | `src/main.c` | `main()`, command line, pad/keyboard/gamepad input, button repeat, the frame loop and idle logic, `screen_pick()`, the offline test mode (`run_test`, `run_cmd`) |
 | `src/plat.c`, `src/plat.h` | everything per operating system: folders, safe file replace, thread priority, desktop/handheld mode, MIDI backends, the handheld FN key |
 | `src/engine.c` | the audio engine: SDL audio callback, decks, sync PLL, quantized play, key lock (WSOLA, NEON on ARM), 3-band EQ, filters, crossfader, headphone cue, output routing |
-| `src/fx.c` | the stick FX (filters, echo, roll, reverb, gate, crush, flanger, noise) |
+| `src/fx.c` | the stick FX (filters, echo, roll, reverb, gate, crush, flanger, noise, freeze) |
+| `src/fxparam.c`, `src/fxparam.h` | stick effect settings: the rows, choices and defaults of Settings > CONTROLS > Effect settings, stick curves, maximum strength, saving (no SDL, so the unit test builds without it) |
 | `src/track.c` | decoding (dr_mp3 / dr_flac / dr_wav, M4A in `src/m4a.c`: minimp4 demuxing, FAAD2 for AAC, Apple's ALAC decoder for Apple Lossless) on a loader thread, chunked PCM storage, analysis cache files, grid override files, stem loading (`load_stems`: the stems replace the track's PCM, memory budget `pcm_budget`, falls back to the plain track) |
 | `src/stems.c` | stems: finding them next to a track (`stems_find`, name synonyms), lining them up with the track (`stems_offset`, correlation of the first 30 s), free memory (`mem_available_mb`), summing them (`stems_mix_sample`) |
 | `src/analysis.c` | BPM, beat grid, first beat, waveform bands |
@@ -242,7 +243,8 @@ on the deck screen; the backspin itself is in `deck_render()` (`spin_req` /
 `spin`), using the reverse-capable resampling path.
 
 **A new stick FX:** add it to `fx.c` (keep it allocation-free and cheap),
-and to the FX name list used by the settings rows.
+give it a number and a name in `fxparam.h` / `fxparam.c`, and there its own
+rows, their defaults and its description.
 
 **A credit:** add lines to `CREDITS[]` in `ui.c` and the library to
 `THIRD_PARTY.md`.
@@ -289,6 +291,14 @@ No audio or video hardware needed; runs faster than real time.
 `OD2_RES=WxH` picks the screen size in test mode (default 720x720).
 The log ends with `test: N playing blocks, 0 silent (dropouts)`.
 
+### Stick effects
+`make fxparam-test` and `make fx-test` are unit tests; `test/stick_curve.sh`
+and `test/fx_page.sh` run the host build. All are part of `make checks`.
+`fx-test` compares the untouched settings bit for bit with the effect code of
+1.6.3 (`test/fx_reference.inc`). Test commands: `fxp_<effect>_<what>=N` (`what`
+is `curve`, `max`, `1` to `4`, e.g. `fxp_echo_max=80`), `midifxA=N` (deck A's
+MIDI FX knob), `rawdz=V` (logs the dead zone's result for a raw stick value V).
+
 ### Screenshot regression (do this before every release)
 Take the same screenshots with the previous release and your build at
 720x720 and compare the pixels (RGB, not alpha); every screen must be
@@ -325,7 +335,8 @@ identical unless you meant to change it. Then look at 640x480 and
 | `OD2_FPS` | frame rate cap (normally from Settings) |
 | `OD2_RATE`, `OD2_BLOCK` | audio sample rate and block size |
 | `OD2_MIDI_DEV` | MIDI device: a path on Linux, part of the name on Windows/macOS |
-| `OD2_BTN_*`, `OD2_AXIS_*`, `OD2_INVERT_*`, `OD2_DEADZONE` | raw joystick layout (set by the PortMaster launcher) |
+| `OD2_BTN_*`, `OD2_AXIS_*`, `OD2_INVERT_*` | raw joystick layout (set by the PortMaster launcher) |
+| `OD2_DEADZONE` | stick dead zone as a fraction, 0.05 to 0.30 (default 0.14); the Settings > CONTROLS row is used once it was changed |
 | `OD2_PAD_DEBUG=1` | shows raw button numbers on screen |
 | `OD2_LOG_STDERR=1` | desktop: log to the terminal instead of `log.txt` |
 | `OD2_DEBUG_TEMPO=1` | prints the tempo decisions (octave check) for each analysed track |

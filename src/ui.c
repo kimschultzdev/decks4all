@@ -1794,7 +1794,7 @@ static int fx_one(char *b, size_t n, int t, float a) {
         float cut = fx_filter_hz(t, a);
         if (cut >= 1000) snprintf(b, n, "%s %.1fk", FX_SHORT[t], cut / 1000); else snprintf(b, n, "%s %.0f", FX_SHORT[t], cut);
     } else if (t == FX_ROLL || t == FX_GATE || t == FX_ECHO) {
-        float dv = fx_division(a);
+        float dv = fx_division_of(t, a);
         snprintf(b, n, "%s 1/%d", FX_SHORT[t], (int)lroundf(1.f / dv));
     } else snprintf(b, n, "%s %d%%", FX_SHORT[t], (int)lroundf(a * 100));
     return 1;
@@ -2271,7 +2271,7 @@ static void draw_pane_hints(int y0, int browser) {
     } else if (g_ui.settings && g_ui.sub == 3) {
         t1 = "@UP / @DOWN scroll";
         t2 = "@B back    @SELECT + @START quit";
-    } else if (g_ui.settings && (g_ui.sub == 2 || g_ui.sub == 4 || g_ui.sub == 5 || g_ui.sub == 6 || g_ui.sub == 7 || g_ui.sub == 8)) {
+    } else if (g_ui.settings && (g_ui.sub == 2 || g_ui.sub == 4 || g_ui.sub == 5 || g_ui.sub == 6 || g_ui.sub == 7 || g_ui.sub == 8 || g_ui.sub == SUB_FX)) {
         t1 = "@UP / @DOWN choose    @LEFT / @RIGHT change (applies at once)";
         t2 = "@B back (saves)    @SELECT + @START quit";
     } else if (g_ui.settings) {
@@ -3323,8 +3323,9 @@ int settings_row_height(int n) {
     int h=SCREEN_H<560?40:50, available=(SCREEN_H-112)/n;
     return h<available?h:available;
 }
-static void draw_rows_page(const char *title, int n, const char *(*name)(int), void (*value)(int, char *, size_t),
-                           const char *const *info, int ninfo) {
+/* lead: how many of the info lines are bright */
+static void draw_rows_page_lead(const char *title, int n, const char *(*name)(int), void (*value)(int, char *, size_t),
+                                const char *const *info, int ninfo, int lead) {
     char b[300];
     backdrop();
     surface(0, 0, SCREEN_W, 50);
@@ -3338,7 +3339,9 @@ static void draw_rows_page(const char *title, int n, const char *(*name)(int), v
         text(F_SEMI, 20, 22, ty, sel ? TEXT : DIM, name(i));
         value(i, b, sizeof b);
         float vx = SCREEN_W - 50, w = text_w(F_BOLD, 17, b);
-        text(F_BOLD, 17, vx - w, ty + 2, sel ? DECKC[0] : TEXT, b);
+        float mw = vx - 22 - text_w(F_SEMI, 20, name(i)) - 30;   /* room for "<" behind the label */
+        if (w > mw) w = mw;                                      /* a long file name: cut */
+        text_fit(F_BOLD, 17, (int)(vx - w), ty + 2, mw, sel ? DECKC[0] : TEXT, b);
         if (sel) { text(F_BOLD, 20, vx - w - 22, ty, DIM, "<"); text(F_BOLD, 20, vx + 14, ty, DIM, ">"); }
         if (!strcmp(title, "LAYOUT") && (i == 9 || i == 10)) {
             /* Keep the theme preview swatches with the controls in Layout,
@@ -3356,8 +3359,44 @@ static void draw_rows_page(const char *title, int n, const char *(*name)(int), v
     int y = top + n * row_h + 8;
     surface(8, y, SCREEN_W - 16, SCREEN_H - 44 - y - 8);
     for (int i = 0; i < ninfo && y + 8 + i * 22 + 18 < SCREEN_H - 52; i++)
-        text_fit(F_SEMI, 15, 20, y + 8 + i * 22, SCREEN_W - 40, i == 0 ? TEXT : DIM, info[i]);
+        text_fit(F_SEMI, 15, 20, y + 8 + i * 22, SCREEN_W - 40, i < lead ? TEXT : DIM, info[i]);
     draw_hints(SCREEN_H - 44);
+}
+static void draw_rows_page(const char *title, int n, const char *(*name)(int), void (*value)(int, char *, size_t),
+                           const char *const *info, int ninfo) {
+    draw_rows_page_lead(title, n, name, value, info, ninfo, 1);
+}
+
+/* Effect settings: the texts are broken between words to the width of the page.
+ * A text that does not fit as a whole is left out, with all behind it. */
+static void draw_fx_page(void) {
+    enum { LINES = 16, LEN = 200 };
+    static char line[LINES][LEN];
+    const char *info[LINES], *s;
+    int n = fxparam_rows(g_ui.fx_page), y = 56 + n * settings_row_height(n) + 8, room = 0, used = 0, lead = 0;
+    while (room < LINES && y + 8 + room * 22 + 18 < SCREEN_H - 52) room++;    /* as draw_rows_page_lead */
+    for (int k = 0; (s = fxparam_help(g_ui.fx_page, k)); k++) {
+        int at = used;
+        while (*s && at < room) {
+            char *b = line[at];
+            size_t len = 0, fits = 0;                 /* up to the last word that fits */
+            while (s[len] && len < LEN - 1) {
+                size_t e = len; while (s[e] == ' ') e++;
+                while (s[e] && s[e] != ' ') e++;
+                if (e >= LEN) break;
+                memcpy(b, s, e); b[e] = 0;
+                if (fits && text_w(F_SEMI, 15, b) > SCREEN_W - 40) break;
+                len = fits = e;
+            }
+            if (!fits) break;                         /* never: a word of 200 letters */
+            b[fits] = 0; info[at++] = b;
+            s += fits; while (*s == ' ') s++;
+        }
+        if (*s) break;
+        used = at;
+        if (!k) lead = used;
+    }
+    draw_rows_page_lead("EFFECT SETTINGS", n, fx_page_row_name, fx_page_row_value, info, used, lead);
 }
 static void draw_stems_page(void) {
     static char mem[160], use[160];
@@ -3464,6 +3503,7 @@ static void draw_settings(void) {
     if (g_ui.sub == 2) { draw_audio(); return; }
     if (g_ui.sub == 4) { draw_gain(); return; }
     if (g_ui.sub == 5) { draw_stems_page(); return; }
+    if (g_ui.sub == SUB_FX) { draw_fx_page(); return; }
     if (g_ui.sub == 8) {
         const char *info[]={"Connect stereo line-level timecode to inputs 1 and 2. Turn direct monitoring off.",
           "Relative controls speed and direction. Absolute also follows needle position.",
@@ -3559,7 +3599,7 @@ static void draw_settings(void) {
     case 3: help = "Gain & Safety controls auto-gain, manual trim, the leveler and the soft limiter."; break;
     case 4: help = "Decks controls the deck mode, screen arrangement and per-deck display options."; break;
     case 5: help = "Playback controls beat grids, quantization, pitch range, key lock and sync behavior."; break;
-    case 6: help = "Controls includes pad / MIDI mapping and the FX actions for each deck."; break;
+    case 6: help = "Controls includes pad / MIDI mapping, the FX actions, the effect settings and the stick dead zone."; break;
     case 7: help = "Library controls played marks, key display source and the BPM analysis range for this folder."; break;
     case 8: help = "Stems settings apply when a track has a Stems folder or sibling stem files."; break;
     case 9: help = "DVS decodes line-level timecode. Connect inputs, disable direct monitoring, then enable capture."; break;

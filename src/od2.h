@@ -20,6 +20,7 @@
 #ifndef OD2_H
 #define OD2_H
 
+#include "fxparam.h"
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -297,8 +298,7 @@ typedef struct {
 } Wsola;
 
 /* ---- stick FX (fx.c) ---------------------------------------------------- */
-enum { FX_OFF, FX_LPF, FX_HPF, FX_ECHO, FX_REVERB, FX_ROLL, FX_GATE, FX_CRUSH, FX_FLANGER, FX_NOISE, NFX };
-extern const char *FX_NAMES[NFX], *FX_SHORT[NFX];
+extern const char *FX_SHORT[NFX];          /* FX_NAMES: fxparam.h */
 #define FL_MAX 1024
 typedef struct FxSlot {
     int    type;                  /* effect the state belongs to */
@@ -312,12 +312,21 @@ typedef struct FxSlot {
     double g_ph; float g_env;                            /* gate */
     float  c_hold[2], c_ph;                              /* crush */
     float  fl[2][FL_MAX]; int fw; double lfo;            /* flanger */
-    uint32_t rng; float n_ic[2];                         /* noise */
+    uint32_t rng; float n_dry;                           /* noise; the track's gain under it */
+    int    n_type, n_new; float n_mid, n_side;                  /* its type now; shares of the common and the sides' noise */
+    struct { float x, ic[2]; double ph[2]; float g[2][2]; } n_ch[2];  /* common, sides: colour, filter, PERLIN's two layers */
+    /* FREEZE: eight delay lines at the start of eb */
+    int    c_len[8], c_pos[8], c_state, c_left; float c_lp[8], c_out, c_in, c_dry;
+    float  c_level, c_floor;      /* FREEZE: highest amount caught, lowest since the release */
+    int    c_base[8];             /* c_len at a Repeat time of 100 ms */
+    float  c_rep;                 /* FREEZE: the Repeat time c_len is set to, seconds */
+    int    c_wait;                /* FREEZE: released, the amount not yet below 0.04 */
+    float  since;                 /* seconds since the stick let go */
 } FxSlot;
 void  fx_init(FxSlot *s, int rate);
 void  fx_process(FxSlot *s, int type, float amount, float *buf, int n, double bpm, double phase0, int rate);
 float fx_filter_hz(int type, float amount);
-float fx_division(float amount);
+float fx_division_of(int type, float amount);   /* beat length of ROLL, GATE, ECHO */
 
 /* ---- decks & mixer (engine.c) ------------------------------------------ */
 #define NHOTCUES 8
@@ -830,7 +839,7 @@ typedef struct {
     int   relayout;               /* Text size changed: lay the screen out again */
     int   fx_lock[2][2];          /* [deck][0 up, 1 down] stick FX locked (stick + SELECT) */
     int   hc_bank[2];             /* HOT CUE mode stick: -1 rest, 0 up (cues 1-4), 1 down (cues 5-8) */
-    float fx_lock_val[2][2];      /* the locked amounts, 0..1 */
+    float fx_lock_val[2][2];      /* the locked pushes, 0..1 (after the learned reach) */
     float zoom;                   /* seconds visible in the deck waveforms */
     char  toast[160];
     Uint32 toast_until;
@@ -847,6 +856,7 @@ typedef struct {
     int   mixmode_sel[2];         /* each deck's selected strip control, see mixmode_control() */
     int   sub;                    /* settings submenu: 0 none, 1 mapping, 2 audio */
     int   sub_sel, sub_scroll;
+    int   fx_page;                /* Effect settings page: the effect shown, FX_* */
     int   map_wait;               /* waiting for a pad button to assign */
     Uint32 map_wait_until;
     int   map_confirm;
@@ -942,11 +952,16 @@ typedef struct {
     int list_sort;                /* sort inside playlists / PREPARE / HISTORY: 0 list order, else SORT_* + 1 */
     int prep_autoremove;          /* a played track leaves PREPARE */
     int client_cue_output;        /* library-sharing client sends the temporary cue to its selected physical output */
+    int deadzone;                 /* stick dead zone in %, 0 = never changed (stick_deadzone()) */
 } Settings;
 enum { BC_ARTIST = 1, BC_BPM = 2, BC_KEY = 4, BC_TIME = 8, BC_ALBUM = 16, BC_GENRE = 32, BC_LUFS = 64, BC_TAGS = 128, BC_FILE = 256 };
 #define BC_DEFAULT (BC_ARTIST | BC_BPM | BC_KEY | BC_TIME | BC_ALBUM | BC_GENRE | BC_TAGS)
 #define NBCOLS 9
 int settings_row_height(int n);
+#define SUB_FX 13                 /* g_ui.sub: Effect settings (fxparam.h), the rows of g_ui.fx_page */
+const char *fx_page_row_name(int i);
+void        fx_page_row_value(int i, char *buf, size_t n);
+void        fx_page_row_change(int i, int dir);
 #define DVS_ROWS 6
 void dvs_stop(void);
 void dvs_quit(void);
@@ -1002,6 +1017,7 @@ void deck_perform(Deck *,int,int);
 void deck_hot(Deck *d, int slot);
 void deck_reloop(Deck *d);
 extern Settings g_set;
+int stick_deadzone(void);                          /* the stick dead zone in use, in % */
 /* Layout mode 3 is double-deck on the host and single-deck on its assigned
  * handheld clients. Mode 4 (DOUBLE DECK MULTIPLAYER) is double-deck on both
  * host and clients: every device sees both decks, clients control remotely. */

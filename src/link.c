@@ -106,7 +106,7 @@ void link_sticks(int k,float *jog,float fx[2]) {
         for(int i=0;i<2;i++) if(s->fx[i]) {
             fx[i]=s->fx[i];
             unsigned type=(s->types>>(8*i))&255;
-            if(type && type<=NFX) {
+            if(type && fx_exists((int)type-1)) {
                 int t=(int)type-1;
                 if(g_eng.fx_type[k][i]!=t) g_eng.fx_type[k][i]=t;
                 fx_override[k][i]=1;

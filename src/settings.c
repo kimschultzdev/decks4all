@@ -27,7 +27,8 @@ static char g_path[1100];
 /* Every former submenu is represented by rows in one of these tabs.  The
  * synthetic IDs keep the old setting IDs and persistence keys untouched. */
 enum { PAGE_GAIN = 1000, PAGE_AUDIO = 1100, PAGE_CUE = 1200, PAGE_LINK = 1300, PAGE_MAPPING = 1400,
-       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800 };
+       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800,
+       SET_FXPAGE = 2002, SET_DEADZONE = 2003 };
 static const int SETTINGS_ORDER[] = {
     SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP,
     PAGE_LAYOUT + 12,
@@ -37,7 +38,7 @@ static const int SETTINGS_ORDER[] = {
     PAGE_AUDIO + 0, PAGE_AUDIO + 1, PAGE_AUDIO + 2, PAGE_AUDIO + 10,
     PAGE_GAIN + 0, PAGE_GAIN + 1, PAGE_GAIN + 2, PAGE_GAIN + 3, PAGE_GAIN + 4, PAGE_GAIN + 5, PAGE_GAIN + 6, PAGE_GAIN + 7, PAGE_GAIN + 8, PAGE_GAIN + 9, PAGE_GAIN + 10, PAGE_GAIN + 11, PAGE_GAIN + 12, PAGE_GAIN + 13,
     PAGE_LINK + 0, PAGE_LINK + 1, PAGE_LINK + 2, PAGE_LINK + 3, PAGE_LINK + 4, PAGE_LINK + 5, PAGE_LINK + 6, PAGE_LINK + 7, PAGE_LINK + 8,
-    PAGE_MAPPING, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,
+    PAGE_MAPPING, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD, SET_FXPAGE, SET_DEADZONE,
     SET_PLAYED, SET_KEYSRC, SET_BPM_RANGE,
     PAGE_STEMS + 0, PAGE_STEMS + 1, PAGE_STEMS + 2,
     PAGE_DVS + 0, PAGE_DVS + 1, PAGE_DVS + 2, PAGE_DVS + 3, PAGE_DVS + 4, PAGE_DVS + 5,
@@ -57,7 +58,7 @@ int settings_tab_of(int s) {
     if (s >= PAGE_AUDIO && s < PAGE_AUDIO + 11) return 1;
     if (s >= PAGE_GAIN && s < PAGE_GAIN + NGAINROWS) return 3;
     if (s >= PAGE_LINK && s < PAGE_LINK + LINK_ROWS) return 0;
-    if (s == PAGE_MAPPING || (s >= SET_FX_AU && s <= SET_FX_BD)) return 6;
+    if (s == PAGE_MAPPING || (s >= SET_FX_AU && s <= SET_FX_BD) || s == SET_FXPAGE || s == SET_DEADZONE) return 6;
     if (s == SET_PLAYED || s == SET_KEYSRC || s == SET_BPM_RANGE) return 7;
     if (s >= PAGE_STEMS && s < PAGE_STEMS + NSTEMROWS) return 8;
     if (s >= PAGE_DVS && s < PAGE_DVS + DVS_ROWS) return 9;
@@ -129,6 +130,8 @@ const char *settings_name(int i) {
     int p, r;
     if (i == PAGE_MAPPING) return "Button & MIDI mapping";
     if (i == PAGE_CREDITS) return "Credits and version";
+    if (i == SET_FXPAGE) return "Effect settings";
+    if (i == SET_DEADZONE) return "Stick dead zone";
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) return gain_row_name(r);
         if (p == PAGE_AUDIO) return audio_row_name(r);
@@ -144,6 +147,8 @@ void settings_value(int i, char *b, size_t n) {
     int p, r;
     if (i == PAGE_MAPPING) { snprintf(b, n, "EDIT ACTIONS"); return; }
     if (i == PAGE_CREDITS) { snprintf(b, n, "Kim Schultz"); return; }
+    if (i == SET_FXPAGE) { snprintf(b, n, "EDIT"); return; }
+    if (i == SET_DEADZONE) { snprintf(b, n, "%d %%", stick_deadzone()); return; }
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) gain_row_value(r,b,n);
         else if (p == PAGE_AUDIO) audio_row_value(r,b,n);
@@ -171,7 +176,7 @@ void settings_value(int i, char *b, size_t n) {
     case SET_XCURVE: snprintf(b, n, "%s", XCURVE_NAMES[g_set.xcurve]); break;
     case SET_FX_AU: case SET_FX_AD: case SET_FX_BU: case SET_FX_BD: {
         int *v = fx_setting_slot(i);
-        snprintf(b, n, "%s", v && *v >= 0 && *v < NFX ? FX_NAMES[*v] : FX_NAMES[FX_OFF]);
+        snprintf(b, n, "%s", FX_NAMES[v && fx_exists(*v) ? *v : FX_OFF]);
         break;
     }
     case SET_PLAY_QUANT: snprintf(b, n, "%s", g_set.play_quant ? "QUANTIZED (with SYNC)" : "NOT QUANTIZED"); break;
@@ -237,6 +242,12 @@ void settings_change(int i, int dir) {
     if (i == PAGE_MAPPING) {
         g_ui.sub = 1; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; g_ui.map_confirm = 0; return;
     }
+    if (i == SET_FXPAGE) {                 /* starts on the up effect of deck A (single deck: the assigned one) */
+        int t = g_set.fx[layout_single_deck() ? assigned_deck_b() : 0][0];
+        g_ui.fx_page = t ? t : FX_LPF;
+        g_ui.sub = SUB_FX; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; return;
+    }
+    if (i == SET_DEADZONE) { g_set.deadzone = clampi(stick_deadzone() + dir, 5, 30); return; }
     if (i == PAGE_CREDITS) { g_ui.sub = 3; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; return; }
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) gain_row_change(r, dir);
@@ -268,7 +279,7 @@ void settings_change(int i, int dir) {
     case SET_XCURVE: g_set.xcurve = (g_set.xcurve + dir + NXCURVES) % NXCURVES; break;
     case SET_FX_AU: case SET_FX_AD: case SET_FX_BU: case SET_FX_BD: {
         int *v = fx_setting_slot(i);
-        if (v) *v = (*v + dir + NFX) % NFX;
+        if (v) *v = fx_step(*v, dir);
         break;
     }
     case SET_PLAY_QUANT: g_set.play_quant = !g_set.play_quant; break;
@@ -287,8 +298,17 @@ void settings_change(int i, int dir) {
     apply(i);
 }
 
+/* Settings > Effect settings (fxparam.h): the rows of the effect on the page */
+const char *fx_page_row_name(int i) { return fxparam_row_name(g_ui.fx_page, i); }
+void fx_page_row_value(int i, char *b, size_t n) { fxparam_row_value(g_ui.fx_page, i, b, n); }
+void fx_page_row_change(int i, int dir) {
+    if (!fxparam_row_is_reset(g_ui.fx_page, i)) fxparam_row_change(&g_ui.fx_page, i, dir);
+    else if (dir > 0) fxparam_reset(g_ui.fx_page);       /* Reset this effect */
+}
+
 void settings_load(const char *data_dir) {
     snprintf(g_path, sizeof g_path, "%s/settings.conf", data_dir);
+    fxparam_defaults();
     g_set.bcols = BC_DEFAULT;
     /* New clients should route temporary library copies to their selected
      * physical output; an absent key must preserve that default. */
@@ -306,7 +326,7 @@ void settings_load(const char *data_dir) {
             if (!strncmp(line,"quad_dev = ",11)) { snprintf(g_set.quad_dev,256,"%s",line+11); continue; }
             if (!strncmp(line, "out_dev = ", 10)) { snprintf(g_set.out_dev, sizeof g_set.out_dev, "%s", line + 10); continue; }
             if (!strncmp(line, "cue_dev = ", 10)) { snprintf(g_set.cue_dev, sizeof g_set.cue_dev, "%s", line + 10); continue; }
-            if (sscanf(line, " %63[a-z_] = %d", k, &v) != 2) continue;
+            if (sscanf(line, " %63[a-z0-9_] = %d", k, &v) != 2) continue;
             if (!strcmp(k, "skin")) ui_legacy_skin(v, &g_set.skin, &g_set.palette);       /* 1.1: one list of 9 */
             else if (!strcmp(k, "look_skin")) g_set.skin = v;
             else if (!strcmp(k, "look_palette")) g_set.palette = v;
@@ -323,7 +343,7 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "zoom_default")) g_set.zoom_default = step(ZOOM_V, N(ZOOM_V), v, 0);
             else if (!strcmp(k, "xcurve")) g_set.xcurve = v < 0 || v >= NXCURVES ? 0 : v;
             else if (!strncmp(k, "fx_", 3) && strlen(k) == 5 && (k[3] == 'a' || k[3] == 'b') && (k[4] == 'u' || k[4] == 'd'))
-                g_set.fx[k[3] == 'b'][k[4] == 'd'] = v < 0 || v >= NFX ? 0 : v;
+                g_set.fx[k[3] == 'b'][k[4] == 'd'] = fx_exists(v) ? v : FX_OFF;
             else if (!strcmp(k, "play_quant")) g_set.play_quant = !!v;
             else if (!strcmp(k, "sync_lock")) g_set.sync_lock = !!v;
             else if (!strcmp(k, "hotcue_mode_a") || !strcmp(k, "hotcue_mode_b")) g_set.hc_mode[k[12] == 'b'] = !!v;
@@ -383,6 +403,8 @@ void settings_load(const char *data_dir) {
             /* Big resolution mode was removed. Ignore its old keys so older
              * settings files remain readable without reviving the feature. */
             else if (!strcmp(k, "dual_view")) g_set.dual_view = clampi(v, 0, 7);
+            else if (!strcmp(k, "deadzone")) g_set.deadzone = v >= 5 && v <= 30 ? v : 0;
+            else fxparam_load(k, v);
         }
         fclose(f);
         od2_log("settings: loaded %s", g_path);
@@ -433,6 +455,9 @@ void settings_save(void) {
     fprintf(f,"pair_swap = %d\ndeck_a_dev = %s\ndeck_b_dev = %s\nquad_dev = %s\n",
             g_set.pair_swap,g_set.deck_dev[0],g_set.deck_dev[1],g_set.quad_dev);
     fprintf(f, "out_dev = %s\ncue_dev = %s\n", g_set.out_dev, g_set.cue_dev);
+    fprintf(f, "# Sticks: deadzone in %% (0 = OD2_DEADZONE, else 14); fxp_<effect>_curve 0 linear 1 soft 2 hard 3 switch, _max %% of full, _1 _2 the effect's own rows\n"
+               "deadzone = %d\n", g_set.deadzone);
+    fxparam_save(f);
     fclose(f);
     od2_log("settings: saved");
 }

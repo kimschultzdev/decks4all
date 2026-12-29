@@ -1,0 +1,83 @@
+#!/bin/bash
+# decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
+# SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE
+#
+# USB sticks, mounted by themselves: decks4all-usb add|remove <sda1>. Run by
+# decks4all-usb@.service, which udev starts for a file system on a USB drive.
+#
+# The stick is only mounted while something uses it: opening its folder in
+# /media mounts it, 3 s after the last file was closed it is unmounted again,
+# so everything is written and its "in use" mark is cleared. That is why it
+# can be pulled out whenever nothing is being written, without ejecting it.
+# (Tests set MEDIA, RUN and MOUNT.)
+
+MEDIA=${MEDIA:-/media}
+RUN=${RUN:-/run/decks4all-usb}
+MOUNT=${MOUNT:-systemd-mount}
+IDLE=3
+dev=$2
+[[ $dev =~ ^[a-z0-9]+$ ]] || { echo "usage: decks4all-usb add|remove <device name>" >&2; exit 2; }
+
+# in use by another drive, the share, or not empty (somebody's own folder)?
+taken() {
+  local f
+  for f in "$RUN"/*; do [[ -f $f && ${f##*/} != "$dev" && $(< "$f") == "$1" && -e /sys/class/block/${f##*/} ]] && return 0; done
+  [[ -e $1 ]] || return 1
+  grep -qF " ${1// /\\040} " /proc/self/mounts || [[ -n $(ls -A "$1" 2> /dev/null) ]]
+}
+folder() {                                  # <label> <uuid>: a name every system can show
+  local n
+  n=$(printf %s "$1" | tr -d '[:cntrl:]' | tr '/\\:*?"<>|' '_' | sed 's/^[. ]*//; s/[. ]*$//')
+  n=${n:0:40}
+  [[ -n $n ]] || n="USB-${2:-$dev}"
+  # taken by another stick or the network share: tell them apart
+  if [[ $n == samba || $(taken "$MEDIA/$n" && echo y) ]]; then n="$n ${2:-$dev}"; fi
+  taken "$MEDIA/$n" && n="$n $dev"
+  printf %s "$n"
+}
+
+options() {                                 # <type>
+  local own
+  own="uid=$(id -u ark 2> /dev/null || echo 1000),gid=$(id -g ark 2> /dev/null || echo 1000)"
+  case $1 in
+    vfat) echo "noatime,nosuid,nodev,$own,umask=000,utf8,flush" ;;
+    exfat | ntfs3) echo "noatime,nosuid,nodev,$own,umask=000" ;;
+    *) echo "noatime,nosuid,nodev" ;;
+  esac
+}
+
+case $1 in
+  add)
+    eval "$(udevadm info -q property -x --property=ID_FS_TYPE,ID_FS_UUID,ID_FS_LABEL_ENC,ID_PART_ENTRY_TYPE "/dev/$dev")"
+    [[ $ID_PART_ENTRY_TYPE == c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]] && exit 0      # a PC's boot partition
+    type=$ID_FS_TYPE
+    case $type in
+      ntfs) type=ntfs3 ;;
+      vfat | exfat | ext2 | ext3 | ext4 | f2fs | btrfs | xfs) ;;
+      *) echo "$dev: ${type:-no file system}: left alone"; exit 0 ;;
+    esac
+    mkdir -p "$RUN" || exit 1
+    exec 9> "$RUN/.lock" && flock 9               # two partitions at once: one after the other picks its folder
+    name=$(folder "$(printf '%b' "$ID_FS_LABEL_ENC")" "$ID_FS_UUID")
+    mkdir -p "$MEDIA/$name" || exit 1
+    printf %s "$MEDIA/$name" > "$RUN/$dev"        # first: "remove" cleans up whatever happens next
+    if ! $MOUNT --no-block --collect --fsck=no --automount=yes --bind-device --timeout-idle-sec=$IDLE \
+      -t "$type" -o "$(options "$type")" "/dev/$dev" "$MEDIA/$name"; then
+      exit 1
+    fi
+    echo "$dev: $type at $MEDIA/$name"
+    ;;
+  remove)
+    [[ -f $RUN/$dev ]] || exit 0
+    at=$(< "$RUN/$dev")
+    rm -f "$RUN/$dev"
+    unit=$(systemd-escape -p --suffix=automount "$at")
+    systemctl stop "$unit" "${unit%.automount}.mount" 2> /dev/null
+    # pulled out while in use: let go of it now, the programs notice by themselves
+    while mountpoint -q "$at" 2> /dev/null || grep -qF " ${at// /\\040} " /proc/self/mounts; do umount -l "$at" 2> /dev/null || break; done
+    systemctl reset-failed "$unit" "${unit%.automount}.mount" 2> /dev/null
+    rmdir "$at" 2> /dev/null                # only ever an empty folder
+    exit 0
+    ;;
+  *) echo "usage: decks4all-usb add|remove <device name>" >&2; exit 2 ;;
+esac

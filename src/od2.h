@@ -554,6 +554,8 @@ typedef struct {
     int    damaged;               /* 1 would not open or decoded with errors, 0 clean, -1 not checked, -2 being checked */
     char   album[128], genre[64]; /* ID3 TALB / TCON (browser columns) */
     float  lufs;                  /* integrated loudness from the analysis cache, 0 = unknown */
+    int    net;                   /* on the network share: not analysed in the background */
+    int    place;                 /* a folder that is a USB stick / network share: listed first */
 } LibEntry;
 enum { LIB_TRACK, LIB_DIR, LIB_UP };
 
@@ -571,6 +573,7 @@ typedef struct {
 } Library;
 
 extern Library g_lib;
+int  library_pending(const LibEntry *e);                  /* the background analysis will get to it */
 /* A host library row for a remote client. bpm100 = BPM x 100 (0 unknown), key = detected
  * key index (-1 none, sent as 0xffffffff), dur = seconds, flags = RL_* | played index << 8.
  * All four are sent in network byte order. */
@@ -631,7 +634,8 @@ int  client_lib_count(int j);
 unsigned client_lib_revision(int j);
 const RemoteLibEntry *client_lib_entry(int j, int i);
 const char *client_lib_path(int j, int i);
-const char *od2_music_dir(void);
+const char *od2_music_dir(void);                          /* the folder opened last */
+const char *od2_music_home(void);                         /* the user's music folder, always the same one */
 float mapping_jog(int k);
 void link_sticks(int k, float *jog, float fx[2]);
 void imported_grid_save(const char *,const char *,double,double);
@@ -1119,6 +1123,7 @@ extern _Atomic int g_bpm_lo;
 int  ui_init(SDL_Renderer *r);
 void ui_draw(SDL_Renderer *r);
 void ui_toast(const char *fmt, ...);
+void ui_toast_for(Uint32 ms, const char *fmt, ...);        /* shown for ms instead of the usual time */
 void ui_apply_look(void);                 /* g_set.skin / palette / wave */
 void ui_backdrop_lost(void);              /* SDL_RENDER_TARGETS_RESET: repaint the background */
 #define NSKINS 3

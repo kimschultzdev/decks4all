@@ -601,6 +601,17 @@ A deck in the headphones shows **HP CUE**. The bottom of the page shows the
 device that is actually in use and what the headphones are hearing right now
 (and `log.txt` has it too).
 
+## USB sticks and a network share (R36 Ultra)
+
+Run **Ports > decks4all Drives Setup** once. Then:
+
+- **USB stick:** plug it in. It appears at the top of the music folder
+  ("USB / NETWORK"). It can be pulled out whenever nothing is being read from
+  or written to it, without ejecting. Wait about 5 s after the last use.
+- **Network share:** Options > Mount remote Samba share. Choose the server, share and folder,
+  then Connect. It is read-only and appears in the same place. Its tracks are
+  analysed when they are loaded, not in the background.
+
 ## Grid editor (from BROWSE, press L2)
 Fixes the beat grid of **one track** (the selected one) — the automatic
 analysis is good, but like on any DJ software some tracks come out with the

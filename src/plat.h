@@ -17,6 +17,12 @@ void plat_music_dir(char *out, size_t n);         /* the user's Music folder (de
 void plat_lower_thread(int niceness);             /* background worker threads */
 int  plat_drives(char (*out)[8], int max);          /* Windows: "C:/", "D:/" ...; elsewhere 0 */
 
+/* mounted USB sticks and network folders, full paths: the folders in /media on
+ * a handheld (OD2_MEDIA: another one, for tests); 0 on desktops */
+int  plat_media(char (*out)[1024], int max);
+int  plat_network(const char *path);                /* on the mounted network share */
+int  plat_answers(const char *path, int ms);        /* 0: the folder does not answer in time */
+
 /* MIDI input. open: 1 if a device was opened (its name in name).
  * read: bytes copied (0 = nothing new), -1 = device gone: close and reopen later. */
 int  plat_midi_open(char *name, size_t n);

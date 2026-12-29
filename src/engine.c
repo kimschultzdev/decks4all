@@ -30,6 +30,7 @@
  * files; an optimisation must give a byte-identical file.
  */
 #include "od2.h"
+#include "record.h"
 #include "cuering.h"
 #include <math.h>
 #include <stdio.h>
@@ -1075,6 +1076,7 @@ void engine_render(float *out, int frames) {
             if (ax > mpk) mpk = ax;
         }
         if (mpk > g_eng.master_vu) g_eng.master_vu = mpk;
+        if (!suppress_local) rec_feed(o, n, g_eng.rate);   /* the recording is the master, before cue, delay and mono */
         /* The library-sharing client has no local master.  Its temporary copy
          * is nevertheless rendered into q for the headphone cue path.  In the
          * normal stereo device mode, make that cue bus the device output; the

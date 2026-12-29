@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "plat.h"
+#include "record.h"
 
 Library g_lib;
 _Atomic int g_loaders;
@@ -99,7 +100,7 @@ static void scan(const char *dir) {
             LibEntry *e=add(p,de->d_name,LIB_DIR);
             snprintf(e->title,sizeof e->title,"%s",de->d_name);
             snprintf(e->artist,sizeof e->artist,"Open rekordbox XML");
-        } else if (S_ISREG(st.st_mode) && st.st_size > 1024 && is_audio_file(de->d_name)) add(p, de->d_name, LIB_TRACK);
+        } else if (S_ISREG(st.st_mode) && st.st_size > 1024 && is_audio_file(de->d_name) && !rec_is_writing(p)) add(p, de->d_name, LIB_TRACK);
     }
     closedir(d);
     /* stems: "Track.stems" folders and "Track (Vocals).wav" files belonging to
@@ -668,7 +669,7 @@ static void rs_scan_physical(const char *dir) {
             LibEntry *e=rs_add(p,de->d_name,LIB_DIR);
             snprintf(e->title,sizeof e->title,"%s",de->d_name);
             snprintf(e->artist,sizeof e->artist,"Open rekordbox XML");
-        } else if (S_ISREG(st.st_mode)&&st.st_size>1024&&is_audio_file(de->d_name))
+        } else if (S_ISREG(st.st_mode)&&st.st_size>1024&&is_audio_file(de->d_name)&&!rec_is_writing(p))
             rs_add(p,de->d_name,LIB_TRACK);
     }
     closedir(d);

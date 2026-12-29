@@ -554,6 +554,7 @@ typedef struct {
     int    damaged;               /* 1 would not open or decoded with errors, 0 clean, -1 not checked, -2 being checked */
     char   album[128], genre[64]; /* ID3 TALB / TCON (browser columns) */
     float  lufs;                  /* integrated loudness from the analysis cache, 0 = unknown */
+    long long fsize;              /* bytes */
 } LibEntry;
 enum { LIB_TRACK, LIB_DIR, LIB_UP };
 
@@ -567,10 +568,15 @@ typedef struct {
     _Atomic int stop;
     _Atomic int pause;            /* set while a deck is loading */
     _Atomic int done;
+    _Atomic int limited;          /* too many tracks for the room on the card: only loaded tracks are analysed */
     int       rate;
 } Library;
 
 extern Library g_lib;
+int  library_pending(const LibEntry *e);                  /* the background analysis will get to it */
+long long library_need_bytes(void);                       /* analysis files still to be made for this list, estimate */
+int  library_limited_notice(void);                        /* once: tracks left out, to tell the user; else 0 */
+#define ANA_RESERVE_MB 500                                /* the background analysis leaves this much free */
 /* A host library row for a remote client. bpm100 = BPM x 100 (0 unknown), key = detected
  * key index (-1 none, sent as 0xffffffff), dur = seconds, flags = RL_* | played index << 8.
  * All four are sent in network byte order. */
@@ -942,11 +948,13 @@ typedef struct {
     int list_sort;                /* sort inside playlists / PREPARE / HISTORY: 0 list order, else SORT_* + 1 */
     int prep_autoremove;          /* a played track leaves PREPARE */
     int client_cue_output;        /* library-sharing client sends the temporary cue to its selected physical output */
+    int ana_limit;                /* Settings > LIBRARY: more tracks than this are analysed only while the card has room; 0 off */
 } Settings;
 enum { BC_ARTIST = 1, BC_BPM = 2, BC_KEY = 4, BC_TIME = 8, BC_ALBUM = 16, BC_GENRE = 32, BC_LUFS = 64, BC_TAGS = 128, BC_FILE = 256 };
 #define BC_DEFAULT (BC_ARTIST | BC_BPM | BC_KEY | BC_TIME | BC_ALBUM | BC_GENRE | BC_TAGS)
 #define NBCOLS 9
 int settings_row_height(int n);
+void library_limit_changed(void);
 #define DVS_ROWS 6
 void dvs_stop(void);
 void dvs_quit(void);
@@ -1119,6 +1127,7 @@ extern _Atomic int g_bpm_lo;
 int  ui_init(SDL_Renderer *r);
 void ui_draw(SDL_Renderer *r);
 void ui_toast(const char *fmt, ...);
+void ui_toast_for(Uint32 ms, const char *fmt, ...);        /* shown for ms instead of the usual time */
 void ui_apply_look(void);                 /* g_set.skin / palette / wave */
 void ui_backdrop_lost(void);              /* SDL_RENDER_TARGETS_RESET: repaint the background */
 #define NSKINS 3

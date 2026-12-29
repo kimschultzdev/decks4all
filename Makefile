@@ -224,6 +224,7 @@ checks: host tempo-test
 	sh test/cache_long.sh
 	sh test/seek_test.sh
 	sh test/cue_level.sh
+	sh test/analysis_limit.sh
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

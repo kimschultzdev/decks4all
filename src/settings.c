@@ -20,14 +20,15 @@ Settings g_set = { 0, 60, 600, 0, 1, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_
                    1, STEM_FADE_SHORT, 0,   /* stems: load, mute fade, keep mutes */
                    1, 1, 1, 1,              /* layout: stem faders, EQ, hint lines, stem lanes */
                    0, 0,                    /* look: palette, waveform colours (skin is the first field) */
-                   BACKDROP_PILLS, 0, 0, 4, 0, 1 };                    /* FRUTIGER AERO background, client cue output */
+                   BACKDROP_PILLS, 0, 0, 4, 0, 1,                     /* FRUTIGER AERO background, client cue output */
+                   .ana_limit = 500 };
 const char *STEM_FADE_NAMES[NSTEMFADE] = { "QUICK (15 ms)", "1/4 BEAT", "1/2 BEAT", "1 BEAT", "2 BEATS" };
 static char g_path[1100];
 
 /* Every former submenu is represented by rows in one of these tabs.  The
  * synthetic IDs keep the old setting IDs and persistence keys untouched. */
 enum { PAGE_GAIN = 1000, PAGE_AUDIO = 1100, PAGE_CUE = 1200, PAGE_LINK = 1300, PAGE_MAPPING = 1400,
-       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800 };
+       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800, SET_ANA_LIMIT = 2000 };
 static const int SETTINGS_ORDER[] = {
     SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP,
     PAGE_LAYOUT + 12,
@@ -38,7 +39,7 @@ static const int SETTINGS_ORDER[] = {
     PAGE_GAIN + 0, PAGE_GAIN + 1, PAGE_GAIN + 2, PAGE_GAIN + 3, PAGE_GAIN + 4, PAGE_GAIN + 5, PAGE_GAIN + 6, PAGE_GAIN + 7, PAGE_GAIN + 8, PAGE_GAIN + 9, PAGE_GAIN + 10, PAGE_GAIN + 11, PAGE_GAIN + 12, PAGE_GAIN + 13,
     PAGE_LINK + 0, PAGE_LINK + 1, PAGE_LINK + 2, PAGE_LINK + 3, PAGE_LINK + 4, PAGE_LINK + 5, PAGE_LINK + 6, PAGE_LINK + 7, PAGE_LINK + 8,
     PAGE_MAPPING, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,
-    SET_PLAYED, SET_KEYSRC, SET_BPM_RANGE,
+    SET_PLAYED, SET_KEYSRC, SET_BPM_RANGE, SET_ANA_LIMIT,
     PAGE_STEMS + 0, PAGE_STEMS + 1, PAGE_STEMS + 2,
     PAGE_DVS + 0, PAGE_DVS + 1, PAGE_DVS + 2, PAGE_DVS + 3, PAGE_DVS + 4, PAGE_DVS + 5,
     SET_HPF, SET_MASTER_GAIN, SET_XCURVE, SET_FPS, SET_STATS, SET_ZOOM,
@@ -58,7 +59,7 @@ int settings_tab_of(int s) {
     if (s >= PAGE_GAIN && s < PAGE_GAIN + NGAINROWS) return 3;
     if (s >= PAGE_LINK && s < PAGE_LINK + LINK_ROWS) return 0;
     if (s == PAGE_MAPPING || (s >= SET_FX_AU && s <= SET_FX_BD)) return 6;
-    if (s == SET_PLAYED || s == SET_KEYSRC || s == SET_BPM_RANGE) return 7;
+    if (s == SET_PLAYED || s == SET_KEYSRC || s == SET_BPM_RANGE || s == SET_ANA_LIMIT) return 7;
     if (s >= PAGE_STEMS && s < PAGE_STEMS + NSTEMROWS) return 8;
     if (s >= PAGE_DVS && s < PAGE_DVS + DVS_ROWS) return 9;
     if (s == SET_HPF || s == SET_MASTER_GAIN || s == SET_XCURVE || s == SET_FPS || s == SET_STATS || s == SET_ZOOM) return 10;
@@ -98,6 +99,7 @@ static int *fx_setting_slot(int setting) {
 static const int FPS_V[]   = { 30, 60 };
 static const int HPF_V[]   = { 300, 400, 600, 800, 1000, 1500 };
 static const int RANGE_V[] = { 6, 10, 16, 100 };
+static const int ANA_V[]   = { 0, 100, 250, 500, 1000, 2500, 5000 };
 static const int ZOOM_V[]  = { 2, 3, 4, 6, 8, 12, 16 };
 #define N(a) ((int)(sizeof a / sizeof a[0]))
 
@@ -129,6 +131,7 @@ const char *settings_name(int i) {
     int p, r;
     if (i == PAGE_MAPPING) return "Button & MIDI mapping";
     if (i == PAGE_CREDITS) return "Credits and version";
+    if (i == SET_ANA_LIMIT) return "Analysis limit (files per folder)";
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) return gain_row_name(r);
         if (p == PAGE_AUDIO) return audio_row_name(r);
@@ -144,6 +147,7 @@ void settings_value(int i, char *b, size_t n) {
     int p, r;
     if (i == PAGE_MAPPING) { snprintf(b, n, "EDIT ACTIONS"); return; }
     if (i == PAGE_CREDITS) { snprintf(b, n, "Kim Schultz"); return; }
+    if (i == SET_ANA_LIMIT) { if (g_set.ana_limit) snprintf(b, n, "%d", g_set.ana_limit); else snprintf(b, n, "OFF"); return; }
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) gain_row_value(r,b,n);
         else if (p == PAGE_AUDIO) audio_row_value(r,b,n);
@@ -237,6 +241,7 @@ void settings_change(int i, int dir) {
     if (i == PAGE_MAPPING) {
         g_ui.sub = 1; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; g_ui.map_confirm = 0; return;
     }
+    if (i == SET_ANA_LIMIT) { g_set.ana_limit = step(ANA_V, N(ANA_V), g_set.ana_limit, dir); library_limit_changed(); return; }
     if (i == PAGE_CREDITS) { g_ui.sub = 3; g_ui.sub_sel = 0; g_ui.sub_scroll = 0; return; }
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) gain_row_change(r, dir);
@@ -339,6 +344,7 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "cue_mix")) g_set.cue_mix = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "cue_level")) g_set.cue_level = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "hp_auto_master")) g_set.hp_auto = v != 0;
+            else if (!strcmp(k, "analysis_limit")) g_set.ana_limit = step(ANA_V, N(ANA_V), v, 0);
             else if (!strcmp(k, "hp_sync_ms")) g_set.hp_sync = v < -150 ? -150 : v > 150 ? 150 : v;
             else if (!strcmp(k, "cue_buffer_ms")) g_set.cue_margin = v < 0 ? 0 : v > 50 ? 50 : v;
             else if (!strcmp(k, "client_cue_output")) g_set.client_cue_output = !!v;
@@ -411,6 +417,7 @@ void settings_save(void) {
     fprintf(f, "browser_sort = %d\nkey_shown_detected = %d\n", g_set.sort, g_set.key_src);
     fprintf(f, "browser_columns = %d\nlist_sort = %d\nprepare_remove_played = %d\n", g_set.bcols, g_set.list_sort, g_set.prep_autoremove);
     fprintf(f, "out_mode = %d\nmaster_mono = %d\ncue_mix = %d\ncue_level = %d\nhp_auto_master = %d\nclient_cue_output = %d\n", g_set.out_mode, g_set.master_mono, g_set.cue_mix, g_set.cue_level, g_set.hp_auto, g_set.client_cue_output);
+    fprintf(f, "# folders with more tracks are analysed in the background only while the card has room; 0 = no limit\nanalysis_limit = %d\n", g_set.ana_limit);
     fprintf(f, "# TWO DEVICES: hp_sync_ms > 0 delays the master, < 0 the headphones; cue_buffer_ms = spare headphone buffer\nhp_sync_ms = %d\ncue_buffer_ms = %d\n", g_set.hp_sync, g_set.cue_margin);
     fprintf(f, "autogain = %d\nautogain_target = %d\nautogain_measure = %d\nautogain_max_boost = %d\n"
                "autogain_max_cut = %d\nautogain_wait_for_stop = %d\nmanual_gain_mode = %d\n",

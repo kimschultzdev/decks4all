@@ -1729,6 +1729,17 @@ static void continuous(float dt) {
     g_ui.start_held = g_held[B_START] && g_start_armed && !g_held[B_SELECT];
 }
 
+/* twice a second: say when a folder is too big to be analysed */
+static void limit_tick(void) {
+    static Uint32 at;
+    Uint32 now = SDL_GetTicks();
+    if (now - at < 500) return;
+    at = now;
+    if (g_ui.splash_until && now < g_ui.splash_until) return;
+    int left = library_limited_notice();
+    if (left) ui_toast_for(5000, "NOT ENOUGH ROOM TO ANALYSE %d TRACKS: ONLY LOADED ONES", left);
+}
+
 /* once analysis is known, park a freshly loaded deck on its auto cue */
 static void apply_pending_cues(void) {
     for (int k = 0; k < 2; k++) {
@@ -1989,6 +2000,7 @@ static void run_cmd(const char *c) {
     else if (IS("bcols")) open_cols();
     else if (IS("bkeys")) open_keyboard(KP_NEWPL, eq ? eq + 1 : NULL);
     else if (IS("bmove")) start_move();
+    else if (IS("libstate")) { int p = 0; for (int i = 0; i < g_lib.n; i++) p += g_lib.e[i].kind == LIB_TRACK && library_pending(&g_lib.e[i]); od2_log("libstate: pending %d, limited %d", p, atomic_load(&g_lib.limited)); }
     else if (IS("dsel")) g_bd.sel = (int)v;
     else if (IS("played")) { for (int i = 0, c = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && c++ == (int)v) library_mark_played(g_lib.e[i].path); }
     else if (IS("setsel")) g_ui.set_sel = (int)v;
@@ -2227,6 +2239,7 @@ static int run_test(void) {
         }
         if (!remote_library_client()) editor_poll();
         mapping_midi_poll();
+        limit_tick();
         static int was_playing[2];
         engine_render(buf, 512);
         for (int k = 0; k < 2; k++) {              /* phase at the moment a deck starts */
@@ -2480,6 +2493,7 @@ int main(int argc, char **argv) {
     double work_acc = 0; int work_n = 0;
     double next_mem = last + 15;
     while (!g_quit) {
+        limit_tick();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             switch (e.type) {

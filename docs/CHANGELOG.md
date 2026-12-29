@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Analysis limit** (Settings > LIBRARY): folders with more tracks than the
+  limit are only analysed in the background if the card has room.
+
 ## 1.6.3
 
 - **Exact seeking** for every decoder (`decoder_seek`), the base for playing

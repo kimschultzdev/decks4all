@@ -1794,7 +1794,7 @@ static int fx_one(char *b, size_t n, int t, float a) {
         float cut = fx_filter_hz(t, a);
         if (cut >= 1000) snprintf(b, n, "%s %.1fk", FX_SHORT[t], cut / 1000); else snprintf(b, n, "%s %.0f", FX_SHORT[t], cut);
     } else if (t == FX_ROLL || t == FX_GATE || t == FX_ECHO) {
-        float dv = fx_division(a);
+        float dv = fx_division_of(t, a);
         snprintf(b, n, "%s 1/%d", FX_SHORT[t], (int)lroundf(1.f / dv));
     } else snprintf(b, n, "%s %d%%", FX_SHORT[t], (int)lroundf(a * 100));
     return 1;

@@ -208,7 +208,7 @@ android-tools:
 	sh platform/android/prepare.sh
 android:
 	sh platform/android/package.sh
-checks: host tempo-test
+checks: host tempo-test roll-gate-test
 	sh test/touch.sh
 	sh test/split_deck.sh
 	sh test/player_test.sh
@@ -224,6 +224,13 @@ checks: host tempo-test
 	sh test/cache_long.sh
 	sh test/seek_test.sh
 	sh test/cue_level.sh
+
+.PHONY: roll-gate-test
+roll-gate-test: build/roll_gate_test
+	./build/roll_gate_test
+build/roll_gate_test: test/roll_gate_test.c src/fx.c src/od2.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -Isrc -o $@ test/roll_gate_test.c src/fx.c -lm
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

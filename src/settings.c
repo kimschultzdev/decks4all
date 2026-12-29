@@ -9,6 +9,7 @@
  * "key = value" lines: unknown keys are skipped, missing ones keep their
  * default, so old and new versions can share one file. */
 #include "od2.h"
+#include "record.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,14 +21,15 @@ Settings g_set = { 0, 60, 600, 0, 1, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_
                    1, STEM_FADE_SHORT, 0,   /* stems: load, mute fade, keep mutes */
                    1, 1, 1, 1,              /* layout: stem faders, EQ, hint lines, stem lanes */
                    0, 0,                    /* look: palette, waveform colours (skin is the first field) */
-                   BACKDROP_PILLS, 0, 0, 4, 0, 1 };                    /* FRUTIGER AERO background, client cue output */
+                   BACKDROP_PILLS, 0, 0, 4, 0, 1,                     /* FRUTIGER AERO background, client cue output */
+                   .rec_start = REC_START_BUTTON, .rec_rate = 44100, .rec_base = "REC-" };
 const char *STEM_FADE_NAMES[NSTEMFADE] = { "QUICK (15 ms)", "1/4 BEAT", "1/2 BEAT", "1 BEAT", "2 BEATS" };
 static char g_path[1100];
 
 /* Every former submenu is represented by rows in one of these tabs.  The
  * synthetic IDs keep the old setting IDs and persistence keys untouched. */
 enum { PAGE_GAIN = 1000, PAGE_AUDIO = 1100, PAGE_CUE = 1200, PAGE_LINK = 1300, PAGE_MAPPING = 1400,
-       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800,
+       PAGE_STEMS = 1500, PAGE_DVS = 1600, PAGE_LAYOUT = 1700, PAGE_CREDITS = 1800, PAGE_REC = 1900,
        SET_FXPAGE = 2002, SET_DEADZONE = 2003 };
 static const int SETTINGS_ORDER[] = {
     SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP,
@@ -36,6 +38,7 @@ static const int SETTINGS_ORDER[] = {
     SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_QUANT_DIV, SET_PLAY_QUANT, SET_SYNC_LOCK,
     PAGE_CUE + 3, PAGE_CUE + 4, PAGE_CUE + 5, PAGE_CUE + 6, PAGE_CUE + 7, PAGE_CUE + 8, PAGE_CUE + 9,
     PAGE_AUDIO + 0, PAGE_AUDIO + 1, PAGE_AUDIO + 2, PAGE_AUDIO + 10,
+    PAGE_REC + 0, PAGE_REC + 1, PAGE_REC + 2, PAGE_REC + 3, PAGE_REC + 4, PAGE_REC + 5, PAGE_REC + 6, PAGE_REC + 7,
     PAGE_GAIN + 0, PAGE_GAIN + 1, PAGE_GAIN + 2, PAGE_GAIN + 3, PAGE_GAIN + 4, PAGE_GAIN + 5, PAGE_GAIN + 6, PAGE_GAIN + 7, PAGE_GAIN + 8, PAGE_GAIN + 9, PAGE_GAIN + 10, PAGE_GAIN + 11, PAGE_GAIN + 12, PAGE_GAIN + 13,
     PAGE_LINK + 0, PAGE_LINK + 1, PAGE_LINK + 2, PAGE_LINK + 3, PAGE_LINK + 4, PAGE_LINK + 5, PAGE_LINK + 6, PAGE_LINK + 7, PAGE_LINK + 8,
     PAGE_MAPPING, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD, SET_FXPAGE, SET_DEADZONE,
@@ -52,10 +55,11 @@ static const char *const SETTINGS_TABS[NSETTABS] = {
 };
 const char *settings_tab_name(int tab) { return tab >= 0 && tab < NSETTABS ? SETTINGS_TABS[tab] : SETTINGS_TABS[0]; }
 int settings_tab_count(void) { return NSETTABS; }
+int settings_rec_row(int s) { return s >= PAGE_REC && s < PAGE_REC + NRECROWS ? s - PAGE_REC : -1; }
 int settings_tab_of(int s) {
     if (s >= PAGE_LAYOUT && s < PAGE_LAYOUT + NLAYOUTROWS) return (s - PAGE_LAYOUT) < 8 ? 4 : 11;
     if (s >= PAGE_CUE + 3 && s <= PAGE_CUE + 9) return 2;
-    if (s >= PAGE_AUDIO && s < PAGE_AUDIO + 11) return 1;
+    if ((s >= PAGE_AUDIO && s < PAGE_AUDIO + 11) || settings_rec_row(s) >= 0) return 1;
     if (s >= PAGE_GAIN && s < PAGE_GAIN + NGAINROWS) return 3;
     if (s >= PAGE_LINK && s < PAGE_LINK + LINK_ROWS) return 0;
     if (s == PAGE_MAPPING || (s >= SET_FX_AU && s <= SET_FX_BD) || s == SET_FXPAGE || s == SET_DEADZONE) return 6;
@@ -120,6 +124,7 @@ static int page_id(int i, int *page, int *row) {
     if (i >= PAGE_GAIN && i < PAGE_GAIN + NGAINROWS) { *page=PAGE_GAIN; *row=i-PAGE_GAIN; return 1; }
     if (i >= PAGE_AUDIO && i < PAGE_AUDIO + 11) { *page=PAGE_AUDIO; *row=i-PAGE_AUDIO; return 1; }
     if (i >= PAGE_CUE + 3 && i <= PAGE_CUE + 9) { *page=PAGE_AUDIO; *row=i-PAGE_CUE; return 1; }
+    if (settings_rec_row(i) >= 0) { *page=PAGE_REC; *row=settings_rec_row(i); return 1; }
     if (i >= PAGE_LINK && i < PAGE_LINK + LINK_ROWS) { *page=PAGE_LINK; *row=i-PAGE_LINK; return 1; }
     if (i >= PAGE_STEMS && i < PAGE_STEMS + NSTEMROWS) { *page=PAGE_STEMS; *row=i-PAGE_STEMS; return 1; }
     if (i >= PAGE_DVS && i < PAGE_DVS + DVS_ROWS) { *page=PAGE_DVS; *row=i-PAGE_DVS; return 1; }
@@ -135,6 +140,7 @@ const char *settings_name(int i) {
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) return gain_row_name(r);
         if (p == PAGE_AUDIO) return audio_row_name(r);
+        if (p == PAGE_REC) return rec_row_name(r);
         if (p == PAGE_LINK) return link_name(r);
         if (p == PAGE_STEMS) return stem_row_name(r);
         if (p == PAGE_DVS) return dvs_name(r);
@@ -152,6 +158,7 @@ void settings_value(int i, char *b, size_t n) {
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) gain_row_value(r,b,n);
         else if (p == PAGE_AUDIO) audio_row_value(r,b,n);
+        else if (p == PAGE_REC) rec_row_value(r,b,n);
         else if (p == PAGE_LINK) link_value(r,b,n);
         else if (p == PAGE_STEMS) stem_row_value(r,b,n);
         else if (p == PAGE_DVS) dvs_value(r,b,n);
@@ -252,6 +259,7 @@ void settings_change(int i, int dir) {
     if (page_id(i, &p, &r)) {
         if (p == PAGE_GAIN) gain_row_change(r, dir);
         else if (p == PAGE_AUDIO) audio_row_change(r, dir);
+        else if (p == PAGE_REC) rec_row_change(r, dir);
         else if (p == PAGE_LINK) link_change(r, dir);
         else if (p == PAGE_STEMS) stem_row_change(r, dir);
         else if (p == PAGE_DVS) dvs_change(r, dir);
@@ -317,7 +325,7 @@ void settings_load(const char *data_dir) {
     if (e && *e) g_set.fps = atoi(e) >= 45 ? 60 : 30;
     FILE *f = fopen(g_path, "r");
     if (f) {
-        char line[400];
+        char line[1200];
         while (fgets(line, sizeof line, f)) {
             char k[64]; int v;
             line[strcspn(line, "\r\n")] = 0;
@@ -325,6 +333,8 @@ void settings_load(const char *data_dir) {
             if (!strncmp(line,"deck_b_dev = ",13)) { snprintf(g_set.deck_dev[1],256,"%s",line+13); continue; }
             if (!strncmp(line,"quad_dev = ",11)) { snprintf(g_set.quad_dev,256,"%s",line+11); continue; }
             if (!strncmp(line, "out_dev = ", 10)) { snprintf(g_set.out_dev, sizeof g_set.out_dev, "%s", line + 10); continue; }
+            if (!strncmp(line, "rec_dir = ", 10)) { snprintf(g_set.rec_dir, sizeof g_set.rec_dir, "%s", line + 10); continue; }
+            if (!strncmp(line, "rec_base = ", 11)) { rec_clean_name(line + 11, g_set.rec_base, sizeof g_set.rec_base, "REC-"); continue; }
             if (!strncmp(line, "cue_dev = ", 10)) { snprintf(g_set.cue_dev, sizeof g_set.cue_dev, "%s", line + 10); continue; }
             if (sscanf(line, " %63[a-z0-9_] = %d", k, &v) != 2) continue;
             if (!strcmp(k, "skin")) ui_legacy_skin(v, &g_set.skin, &g_set.palette);       /* 1.1: one list of 9 */
@@ -359,6 +369,12 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "cue_mix")) g_set.cue_mix = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "cue_level")) g_set.cue_level = v < 0 ? 0 : v > 100 ? 100 : v;
             else if (!strcmp(k, "hp_auto_master")) g_set.hp_auto = v != 0;
+            else if (!strcmp(k, "rec_on")) g_set.rec_on = v != 0;
+            else if (!strcmp(k, "rec_start")) g_set.rec_start = v != 0;
+            else if (!strcmp(k, "rec_format")) g_set.rec_fmt = clampi(v, 0, NRECFMT - 1);
+            else if (!strcmp(k, "rec_rate")) g_set.rec_rate = v == 48000 ? 48000 : 44100;
+            else if (!strcmp(k, "rec_date_name")) g_set.rec_date = v != 0;
+            else if (!strcmp(k, "rec_limit_h")) g_set.rec_limit = clampi(v, 0, 4);
             else if (!strcmp(k, "hp_sync_ms")) g_set.hp_sync = v < -150 ? -150 : v > 150 ? 150 : v;
             else if (!strcmp(k, "cue_buffer_ms")) g_set.cue_margin = v < 0 ? 0 : v > 50 ? 50 : v;
             else if (!strcmp(k, "client_cue_output")) g_set.client_cue_output = !!v;
@@ -433,6 +449,9 @@ void settings_save(void) {
     fprintf(f, "browser_sort = %d\nkey_shown_detected = %d\n", g_set.sort, g_set.key_src);
     fprintf(f, "browser_columns = %d\nlist_sort = %d\nprepare_remove_played = %d\n", g_set.bcols, g_set.list_sort, g_set.prep_autoremove);
     fprintf(f, "out_mode = %d\nmaster_mono = %d\ncue_mix = %d\ncue_level = %d\nhp_auto_master = %d\nclient_cue_output = %d\n", g_set.out_mode, g_set.master_mono, g_set.cue_mix, g_set.cue_level, g_set.hp_auto, g_set.client_cue_output);
+    fprintf(f, "# Recording: rec_start 0 with the audio, 1 double click; rec_format 0 WAV, 1 FLAC, 2 MP3 160, 3 MP3 320; rec_dir empty = RECORDINGS in the music folder\n"
+               "rec_on = %d\nrec_start = %d\nrec_format = %d\nrec_rate = %d\nrec_date_name = %d\nrec_limit_h = %d\nrec_dir = %s\nrec_base = %s\n",
+            g_set.rec_on, g_set.rec_start, g_set.rec_fmt, g_set.rec_rate, g_set.rec_date, g_set.rec_limit, g_set.rec_dir, g_set.rec_base);
     fprintf(f, "# TWO DEVICES: hp_sync_ms > 0 delays the master, < 0 the headphones; cue_buffer_ms = spare headphone buffer\nhp_sync_ms = %d\ncue_buffer_ms = %d\n", g_set.hp_sync, g_set.cue_margin);
     fprintf(f, "autogain = %d\nautogain_target = %d\nautogain_measure = %d\nautogain_max_boost = %d\n"
                "autogain_max_cut = %d\nautogain_wait_for_stop = %d\nmanual_gain_mode = %d\n",

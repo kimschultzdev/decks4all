@@ -133,6 +133,7 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_SYNC_MASTER] = {"SYNC_MASTER","Switch beat master",-1,0},
     [ACT_RELOOP] = {"RELOOP","Reloop / exit",0,0},
     [ACT_MIXER] = {"MIXER","Show mixer", -1,0},
+    [ACT_RECORD] = {"RECORD","Record start / stop (double click)", -1,0},
     [ACT_MIX_MODE] = {"MIX_MODE","Mixer mode: sticks set EQ / VOL", -1,0},
     [ACT_BANK] = {"BANK","Hot cue bank",0,0},
     [ACT_HOT1] = {"HOT1","Hot cue A / E",0,0},
@@ -260,6 +261,7 @@ static void start_layer_defaults(void) {
 void mapping_defaults(void) {
     memset(g_pad_map, 0, sizeof g_pad_map);
     int *p = g_pad_map[0], *s = g_pad_map[1];
+    p[B_SELECT] = ACT_RECORD;                          /* tapped alone, twice; held it stays the layer key */
     p[B_LEFT] = ACT_XF_LEFT; p[B_RIGHT] = ACT_XF_RIGHT; p[B_UP] = ACT_ZOOM_IN; p[B_DOWN] = ACT_ZOOM_OUT;
     s[B_LEFT] = ACT_XF_A; s[B_RIGHT] = ACT_XF_B; s[B_DOWN] = ACT_XF_CENTRE; s[B_UP] = ACT_QUANTIZE;
     if (map_single) {
@@ -407,6 +409,7 @@ static void action_down(int a) {
         if (layout_single_deck()) { g_ui.hot_open = 0; g_ui.mixer_open ^= 1; }
         else g_set.hide_mixer ^= 1;
         break;
+    case ACT_RECORD: rec_button(); break;
     case ACT_MIX_MODE:                                 /* single deck: its MIXER panel does this */
         if (layout_single_deck()) { g_ui.hot_open = 0; g_ui.mixer_open ^= 1; break; }
         g_ui.mixmode ^= 1;
@@ -581,7 +584,7 @@ int mapping_assign_pad(int act, int layer, int btn, char *msg, size_t n) {
     msg[0] = 0;
     if (act <= 0 || act >= NACT) return 0;
     if (action_continuous(act)) { snprintf(msg, n, "This one is for a MIDI fader or knob"); return 0; }
-    if (btn == B_SELECT) { snprintf(msg, n, "SELECT is the layer key -- pick another button"); return 0; }
+    if (btn == B_SELECT && (act != ACT_RECORD || layer != LAYER_PLAIN)) { snprintf(msg, n, "SELECT is the layer key -- pick another button"); return 0; }
     if (layer == LAYER_SELECT && btn == B_START) { snprintf(msg, n, "SELECT + START always quits"); return 0; }
     if (layer == LAYER_START && btn == B_START) { snprintf(msg, n, "START is the START layer key -- pick another button"); return 0; }
     if (layer == LAYER_FN && act == ACT_BROWSER) { snprintf(msg, n, "BROWSE stays off the FN layer -- pick another button"); return 0; }
@@ -611,6 +614,7 @@ void midi_bind_text(const MidiBind *m, char *b, size_t n) {
 }
 
 /* ---- save / load ------------------------------------------------------------- */
+const char *mapping_action_key(int act) { return act > 0 && act < NACT ? ACT[act].key : ""; }
 static int act_by_key(const char *k) {
     for (int a = 1; a < NACT; a++) if (!strcmp(ACT[a].key, k)) return a;
     return 0;
@@ -635,7 +639,7 @@ void mapping_save(void) {
      * not know would land on the plain layer in an older version. */
     for (int b = 0; b < B_COUNT; b++)
         if (g_pad_map[LAYER_FN][b]) fprintf(f, "fn %s %s\n", BNAME[b], ACT[g_pad_map[LAYER_FN][b]].key);
-    fprintf(f, "start_layer_saved 1\n");
+    fprintf(f, "start_layer_saved 1\nrecord_button_saved 1\n");
     if (!map_single) fprintf(f, "fn_layer_saved 1\n");
     if (map_single) fprintf(f,"performance_layer_saved 1\nsingle_controls 2\n");
     for (int a = 1; a < NACT; a++) {
@@ -654,11 +658,12 @@ void mapping_load(const char *data_dir) {
     int defaults[B_COUNT];
     memcpy(defaults,g_pad_map[LAYER_START],sizeof defaults);
     memset(g_pad_map,0,sizeof g_pad_map);
-    char line[256]; int start_saved = 0, perf_saved = 0, updated = 0, fn_saved = 0;
+    char line[256]; int start_saved = 0, rec_saved = 0, perf_saved = 0, updated = 0, fn_saved = 0;
     while (fgets(line, sizeof line, f)) {
         char w1[16], w2[16], w3[16], w4[32]; int ch, num;
         if (!strncmp(line,"single_controls 2",17)) { updated=1; continue; }
         if (!strncmp(line,"performance_layer_saved",23)) { perf_saved=1; continue; }
+        if (!strncmp(line, "record_button_saved", 19)) { rec_saved = 1; continue; }
         if (!strncmp(line, "start_layer_saved", 17)) { start_saved = 1; continue; }
         if (!strncmp(line, "fn_layer_saved", 14)) { fn_saved = 1; continue; }
         if (sscanf(line, "fn %15s %31s", w3, w4) == 2) {
@@ -666,7 +671,7 @@ void mapping_load(const char *data_dir) {
             if (b >= 0 && b != B_SELECT && a && a != ACT_BROWSER && !action_continuous(a)) g_pad_map[LAYER_FN][b] = a;
         } else if (sscanf(line, "pad %15s %15s %31s", w2, w3, w4) == 3) {
             int b = btn_by_name(w3), a = act_by_key(w4), l = !strcmp(w2, "select") ? LAYER_SELECT : !strcmp(w2, "start") ? LAYER_START : LAYER_PLAIN;
-            if (b >= 0 && b != B_SELECT && a && !action_continuous(a) && !(l != LAYER_PLAIN && b == B_START)) g_pad_map[l][b] = a;
+            if (b >= 0 && (b != B_SELECT || (a == ACT_RECORD && l == LAYER_PLAIN)) && a && !action_continuous(a) && !(l != LAYER_PLAIN && b == B_START)) g_pad_map[l][b] = a;
         } else if (sscanf(line, "midi %15s %d %d %31s", w1, &ch, &num, w4) == 4) {
             int a = act_by_key(w4);
             if (a && ch >= 1 && ch <= 16 && num >= 0 && num <= 127) {
@@ -716,6 +721,7 @@ void mapping_load(const char *data_dir) {
             else if (a && pad_count(a) > 1) g_pad_map[LAYER_START][b] = 0;
         }
     }
+    if (!rec_saved && !pad_count(ACT_RECORD)) g_pad_map[LAYER_PLAIN][B_SELECT] = ACT_RECORD;   /* a mapping from before the recorder */
     if (!pad_count(ACT_BROWSER)) {                    /* never lock the user out */
         int b = g_pad_map[0][B_START] ? -1 : B_START;
         if (b < 0) for (int i = 0; i < B_COUNT && b < 0; i++) if (i != B_SELECT && !g_pad_map[0][i]) b = i;

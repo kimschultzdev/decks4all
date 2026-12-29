@@ -682,6 +682,34 @@ A deck in the headphones shows **HP CUE**. The bottom of the page shows the
 device that is actually in use and what the headphones are hearing right now
 (and `log.txt` has it too).
 
+## Recording the set (Settings > AUDIO OUTPUTS)
+
+Records what the audience hears, after the master limiter, to a file. The
+headphone cue is never in it. **Master output recording** is OFF at first:
+switch it ON before the record button does anything (until then a double click
+only says that recording is off).
+
+| Row | Choices |
+|---|---|
+| Master output recording | OFF / ON |
+| Start / stop recording | DOUBLE CLICK BUTTON (the record button), or SYNC TO AUDIO OUTPUT: starts with the first sound and ends after 60 s of silence |
+| Recording format | WAV, FLAC, MP3 160 KBIT, MP3 320 KBIT |
+| Recording sampling rate | 44.1 / 48 KHZ |
+| Recording directory | A opens a folder list: USB sticks first, any folder, "+ NEW FOLDER" |
+| Base filename | `REC-` by default; A opens the keyboard (L1 small letters, R1 suggestions). The number or date follows with a `_`, unless the name ends in `-` or `_` |
+| Filename extension | 3 DIGIT NUMBER (`REC-001.wav`) or DATE / TIME (`REC-2026-12-24_22-15-00.wav`) |
+| Record limit | OFF, 1, 2, 3 or 4 hours |
+
+The record button is **SELECT, pressed twice quickly** on the deck screen or in
+BROWSE. Holding SELECT for its layer works as before. Another button can be
+chosen in Settings > Button & MIDI mapping ("Record start / stop"). While
+recording, a red dot and the time are shown.
+
+Changes to format, rate, directory and name count from the next file. If the
+directory is missing or a write fails, the recording goes on in RECORDINGS in
+the music folder. It does not start with less than 100 MB free.
+There is nothing to record in the SPLIT DECK modes, which have no master.
+
 ## Grid editor (from BROWSE, press L2)
 Fixes the beat grid of **one track** (the selected one) — the automatic
 analysis is good, but like on any DJ software some tracks come out with the

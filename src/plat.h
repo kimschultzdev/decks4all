@@ -12,10 +12,16 @@ void plat_start(void);                            /* before SDL_Init: network, t
 #endif
 int  plat_mkdir(const char *path);
 int  plat_replace_file(const char *tmp, const char *dst);   /* atomic save: tmp -> dst */
+long long plat_free_bytes(const char *path);       /* room on the disk that holds path; -1: unknown */
 void plat_data_dir(char *out, size_t n);          /* per-user settings folder (desktop) */
 void plat_music_dir(char *out, size_t n);         /* the user's Music folder (desktop) */
 void plat_lower_thread(int niceness);             /* background worker threads */
 int  plat_drives(char (*out)[8], int max);          /* Windows: "C:/", "D:/" ...; elsewhere 0 */
+
+/* mounted USB sticks and network folders, full paths: the folders in /media on
+ * a handheld (OD2_MEDIA: another one, for tests); 0 on desktops */
+int  plat_media(char (*out)[1024], int max);
+int  plat_network(const char *path);                /* on the mounted network share */
 
 /* MIDI input. open: 1 if a device was opened (its name in name).
  * read: bytes copied (0 = nothing new), -1 = device gone: close and reopen later. */

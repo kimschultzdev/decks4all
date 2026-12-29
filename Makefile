@@ -23,10 +23,12 @@ SRC = src/main.c src/engine.c src/track.c src/decoder.c src/analysis.c src/libra
       src/settings.c src/fx.c src/editor.c src/mapping.c src/fonts.c src/third.c src/plat.c src/key.c \
       src/stems.c src/cover.c src/link.c src/dvs.c src/rekordbox.c src/playlist.c third_party/yxml/yxml.c third_party/xwax/lut.c third_party/xwax/timecoder.c \
       src/m4a.c $(wildcard third_party/faad2/libfaad/*.c) \
+      src/recfile.c src/record.c src/recui.c $(wildcard third_party/lame/*.c) $(wildcard third_party/flac/src/*.c) \
       third_party/alac/alac_dec.c third_party/alac/ag_dec.c third_party/alac/dp_dec.c \
       third_party/alac/matrix_dec.c third_party/alac/ALACBitUtilities.c \
       src/cuering.c src/remote_copy.c src/fxparam.c
-HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h src/fxparam.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h)
+HDR = src/link_cache.inc third_party/stb_image.h src/od2.h src/plat.h src/m4a.h src/cuering.h src/fxparam.h third_party/minimp4.h $(wildcard third_party/faad2/libfaad/*.h) $(wildcard third_party/alac/*.h) third_party/yxml/yxml.h $(wildcard third_party/xwax/*.h) \
+      src/recfile.h src/record.h $(wildcard third_party/lame/*.h) third_party/flac/flac_config.h $(wildcard third_party/flac/include/*/*.h) $(wildcard third_party/flac/src/include/*/*.h) $(wildcard third_party/flac/src/deduplication/*.c)
 
 CFLAGS  ?= -O3
 CFLAGS  += -fno-math-errno -std=gnu11 -Wall -Wno-misleading-indentation -Wno-unused-function
@@ -208,7 +210,7 @@ android-tools:
 	sh platform/android/prepare.sh
 android:
 	sh platform/android/package.sh
-checks: host tempo-test fxparam-test fx-test
+checks: host tempo-test fxparam-test fx-test record-test
 	sh test/touch.sh
 	sh test/split_deck.sh
 	sh test/player_test.sh
@@ -226,6 +228,8 @@ checks: host tempo-test fxparam-test fx-test
 	sh test/cue_level.sh
 	sh test/stick_curve.sh
 	sh test/fx_page.sh
+	sh test/record.sh
+	sh test/record_settings.sh
 
 .PHONY: fxparam-test
 fxparam-test: build/fxparam_test
@@ -241,6 +245,21 @@ fx-test: build/fx_test
 build/fx_test: test/fx_test.c test/fx_reference.inc src/fx.c src/fxparam.c src/fxparam.h src/od2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -O2 -ffp-contract=off $$(sdl2-config --cflags) -Isrc -o $@ test/fx_test.c src/fx.c src/fxparam.c -lm
+
+# the recorder: file formats and names; ring, start / stop, limits, errors
+REC_LIB = src/recfile.c src/third.c $(wildcard third_party/lame/*.c) $(wildcard third_party/flac/src/*.c)
+.PHONY: record-test
+record-test: build/recfile_test build/record_test
+	rm -rf build/rec_test && mkdir -p build/rec_test/a build/rec_test/b
+	./build/recfile_test build/rec_test/a
+	./build/record_test build/rec_test/b
+	rm -rf build/rec_test
+build/recfile_test: test/recfile_test.c $(REC_LIB) src/recfile.h
+	mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -o $@ test/recfile_test.c $(REC_LIB) -lm
+build/record_test: test/record_test.c src/record.c src/record.h $(REC_LIB) src/recfile.h
+	mkdir -p build
+	$(CC) $(CFLAGS) $$(sdl2-config --cflags) -Wl,--wrap=fwrite,--wrap=fsync -o $@ test/record_test.c src/record.c $(REC_LIB) $$(sdl2-config --libs) -lm
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

@@ -24,6 +24,7 @@
 #define _GNU_SOURCE
 #include "od2.h"
 #include "plat.h"
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +41,7 @@
 #    include <CoreMIDI/CoreMIDI.h>
 #  endif
 #  include <unistd.h>
+#  include <sys/statvfs.h>
 #elif defined(__SWITCH__)
 #  include <fcntl.h>
 #  include <unistd.h>
@@ -49,6 +51,7 @@
 #  include <glob.h>
 #  include <unistd.h>
 #  include <sys/resource.h>
+#  include <sys/statvfs.h>
 #  include <sys/syscall.h>
 #endif
 
@@ -87,6 +90,25 @@ int plat_replace_file(const char *tmp, const char *dst) {
 #else
     if (rename(tmp, dst) == 0) return 0;
     unlink(tmp); return -1;
+#endif
+}
+
+/* path: a folder or a file in one. OD2_FREE_MB: tests */
+long long plat_free_bytes(const char *path) {
+    const char *t = getenv("OD2_FREE_MB");
+    if (t && *t) return atoll(t) << 20;
+#if defined(_WIN32)
+    char d[1100]; snprintf(d, sizeof d, "%s", path);
+    struct stat st;
+    if (stat(d, &st) != 0 || !(st.st_mode & S_IFDIR)) { char *a = strrchr(d, '/'), *b = strrchr(d, '\\'); if (b > a) a = b; if (a) a[1] = 0; }
+    ULARGE_INTEGER f;
+    return GetDiskFreeSpaceExA(d, &f, NULL, NULL) ? (long long)f.QuadPart : -1;
+#elif defined(__SWITCH__)
+    (void)path; return -1;
+#else
+    struct statvfs v;
+    if (statvfs(path, &v) != 0) return -1;
+    return (long long)v.f_bavail * (long long)(v.f_frsize ? v.f_frsize : v.f_bsize);
 #endif
 }
 
@@ -140,6 +162,54 @@ int plat_drives(char (*out)[8], int max) {
 #else
     (void)out; (void)max; return 0;
 #endif
+}
+
+static int by_text(const void *a, const void *b) { return strcmp(a, b); }
+int plat_media(char (*out)[1024], int max) {
+    const char *m = getenv("OD2_MEDIA");
+    int n = 0;
+#if defined(__linux__) && !defined(__SWITCH__)
+    if ((!m || !*m) && !plat_desktop()) {                 /* only what is mounted (or is on use): not a folder a failed attempt left */
+        FILE *f = fopen("/proc/self/mounts", "r");
+        char l[2400], at[1024];
+        while (f && fgets(l, sizeof l, f)) {
+            if (n >= max || sscanf(l, "%*s %1023s", at) != 1) continue;
+            char *w = at;                                 /* a space is \040 there */
+            for (char *r = at; *r; r++)
+                if (r[0] == '\\' && r[1] >= '0' && r[1] <= '3' && r[2] >= '0' && r[2] <= '7' && r[3] >= '0' && r[3] <= '7') { *w++ = (char)((r[1] - '0') << 6 | (r[2] - '0') << 3 | (r[3] - '0')); r += 3; }
+                else *w++ = *r;
+            *w = 0;
+            if (strncmp(at, "/media/", 7) || !at[7] || strchr(at + 7, '/')) continue;
+            int known = 0;                                /* a stick in use is there twice */
+            for (int i = 0; i < n; i++) known |= !strcmp(out[i], at);
+            if (!known) snprintf(out[n++], sizeof out[0], "%s", at);
+        }
+        if (f) fclose(f);
+        qsort(out, (size_t)n, sizeof out[0], by_text);
+        return n;
+    }
+#endif
+#if !defined(_WIN32) && !defined(__SWITCH__)
+    if (!m || !*m) m = plat_desktop() ? NULL : "/media";
+    DIR *d = m ? opendir(m) : NULL;                       /* the names only: looking inside would wake a stick */
+    if (!d) return 0;
+    struct dirent *e;
+    while (n < max && (e = readdir(d)))
+        if (e->d_name[0] != '.' && e->d_type == DT_DIR) snprintf(out[n++], sizeof out[0], "%s/%s", m, e->d_name);
+    closedir(d);
+    qsort(out, (size_t)n, sizeof out[0], by_text);
+#else
+    (void)m; (void)out; (void)max; (void)by_text;
+#endif
+    return n;
+}
+
+/* on the network share of the handheld (decks4all-samba): may stop answering */
+int plat_network(const char *path) {
+    const char *m = getenv("OD2_MEDIA");
+    if (!m || !*m) m = plat_desktop() ? NULL : "/media";
+    size_t l = m ? strlen(m) : 0;
+    return l && !strncmp(path, m, l) && !strncmp(path + l, "/samba", 6) && (!path[l + 6] || path[l + 6] == '/');
 }
 
 /* ---- threads -------------------------------------------------------------------- */

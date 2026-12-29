@@ -17,6 +17,12 @@
   drone, with a Repeat time of 25 to 500 ms. ECHO with Repeats above 55 % can ring out
   up to 25 s instead of the usual 6 s. A linked version without the effect
   ignores the choice.
+- **Set recording:** Settings > AUDIO OUTPUTS records the master to WAV,
+  FLAC, MP3 160 or 320 kbit/s at 44.1 or 48 kHz, started by a double click
+  (SELECT, can be changed) or with the audio. Directory chooser with new
+  folders, base name, number or date, limit of 1-4 hours (`src/record.c`,
+  `src/recfile.c`, `src/recui.c`). LAME and libFLAC are built from bundled
+  source on every platform.
 
 ## 1.6.3
 

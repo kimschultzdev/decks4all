@@ -31,6 +31,20 @@
   100 % volume (on ArkOS it came back near silent, and ArkOS sets it only
   outside games).
 
+## 1.6.3
+
+- **Exact seeking** for every decoder (`decoder_seek`), the base for playing
+  long tracks without decoding them whole; nothing calls it yet. FAAD2 seeds
+  its PNS noise per access unit (THIRD_PARTY.md).
+- **Cue level** (Settings > CUE & HEADPHONES) in 1 % steps instead of 5;
+  held LEFT/RIGHT keeps going after 500 ms, one step every 100 ms
+  (`test/cue_level.sh`).
+- **Nintendo Switch: the `.nro` starts.** Those of 1.6.0 to 1.6.2 crashed
+  before their first line of code, because of wrong compiler flags. It also
+  fills the screen without stretching, WiFi is switched on, settings are in
+  `/switch/decks4all` and music in `/Music` on the SD card.
+- Android is part of the release again.
+
 ## 1.6.2
 
 Fixes for library sharing with a one-deck client, and one for every grid editor.

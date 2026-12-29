@@ -230,6 +230,9 @@ NEAACDECAPI char NeAACDecInitDRM(NeAACDecHandle *hDecoder, unsigned long sampler
 
 NEAACDECAPI void NeAACDecPostSeekReset(NeAACDecHandle hDecoder, long frame);
 
+/* decks4all: seed the PNS noise of the next frame from its access unit index */
+NEAACDECAPI void NeAACDecSetPnsSeed(NeAACDecHandle hDecoder, unsigned long index);
+
 NEAACDECAPI void NeAACDecClose(NeAACDecHandle hDecoder);
 
 NEAACDECAPI void* NeAACDecDecode(NeAACDecHandle hDecoder,

@@ -779,6 +779,7 @@ void link_toggle_master(void) {
 }
 
 void link_tick(double now) {
+    client_lib_discplay_tick(now);
     /* MIDI Clock send: generate 24 ppqn from the master deck's BPM */
     if (g_set.midi_clock_out) midi_clock_send_tick(now);
     /* MIDI Clock receive: when no WiFi link is active, use MIDI Clock as

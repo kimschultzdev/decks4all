@@ -19,6 +19,7 @@ unsigned track_next_serial(void) { static unsigned serial; return ++serial; }
 int key_resolve(const char *tag,int detected) { return detected; }
 int fav_is(const char *path) { return 0; }
 int library_played(const char *path) { return 0; }
+int library_row_discplay(const char *path, int duration) { (void)path; (void)duration; return 0; }
 /* No physical MIDI clock in the loopback harness. */
 double midi_clock_bpm(void) { return 0; }
 int midi_clock_running(void) { return 0; }

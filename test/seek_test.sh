@@ -12,6 +12,7 @@ ffmpeg -loglevel error -f lavfi -i "anoisesrc=d=90:c=pink:r=44100:a=0.25" \
 ffmpeg -loglevel error -i "$src" -c:a libmp3lame -b:a 320k "$base/cbr.mp3"
 ffmpeg -loglevel error -i "$src" -c:a libmp3lame -q:a 2 "$base/vbr.mp3"
 ffmpeg -loglevel error -i "$src" -ac 1 -c:a libmp3lame -b:a 128k "$base/mono.mp3"
+ffmpeg -loglevel error -i "$src" -c:a libmp3lame -b:a 192k -write_xing 0 "$base/noxing.mp3"   # no Xing/Info header: length from the bitrate
 ffmpeg -loglevel error -i "$src" -c:a flac "$base/lossless.flac"
 ffmpeg -loglevel error -i "$src" -c:a pcm_s16le "$base/plain.wav"
 ffmpeg -loglevel error -i "$src" -c:a pcm_s16be "$base/plain.aiff"

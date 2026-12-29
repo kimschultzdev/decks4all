@@ -1221,6 +1221,14 @@ static float pill(float x, float y, const char *s, Col bg, Col fg) {
     return w + 5;
 }
 
+void ui_toast_for(Uint32 ms, const char *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(g_ui.toast, sizeof g_ui.toast, fmt, ap);
+    va_end(ap);
+    g_ui.toast_until = SDL_GetTicks() + ms;
+    if (g_eng.offline) od2_log("toast %s (%u ms)", g_ui.toast, (unsigned)ms);
+}
+
 void ui_toast(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     vsnprintf(g_ui.toast, sizeof g_ui.toast, fmt, ap);
@@ -2428,7 +2436,7 @@ static void brow_get(int remote, int i, BRow *r) {
     r->title = e->title[0] ? e->title : e->rel; r->artist = e->artist; r->album = e->album; r->genre = e->genre;
     r->rel = e->rel; r->path = e->path; r->kind = e->kind;
     if (e->kind == LIB_TRACK) {
-        r->analysed = e->state == 1; r->pending = e->state == 0 || e->state == 2; r->bpm = e->bpm; r->dur = e->duration;
+        r->analysed = e->state == 1; r->pending = library_pending(e); r->bpm = e->bpm; r->dur = e->duration;
         key_label(e->key, e->key_det, r->key, sizeof r->key);
         r->played = library_played(e->path); r->stems = e->stems; r->grid = e->user_grid; r->damaged = e->damaged > 0; r->lufs = e->lufs;
         for (int k = 0; k < 2; k++) if (g_eng.deck[k].track && !strcmp(g_eng.deck[k].track->path, e->path)) r->loaded |= 1 << k;
@@ -2707,7 +2715,7 @@ static void draw_browser(void) {
     }
     if (!remote) {
         int pending = 0;
-        for (int i = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && (g_lib.e[i].state == 0 || g_lib.e[i].state == 2)) pending++;
+        for (int i = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && library_pending(&g_lib.e[i])) pending++;
         char nd[40] = "";
         if (g_lib.ndirs) snprintf(nd, sizeof nd, "%d %s \xC2\xB7 ", g_lib.ndirs, library_view() == VIEW_PLS ? (g_lib.ndirs == 1 ? "list" : "lists") : g_lib.ndirs == 1 ? "folder" : "folders");
         if (pending && !atomic_load(&g_lib.done)) snprintf(b, sizeof b, "%s%d track%s \xC2\xB7 analysing %d", nd, g_lib.ntracks, g_lib.ntracks == 1 ? "" : "s", pending);

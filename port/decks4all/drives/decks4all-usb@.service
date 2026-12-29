@@ -1,0 +1,11 @@
+[Unit]
+Description=USB drive %i in /media, mounted while it is used (decks4all)
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/decks4all-usb add %i
+# always, also after a start that was cut short by pulling the stick out
+ExecStopPost=/usr/local/bin/decks4all-usb remove %i

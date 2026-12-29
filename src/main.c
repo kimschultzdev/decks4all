@@ -326,6 +326,12 @@ static void service_remote_library_request(void) {
     }
 }
 const char *od2_music_dir(void) { return g_music; }
+const char *od2_music_home(void) {
+    static char d[1024];
+    const char *e = getenv("OD2_MUSIC");
+    if (!d[0]) { if (e && *e) snprintf(d, sizeof d, "%s", e); else if (!g_desktop) snprintf(d, sizeof d, "/roms/music"); else plat_music_dir(d, sizeof d); }
+    return d;
+}
 void remote_grid_open(const char *path) {
     if (!serves_library() || !path) return;
     editor_open(path,g_cache);
@@ -1729,6 +1735,39 @@ static void continuous(float dt) {
     g_ui.start_held = g_held[B_START] && g_start_armed && !g_held[B_SELECT];
 }
 
+/* every two seconds: a USB stick or a network share came or went */
+static void browse_to(const char *dir, const char *select_path);
+static int places_shown(void) { return !strcmp(g_lib.root, od2_music_home()) || !strcmp(g_lib.root, "/media"); }
+static void places_tick(void) {
+    static Uint32 at, looked; static char was[8][1024]; static int nwas = -1, stale;
+    Uint32 now = SDL_GetTicks();
+    if (now - at < 500) return;
+    at = now;
+    if (g_bd.open || g_bd.move >= 0 || g_ed.open || remote_library_client()) return;      /* later: the list is in use */
+    if (stale && g_ui.browser && !g_ui.settings && !g_lib_filter[0]) {
+        stale = 0;
+        char keep[1024] = ""; if (g_ui.sel >= 0 && g_ui.sel < g_lib.n) snprintf(keep, sizeof keep, "%s", g_lib.e[g_ui.sel].path);
+        if (places_shown()) reopen_keep(keep[0] ? keep : NULL);
+    }
+    if (nwas >= 0 && now - looked < 2000) return;
+    looked = now;
+    static char is[8][1024]; int n = plat_media(is, 8), same = n == nwas;
+    for (int i = 0; same && i < n; i++) same = !strcmp(is[i], was[i]);
+    if (same) return;
+    int first = nwas < 0, gone = 0;
+    char r[1024]; snprintf(r, sizeof r, "%s", g_lib.root);
+    for (int i = 0; i < nwas; i++) {
+        size_t l = strlen(was[i]); int there = 0;
+        for (int k = 0; k < n; k++) there |= !strcmp(is[k], was[i]);
+        if (!there) { od2_log("media: %s is gone", was[i]); if (!strncmp(r, was[i], l) && (!r[l] || r[l] == '/')) gone = 1; }
+    }
+    memcpy(was, is, sizeof was); nwas = n;
+    if (first) return;
+    od2_log("media: %d mounted", n);
+    if (gone) { browse_to(od2_music_home(), NULL); ui_toast_for(3000, "THE USB STICK OR SHARE IS GONE"); }
+    else stale = 1;                                      /* the list is read again when it is looked at */
+}
+
 /* once analysis is known, park a freshly loaded deck on its auto cue */
 static void apply_pending_cues(void) {
     for (int k = 0; k < 2; k++) {
@@ -1760,7 +1799,7 @@ static void setup_paths(const char *arg_music) {
             FILE *f = fopen(p, "r");
             if (f) { if (fgets(d, sizeof d, f)) d[strcspn(d, "\r\n")] = 0; fclose(f); }
             struct stat st;
-            if (d[0] && stat(d, &st) == 0 && S_ISDIR(st.st_mode)) snprintf(g_music, sizeof g_music, "%s", d);
+            if (d[0] && (!plat_network(d) || plat_answers(d, 3000)) && stat(d, &st) == 0 && S_ISDIR(st.st_mode)) snprintf(g_music, sizeof g_music, "%s", d);
         }
     } else {
         const char *d = getenv("OD2_DATA");
@@ -1782,6 +1821,7 @@ static void setup_paths(const char *arg_music) {
 /* the browser moves to another folder (remembered for next time) */
 static void browse_to(const char *dir, const char *select_path) {
     char d[1024]; snprintf(d, sizeof d, "%s", dir);         /* dir may point into g_lib */
+    if (plat_network(d) && !plat_answers(d, 3000)) { ui_toast_for(3000, "THE NETWORK SHARE DOES NOT ANSWER"); return; }
     g_bd.move = -1;
     library_reopen(d);
     if (!is_virtual(d)) {                               /* a real folder: remembered for next time */
@@ -1989,6 +2029,9 @@ static void run_cmd(const char *c) {
     else if (IS("bcols")) open_cols();
     else if (IS("bkeys")) open_keyboard(KP_NEWPL, eq ? eq + 1 : NULL);
     else if (IS("bmove")) start_move();
+    else if (IS("cd")) browse_to(eq ? eq + 1 : "", NULL);
+    else if (IS("libstate")) { int p = 0; for (int i = 0; i < g_lib.n; i++) p += g_lib.e[i].kind == LIB_TRACK && library_pending(&g_lib.e[i]); od2_log("libstate: pending %d", p); }
+    else if (IS("rows")) for (int i = 0; i < g_lib.n; i++) od2_log("row %d: %s %s", i, g_lib.e[i].kind == LIB_TRACK ? "track" : g_lib.e[i].kind == LIB_DIR ? "dir" : "up", g_lib.e[i].rel);
     else if (IS("dsel")) g_bd.sel = (int)v;
     else if (IS("played")) { for (int i = 0, c = 0; i < g_lib.n; i++) if (g_lib.e[i].kind == LIB_TRACK && c++ == (int)v) library_mark_played(g_lib.e[i].path); }
     else if (IS("setsel")) g_ui.set_sel = (int)v;
@@ -2227,6 +2270,7 @@ static int run_test(void) {
         }
         if (!remote_library_client()) editor_poll();
         mapping_midi_poll();
+        places_tick();
         static int was_playing[2];
         engine_render(buf, 512);
         for (int k = 0; k < 2; k++) {              /* phase at the moment a deck starts */
@@ -2480,6 +2524,7 @@ int main(int argc, char **argv) {
     double work_acc = 0; int work_n = 0;
     double next_mem = last + 15;
     while (!g_quit) {
+        places_tick();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             switch (e.type) {

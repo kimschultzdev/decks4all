@@ -1,0 +1,81 @@
+#!/bin/bash
+# decks4all -- Copyright (C) 2026 Kim Schultz (@kimschultz.jpg, kimschultz.com.br)
+# SPDX-License-Identifier: GPL-3.0-or-later -- see LICENSE
+#
+# A Samba (Windows) share as the local folder /media/samba, always read-only.
+# The R36's kernel cannot mount one itself (no CIFS), so rclone does it.
+#   decks4all-samba run             mount it and stay (decks4all-samba.service)
+#   decks4all-samba get <key>       a setting; "pass" only says "set" or nothing
+#   decks4all-samba set <key>       ... from standard input, so that a password
+#                                   never shows up in the process list
+#   decks4all-samba shares          what the server offers
+#   decks4all-samba dirs [folder]   folders in the share
+# Keys: server share folder user pass. No user: guest. Needs root: the
+# settings can hold a password, so only root can read them.
+
+CONF=${CONF:-/etc/decks4all/samba.conf}
+AT=${AT:-/media/samba}
+RCLONE=${RCLONE:-rclone}
+KEYS=" server share folder user pass "
+
+value() { [[ -f $CONF ]] && sed -n "s/^$1=//p" "$CONF" | head -n 1; }
+known() { [[ -n $1 && $KEYS == *" $1 "* ]] || { echo "decks4all-samba: unknown setting '$1'" >&2; exit 2; }; }
+
+access() {                                  # everything through the environment: no command line shows it
+  local p
+  SERVER=$(value server)
+  [[ -n $SERVER ]] || { echo "No server is set." >&2; exit 3; }
+  export RCLONE_CONFIG=/dev/null RCLONE_SMB_HOST=$SERVER RCLONE_SMB_USER RCLONE_SMB_PASS
+  if [[ $SERVER =~ ^([^:]+):([0-9]+)$ ]]; then export RCLONE_SMB_HOST=${BASH_REMATCH[1]} RCLONE_SMB_PORT=${BASH_REMATCH[2]}; fi
+  RCLONE_SMB_USER=$(value user); RCLONE_SMB_USER=${RCLONE_SMB_USER:-guest}
+  p=$(value pass)
+  if [[ -n $p ]]; then RCLONE_SMB_PASS=$(printf '%s\n' "$p" | $RCLONE obscure -) || exit 1; else unset RCLONE_SMB_PASS; fi
+}
+# short waits: a server that is off should not hold the menu
+QUICK="--contimeout 8s --timeout 10s --low-level-retries 1 --retries 1"
+
+case $1 in
+  get)
+    known "$2"
+    if [[ $2 == pass ]]; then [[ -n $(value pass) ]] && echo set; else value "$2"; fi
+    exit 0
+    ;;
+  set)
+    known "$2"
+    IFS= read -r v || true
+    v=${v//$'\r'/}
+    case $2 in
+      server) v=${v//[[:space:]]/}; v=${v#smb://}; v=${v#\\\\}; v=${v#//}; v=${v%%[/\\]*} ;;
+      share | folder) v=${v//\\//}; v=${v#/}; v=${v%/} ;;
+    esac
+    umask 077
+    mkdir -p "$(dirname "$CONF")" || exit 1
+    new=$(mktemp "$CONF.XXXXXX") || exit 1
+    { [[ -f $CONF ]] && grep -v "^$2=" "$CONF"; printf '%s=%s\n' "$2" "$v"; } > "$new"
+    chmod 600 "$new" && mv "$new" "$CONF"
+    ;;
+  shares)
+    access
+    # shellcheck disable=SC2086
+    timeout 25 $RCLONE lsf --dirs-only $QUICK :smb: | sed 's|/$||' | grep -v '\$$'
+    exit "${PIPESTATUS[0]}"
+    ;;
+  dirs)
+    access
+    # shellcheck disable=SC2086
+    timeout 25 $RCLONE lsf --dirs-only $QUICK ":smb:$(value share)/$2" | sed 's|/$||' | grep -v '^\.'
+    exit "${PIPESTATUS[0]}"
+    ;;
+  run)
+    access
+    share=$(value share); folder=$(value folder)
+    [[ -n $share ]] || { echo "No share is set." >&2; exit 3; }
+    mkdir -p "$AT" || exit 1
+    # Nothing is kept on the SD card (no cache). A track is read ahead a little;
+    # folders are remembered for five minutes.
+    exec $RCLONE mount ":smb:$share${folder:+/$folder}" "$AT" --read-only --allow-other \
+      --vfs-cache-mode off --buffer-size 2M --vfs-read-chunk-size 4M --dir-cache-time 5m --attr-timeout 10s \
+      --contimeout 8s --timeout 10s --low-level-retries 3 --log-level NOTICE
+    ;;
+  *) sed -n '5,16s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

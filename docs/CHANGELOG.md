@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **USB sticks and a Samba share** (R36 Ultra and other ArkOS-style Debian
+  systems): Ports > decks4all Drives Setup. Sticks are mounted while they are
+  used and can be pulled out when idle; Options > Mount remote Samba share mounts a share
+  read-only at `/media/samba`. The music folder lists both first.
+
 ## 1.6.3
 
 - **Exact seeking** for every decoder (`decoder_seek`), the base for playing

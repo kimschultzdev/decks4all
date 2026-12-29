@@ -1,0 +1,22 @@
+[Unit]
+Description=Samba share in /media/samba, read-only (decks4all)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/decks4all-samba run
+# whatever is still open there: let go of it, then remove the empty folder
+ExecStopPost=-/bin/sh -c 'grep -q " /media/samba " /proc/self/mounts && umount -l /media/samba; rmdir /media/samba 2>/dev/null; true'
+TimeoutStartSec=40
+TimeoutStopSec=8
+# 3: not set up yet. Otherwise the server or the Wi-Fi is away: keep trying
+Restart=on-failure
+RestartPreventExitStatus=3
+RestartSec=20
+SuccessExitStatus=143
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

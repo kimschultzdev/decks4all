@@ -118,8 +118,9 @@ port: build/decks4all.aarch64
 	cp -r port/. build/port/
 	cp LICENSE THIRD_PARTY.md assets/decks4all-splash.png build/port/decks4all/
 	cp build/decks4all.aarch64 build/port/decks4all/
-	chmod 755 "build/port/decks4all.sh" build/port/decks4all/decks4all.aarch64
-	cd build/port && rm -f ../../dist/$(NAME)-PortMaster.zip && zip -qrX ../../dist/$(NAME)-PortMaster.zip "decks4all.sh" decks4all
+	chmod 755 "build/port/decks4all.sh" "build/port/decks4all Drives Setup.sh" build/port/decks4all/decks4all.aarch64 \
+	  build/port/decks4all/drives/*.sh build/port/decks4all/drives/decks4all-usb build/port/decks4all/drives/decks4all-samba
+	cd build/port && rm -f ../../dist/$(NAME)-PortMaster.zip && zip -qrX ../../dist/$(NAME)-PortMaster.zip "decks4all.sh" "decks4all Drives Setup.sh" decks4all
 	@echo "dist/$(NAME)-PortMaster.zip -- unzip into roms/ports/ (or install with PortMaster)"
 
 # ---- Linux desktop x86_64 ----------------------------------------------------------
@@ -224,6 +225,8 @@ checks: host tempo-test
 	sh test/cache_long.sh
 	sh test/seek_test.sh
 	sh test/cue_level.sh
+	sh test/media_rows.sh
+	bash test/usb_folder.sh
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

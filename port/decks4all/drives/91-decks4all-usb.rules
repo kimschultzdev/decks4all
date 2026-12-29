@@ -1,0 +1,2 @@
+# decks4all: USB drives appear in /media by themselves (USB only, never the SD cards)
+ACTION!="remove", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", TAG+="systemd", ENV{SYSTEMD_WANTS}+="decks4all-usb@%k.service"

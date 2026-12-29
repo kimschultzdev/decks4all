@@ -24,6 +24,7 @@
 #define _GNU_SOURCE
 #include "od2.h"
 #include "plat.h"
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -140,6 +141,72 @@ int plat_drives(char (*out)[8], int max) {
 #else
     (void)out; (void)max; return 0;
 #endif
+}
+
+static int by_text(const void *a, const void *b) { return strcmp(a, b); }
+int plat_media(char (*out)[1024], int max) {
+    const char *m = getenv("OD2_MEDIA");
+    int n = 0;
+#if defined(__linux__) && !defined(__SWITCH__)
+    if ((!m || !*m) && !plat_desktop()) {                 /* only what is mounted (or is on use): not a folder a failed attempt left */
+        FILE *f = fopen("/proc/self/mounts", "r");
+        char l[2400], at[1024];
+        while (f && fgets(l, sizeof l, f)) {
+            if (n >= max || sscanf(l, "%*s %1023s", at) != 1) continue;
+            char *w = at;                                 /* a space is \040 there */
+            for (char *r = at; *r; r++)
+                if (r[0] == '\\' && r[1] >= '0' && r[1] <= '3' && r[2] >= '0' && r[2] <= '7' && r[3] >= '0' && r[3] <= '7') { *w++ = (char)((r[1] - '0') << 6 | (r[2] - '0') << 3 | (r[3] - '0')); r += 3; }
+                else *w++ = *r;
+            *w = 0;
+            if (strncmp(at, "/media/", 7) || !at[7] || strchr(at + 7, '/')) continue;
+            int known = 0;                                /* a stick in use is there twice */
+            for (int i = 0; i < n; i++) known |= !strcmp(out[i], at);
+            if (!known) snprintf(out[n++], sizeof out[0], "%s", at);
+        }
+        if (f) fclose(f);
+        qsort(out, (size_t)n, sizeof out[0], by_text);
+        return n;
+    }
+#endif
+#if !defined(_WIN32) && !defined(__SWITCH__)
+    if (!m || !*m) m = plat_desktop() ? NULL : "/media";
+    DIR *d = m ? opendir(m) : NULL;                       /* the names only: looking inside would wake a stick */
+    if (!d) return 0;
+    struct dirent *e;
+    while (n < max && (e = readdir(d)))
+        if (e->d_name[0] != '.' && e->d_type == DT_DIR) snprintf(out[n++], sizeof out[0], "%s/%s", m, e->d_name);
+    closedir(d);
+    qsort(out, (size_t)n, sizeof out[0], by_text);
+#else
+    (void)m; (void)out; (void)max; (void)by_text;
+#endif
+    return n;
+}
+
+/* on the network share of the handheld (decks4all-samba): may stop answering */
+int plat_network(const char *path) {
+    const char *m = getenv("OD2_MEDIA");
+    if (!m || !*m) m = plat_desktop() ? NULL : "/media";
+    size_t l = m ? strlen(m) : 0;
+    return l && !strncmp(path, m, l) && !strncmp(path + l, "/samba", 6) && (!path[l + 6] || path[l + 6] == '/');
+}
+
+/* does a folder answer within ms? Asked by a thread of its own, which may stay
+ * stuck; while it is, everything else there counts as not answering. */
+static atomic_int g_probe;                                /* 0 none, 1 asking, 2 answered */
+static char g_probe_path[1024];
+static int probe(void *u) { (void)u; DIR *d = opendir(g_probe_path); if (d) { (void)readdir(d); closedir(d); } atomic_store(&g_probe, 2); return 0; }
+int plat_answers(const char *path, int ms) {
+    if (getenv("OD2_TEST") && getenv("OD2_TEST_DEAD_SHARE")) return 0;
+    if (atomic_load(&g_probe) == 1) return 0;
+    snprintf(g_probe_path, sizeof g_probe_path, "%s", path);
+    atomic_store(&g_probe, 1);
+    SDL_Thread *t = SDL_CreateThread(probe, "probe", NULL);
+    if (!t) { atomic_store(&g_probe, 0); return 1; }
+    SDL_DetachThread(t);
+    for (Uint32 t0 = SDL_GetTicks(); atomic_load(&g_probe) == 1; SDL_Delay(5)) if (SDL_GetTicks() - t0 > (Uint32)ms) return 0;
+    atomic_store(&g_probe, 0);
+    return 1;
 }
 
 /* ---- threads -------------------------------------------------------------------- */

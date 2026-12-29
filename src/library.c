@@ -25,7 +25,7 @@ static LibEntry *add(const char *path, const char *rel, int kind) {
     memset(e, 0, sizeof *e);
     snprintf(e->path, sizeof e->path, "%s", path);
     snprintf(e->rel, sizeof e->rel, "%s", rel);
-    e->kind = kind;
+    e->kind = kind; e->net = plat_network(path);
     if (kind == LIB_TRACK) g_lib.ntracks++; else if (kind == LIB_DIR) g_lib.ndirs++;
     return e;
 }
@@ -78,6 +78,14 @@ static void scan(const char *dir) {
         int nd = plat_drives(dl, 26);
         for (int i = 0; i < nd; i++) { LibEntry *e = add(dl[i], dl[i], LIB_DIR); snprintf(e->title, sizeof e->title, "%s", dl[i]); snprintf(e->artist, sizeof e->artist, "drive"); }
         return;
+    }
+    if (!strcmp(dir, od2_music_home())) {               /* the music folder: USB sticks and network shares first */
+        static char m[8][1024]; int n = plat_media(m, 8);
+        for (int i = 0; i < n; i++) {
+            const char *nm = strrchr(m[i], '/') + 1;
+            LibEntry *e = add(m[i], nm, LIB_DIR); e->place = 1;
+            snprintf(e->title, sizeof e->title, "%s", nm); snprintf(e->artist, sizeof e->artist, "USB / NETWORK");
+        }
     }
     { size_t l = strlen(dir); if (l > 4 && !strcasecmp(dir + l - 4, ".xml")) xml_remember(dir); }
     if (rekordbox_open(dir,add)) return;
@@ -133,8 +141,12 @@ static int cmp_entry(const void *a, const void *b) {    /* parent, folders, trac
     const LibEntry *x = a, *y = b;
     int kx = x->kind == LIB_UP ? 0 : x->kind == LIB_DIR ? 1 : 2, ky = y->kind == LIB_UP ? 0 : y->kind == LIB_DIR ? 1 : 2;
     if (kx != ky) return kx - ky;
+    if (x->place != y->place) return y->place - x->place;
     return strcasecmp(x->rel, y->rel);
 }
+
+/* the background analysis will get to it: tracks on the network share are only analysed when loaded */
+int library_pending(const LibEntry *e) { return e->state == 2 || (e->state == 0 && !e->net); }
 
 void library_note(const char *path, const AnalysisResult *r) {
     if (!g_lib.mu) return;
@@ -192,7 +204,9 @@ static void check_only(const char *path) {
 
 /* Background analysis. The browser may re-sort g_lib.e at any time (under
  * the mutex), so the worker never keeps an index: each round it picks the
- * first pending track under the mutex, copies its path and marks it busy. */
+ * first pending track under the mutex, copies its path and marks it busy.
+ * Tracks on the network share are left out: every change of folder waits for
+ * this thread, which a share that stopped answering would hold up. */
 static int worker(void *p) {
     (void)p;
     plat_lower_thread(15);
@@ -200,13 +214,13 @@ static int worker(void *p) {
         char path[1024], rel[512]; int found = 0;
         SDL_LockMutex(g_lib.mu);
         for (int i = 0; i < g_lib.n; i++)
-            if (g_lib.e[i].kind == LIB_TRACK && g_lib.e[i].state == 0) {
+            if (g_lib.e[i].kind == LIB_TRACK && !g_lib.e[i].net && g_lib.e[i].state == 0) {
                 snprintf(path, sizeof path, "%s", g_lib.e[i].path); snprintf(rel, sizeof rel, "%s", g_lib.e[i].rel);
                 g_lib.e[i].state = 2; found = 1; break;               /* 2: being analysed (drawn as pending) */
             }
         if (!found)                                                     /* then: decode-check tracks analysed before */
             for (int i = 0; i < g_lib.n; i++)
-                if (g_lib.e[i].kind == LIB_TRACK && g_lib.e[i].damaged == -1 && g_lib.e[i].state != 0 && g_lib.e[i].state != 2) {
+                if (g_lib.e[i].kind == LIB_TRACK && !g_lib.e[i].net && g_lib.e[i].damaged == -1 && g_lib.e[i].state != 0 && g_lib.e[i].state != 2) {
                     snprintf(path, sizeof path, "%s", g_lib.e[i].path); snprintf(rel, sizeof rel, "%s", g_lib.e[i].rel);
                     g_lib.e[i].damaged = -2; found = 2; break;
                 }
@@ -255,6 +269,7 @@ static int cmp_sorted(const void *a, const void *b) {
     const LibEntry *x = a, *y = b;
     int kx = x->kind == LIB_UP ? 0 : x->kind == LIB_DIR ? 1 : 2, ky = y->kind == LIB_UP ? 0 : y->kind == LIB_DIR ? 1 : 2;
     if (kx != ky) return kx - ky;
+    if (x->place != y->place) return y->place - x->place;
     if (kx == 2) {
         int c = 0;
         int ax = x->state == 1, ay = y->state == 1;                   /* not analysed yet: at the end */

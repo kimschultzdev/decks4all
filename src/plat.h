@@ -7,6 +7,9 @@
 #include <stdint.h>
 
 int  plat_desktop(void);                          /* 1 = desktop app, 0 = PortMaster handheld */
+#ifdef __SWITCH__
+void plat_start(void);                            /* before SDL_Init: network, thread size */
+#endif
 int  plat_mkdir(const char *path);
 int  plat_replace_file(const char *tmp, const char *dst);   /* atomic save: tmp -> dst */
 void plat_data_dir(char *out, size_t n);          /* per-user settings folder (desktop) */

@@ -405,6 +405,11 @@ typedef struct
     /* RNG states */
     uint32_t __r1;
     uint32_t __r2;
+    /* decks4all: PNS noise seeded from the access unit's index (see
+     * NeAACDecSetPnsSeed), so a decoder started mid-stream after a seek
+     * makes the same noise as one that decoded from the start */
+    uint8_t  pns_seed_set;
+    uint32_t pns_seed;
 
 #ifdef SBR_DEC
     int8_t sbr_present_flag;

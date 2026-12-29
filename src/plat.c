@@ -43,6 +43,7 @@
 #elif defined(__SWITCH__)
 #  include <fcntl.h>
 #  include <unistd.h>
+#  include <switch.h>
 #else
 #  include <fcntl.h>
 #  include <glob.h>
@@ -52,6 +53,15 @@
 #endif
 
 /* ---- mode ----------------------------------------------------------------------- */
+#if defined(__SWITCH__)
+void plat_start(void) {
+    /* libnx gives a thread 128 KB; decoding and analysis use most of that */
+    SDL_SetHint(SDL_HINT_THREAD_STACK_SIZE, "1048576");
+    if (socketInitializeDefault() == 0) atexit(socketExit);
+    else od2_log("network: not available");
+}
+#endif
+
 int plat_desktop(void) {
     /* The PortMaster launcher always exports OD2_DATA (and the pad layout);
      * started any other way we behave like a desktop app. OD2_DESKTOP=0/1 forces it. */
@@ -81,6 +91,10 @@ int plat_replace_file(const char *tmp, const char *dst) {
 }
 
 void plat_data_dir(char *out, size_t n) {
+#if defined(__SWITCH__)
+    /* SDL would give the folder the .nro is in, often the one with all the others */
+    mkdir("sdmc:/switch", 0755); snprintf(out, n, "sdmc:/switch/decks4all"); return;
+#endif
     /* desktop: the per-user app folder
      *   Windows  %APPDATA%\decks4all
      *   macOS    ~/Library/Application Support/decks4all
@@ -109,6 +123,8 @@ void plat_music_dir(char *out, size_t n) {
 #if defined(_WIN32)
     const char *h = getenv("USERPROFILE");
     snprintf(out, n, "%s\\Music", h && *h ? h : ".");
+#elif defined(__SWITCH__)
+    snprintf(out, n, "sdmc:/Music"); mkdir(out, 0755);
 #else
     const char *h = getenv("HOME");
     snprintf(out, n, "%s/Music", h && *h ? h : ".");

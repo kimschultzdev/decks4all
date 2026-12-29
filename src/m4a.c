@@ -68,6 +68,8 @@ struct M4aDec {
     int            bad;                      /* all bad frames */
     ALACDecoder   *alac;
     uint8_t       *alac_out;                 /* one decoded ALAC frame, native format */
+    int            au_frames;                /* output frames per access unit (AAC 1024/2048, ALAC frameLength) */
+    int            sbr;                      /* HE-AAC (SBR or PS): state needs more pre-roll after a seek */
 };
 
 static int child(FILE *f, int64_t start, int64_t end, const char *type, int64_t *ps, int64_t *pe);
@@ -193,6 +195,7 @@ static int decode_next(M4aDec *m) {
             continue;
         }
         NeAACDecFrameInfo fi;
+        NeAACDecSetPnsSeed(m->aac, m->next - 1);      /* same noise whether decoded from the start or after a seek */
         int16_t *pcm = NeAACDecDecode(m->aac, &fi, m->in, bytes);
         if (fi.error || !pcm) {
             m->bad++;
@@ -205,6 +208,8 @@ static int decode_next(M4aDec *m) {
         if (!m->rate) {                                 /* first audio: the real format */
             m->rate = (int)fi.samplerate;
             m->ch = fch >= 2 ? 2 : 1;
+            m->au_frames = frames;
+            m->sbr = fi.sbr != 0 || fi.ps != 0;
         }
         if (frames > m->pend_cap) {
             int16_t *n = realloc(m->pend, (size_t)frames * 2 * sizeof *n);
@@ -222,10 +227,24 @@ static int decode_next(M4aDec *m) {
     return 0;
 }
 
-M4aDec *m4a_open(const char *path) {
+static NeAACDecHandle aac_new(const MP4D_track_t *t) {
+    NeAACDecHandle h = NeAACDecOpen();
+    if (!h) return NULL;
+    NeAACDecConfigurationPtr cfg = NeAACDecGetCurrentConfiguration(h);
+    cfg->outputFormat = FAAD_FMT_16BIT;
+    cfg->downMatrix = 1;                           /* 5.1 -> stereo */
+    cfg->defObjectType = LC;
+    NeAACDecSetConfiguration(h, cfg);
+    unsigned long rate = 0; unsigned char ch = 0;
+    /* returns a plain char: -1 is 255 where char is unsigned (ARM) */
+    if ((signed char)NeAACDecInit2(h, t->dsi, t->dsi_bytes, &rate, &ch) < 0) { NeAACDecClose(h); return NULL; }
+    return h;
+}
+
+static M4aDec *open_stream(FILE *f) {
     M4aDec *m = calloc(1, sizeof *m);
-    if (!m) return NULL;
-    m->f = fopen(path, "rb");
+    if (!m) { if (f) fclose(f); return NULL; }
+    m->f = f;
     if (!m->f || m4a_seek(m->f, 0, SEEK_END)) goto fail;
     int64_t size = (int64_t)m4a_tell(m->f);
     if (size < 16 || !m4a_is_mp4(m->f)) goto fail;
@@ -248,25 +267,78 @@ M4aDec *m4a_open(const char *path) {
         if (!m->alac_out) goto fail;
         m->rate = (int)c->sampleRate;
         m->ch = c->numChannels == 1 ? 1 : 2;
+        m->au_frames = (int)c->frameLength;
         if (m->rate < 8000 || !decode_next(m)) goto fail;
         return m;
     }
 
-    m->aac = NeAACDecOpen();
+    m->aac = aac_new(t);
     if (!m->aac) goto fail;
-    NeAACDecConfigurationPtr cfg = NeAACDecGetCurrentConfiguration(m->aac);
-    cfg->outputFormat = FAAD_FMT_16BIT;
-    cfg->downMatrix = 1;                           /* 5.1 -> stereo */
-    cfg->defObjectType = LC;
-    NeAACDecSetConfiguration(m->aac, cfg);
-    unsigned long rate = 0; unsigned char ch = 0;
-    /* returns a plain char: -1 is 255 where char is unsigned (ARM) */
-    if ((signed char)NeAACDecInit2(m->aac, t->dsi, t->dsi_bytes, &rate, &ch) < 0) goto fail;
     if (!decode_next(m) || m->rate < 8000) goto fail;
     return m;
 fail:
     m4a_close(m);
     return NULL;
+}
+
+M4aDec *m4a_open(const char *path) { return open_stream(fopen(path, "rb")); }
+
+M4aDec *m4a_open_mem(const void *data, size_t size) {
+#if defined(_WIN32)
+    (void)data; (void)size;
+    return NULL;                                   /* no fmemopen: callers open the file */
+#else
+    return open_stream(fmemopen((void *)data, size, "rb"));
+#endif
+}
+
+/* Output frame f (m4a_rate) lies in the audio of access unit f / au_frames
+ * for ALAC. FAAD2 outputs nothing for the first unit it decodes (the
+ * overlap needs two), so unit k's audio starts at (k - 1) * au_frames, and
+ * a fresh decoder started at unit k0 delivers from k0 * au_frames on: one
+ * unit of pre-roll gives the exact audio for AAC-LC; SBR/PS state needs
+ * more (M4A_SBR_PREROLL units). */
+#define M4A_LC_PREROLL 1
+#define M4A_SBR_PREROLL 8
+int m4a_preroll_frames(const M4aDec *m) {
+    if (m->codec == CODEC_ALAC) return 0;
+    return (m->sbr ? M4A_SBR_PREROLL : M4A_LC_PREROLL) * m->au_frames;
+}
+
+int m4a_seek_frame(M4aDec *m, int64_t f) {
+    if (f < 0 || m->au_frames <= 0) return -1;
+    int64_t n = m->au_frames, skip;
+    m->errors = 0; m->pend_n = m->pend_pos = 0;
+    if (m->codec == CODEC_ALAC) {
+        int64_t k = f / n;
+        if (k >= m->nsamples) { m->next = m->nsamples; return 0; }
+        m->next = (unsigned)k; skip = f - k * n;
+    } else {
+        int64_t k0 = f / n + 1 - (m->sbr ? M4A_SBR_PREROLL : M4A_LC_PREROLL);
+        if (k0 < 0) k0 = 0;
+        if (k0 >= m->nsamples) { m->next = m->nsamples; return 0; }
+        NeAACDecHandle h = aac_new(&m->mp4.track[m->track]);
+        if (!h) return -1;
+        NeAACDecClose(m->aac); m->aac = h;
+        m->next = (unsigned)k0; skip = f - k0 * n;
+    }
+    while (skip > 0) {                             /* pre-roll: decode and drop */
+        if (!decode_next(m)) return 0;             /* past the end: reads give 0 */
+        if (skip < m->pend_n) { m->pend_pos = (int)skip; break; }
+        skip -= m->pend_n; m->pend_n = 0;
+    }
+    return 0;
+}
+
+int64_t m4a_length(const M4aDec *m) {
+    if (m->au_frames <= 0 || !m->nsamples) return -1;
+    const MP4D_track_t *t = &m->mp4.track[m->track];
+    if (m->codec == CODEC_AAC) return (int64_t)(m->nsamples - 1) * m->au_frames;
+    unsigned bytes, dts, pts, dur; int sync;           /* ALAC: the last frame may be short */
+    MP4D_frame_offset((MP4D_demux_t *)&m->mp4, m->track, m->nsamples - 1, &bytes, &dts, &pts, &dur, &sync);
+    (void)t;
+    int64_t last = dur > 0 && dur <= (unsigned)m->au_frames ? dur : m->au_frames;
+    return (int64_t)(m->nsamples - 1) * m->au_frames + last;
 }
 
 int m4a_channels(const M4aDec *m) { return m->ch; }

@@ -21,6 +21,71 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
+
+/* ---- R36 battery indicator (opt-in, OD2_BAT=1) --------------------------
+ * A tiny battery + percent drawn in the top-right corner of the main deck
+ * screen. Reads capacity from the power-supply sysfs on first use and caches
+ * the path; re-reads every ~2 s so a slow NAND open never runs per frame.
+ * Entirely gated behind OD2_BAT=1 (like the LED feature), so an ordinary
+ * desktop build never touches /sys. */
+static int od2_bat_enabled(void) { const char *v = getenv("OD2_BAT"); return v && *v && atoi(v); }
+#define R36_BAT_RS 150   /* BPM/time on deck A's header shift left so the battery + its % text clear them */
+static char bat_dir[96];                        /* /sys/class/power_supply/<name> */
+static void bat_probe(void) {                   /* find the first supply node with a capacity file */
+    DIR *d = opendir("/sys/class/power_supply");
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (de->d_name[0] == '.') continue;
+        char cap[256]; snprintf(cap, sizeof cap, "/sys/class/power_supply/%s/capacity", de->d_name);
+        FILE *f = fopen(cap, "r");
+        if (!f) continue;
+        int p = -1;
+        if (fscanf(f, "%d", &p) == 1 && p >= 0 && p <= 100) {
+            snprintf(bat_dir, sizeof bat_dir, "/sys/class/power_supply/%s", de->d_name);
+            fclose(f); break;
+        }
+        fclose(f);
+    }
+    closedir(d);
+}
+static int bat_charging(void) {                 /* cached with the same cadence as bat_pct */
+    static double at = -1; static int last = -1;
+    double now = now_seconds();
+    if (now - at < 2.0) return last;
+    at = now;
+    if (!bat_dir[0]) bat_probe();
+    if (!bat_dir[0]) return (last = -1);
+    char p[512]; int chg = 0;
+    snprintf(p, sizeof p, "%s/status", bat_dir);
+    FILE *f = fopen(p, "r");
+    if (f) {
+        char s[24]; if (fscanf(f, "%23s", s) == 1) chg = strncmp(s, "Charging", 8) == 0;
+        fclose(f);
+    } else {                                    /* some boards only expose online */
+        snprintf(p, sizeof p, "%s/online", bat_dir);
+        f = fopen(p, "r");
+        if (f) { int v = 0; if (fscanf(f, "%d", &v) == 1) chg = v; fclose(f); }
+        else chg = last < 0 ? 0 : last;
+    }
+    return (last = chg);
+}
+static int bat_pct(void){                       /* -1 = unknown */
+    static double at = -1; static int last = -1;
+    double now = now_seconds();
+    if (now - at < 2.0) return last;            /* cached read */
+    at = now;
+    if (!bat_dir[0]) bat_probe();
+    if (!bat_dir[0]) return (last = -1);
+    char p[512]; snprintf(p, sizeof p, "%s/capacity", bat_dir);
+    FILE *f = fopen(p, "r");
+    if (!f) return last;
+    int pct = -1; if (fscanf(f, "%d", &pct) != 1) pct = last;
+    fclose(f);
+    if (pct < 0) pct = last;
+    return (last = pct);
+}
 
 UiState g_ui = { .hc_bank = { -1, -1 } };
 static SDL_Texture *g_splash_tex;
@@ -1427,6 +1492,9 @@ static void draw_header(const Deck *d, int y0) {
     const Track *t = d->track;
     Col dc = DECKC[d->id];
     const int cp = g_compact;
+    /* reserve the top-right corner of the TOP header (deck A, y0==0) for the
+     * R36 battery indicator, so its BPM/time stats shift left out of the way */
+    const int rs = (!cp && y0 == 0 && od2_bat_enabled()) ? R36_BAT_RS : 0;
     surface(0, y0, SCREEN_W, HDR_H);
     /* badge */
     char L[2] = { (char)('A' + d->id), 0 };
@@ -1505,27 +1573,28 @@ static void draw_header(const Deck *d, int y0) {
         text_r(F_SEMI, 13, SCREEN_W - 8 - text_w(F_SEMI, 15, "+0.00%") - 6, y0 + 34, FAINT, b);
         return;
     }
+    const int rt = SCREEN_W - 164 - rs, rb2 = SCREEN_W - 8 - rs;
     if (st == 0) {
         snprintf(b, sizeof b, "%02d:%02d", (int)(len / 60), (int)len % 60);
-        text_r(F_SEMI, 15, SCREEN_W - 164, y0 + 10, DIM, "DECODED");
-        text_r(F_BOLD, 24, SCREEN_W - 164, y0 + 28, DIM, b);
+        text_r(F_SEMI, 15, rt, y0 + 10, DIM, "DECODED");
+        text_r(F_BOLD, 24, rt, y0 + 28, DIM, b);
     } else {
         fmt_time(b, sizeof b, len - pos, 1);
         int warn = len - pos < 30 && d->playing && ((SDL_GetTicks() / 400) & 1);
-        text_r(F_BOLD, 24, SCREEN_W - 164, y0 + 6, warn ? BARC : TEXT, b);
+        text_r(F_BOLD, 24, rt, y0 + 6, warn ? BARC : TEXT, b);
         fmt_time(b, sizeof b, pos, 0);
-        text_r(F_SEMI, 15, SCREEN_W - 164, y0 + 36, DIM, b);
+        text_r(F_SEMI, 15, rt, y0 + 36, DIM, b);
     }
 
     /* tempo block */
     double bpm = deck_bpm(d);
     if (bpm > 0) snprintf(b, sizeof b, "%.2f", bpm); else snprintf(b, sizeof b, "--.--");
-    text_r(F_BOLD, 30, SCREEN_W - 8, y0 + 2, bpm > 0 ? TEXT : FAINT, b);
+    text_r(F_BOLD, 30, rb2, y0 + 2, bpm > 0 ? TEXT : FAINT, b);
     snprintf(b, sizeof b, "%+.2f%%", d->tempo * 100);
-    text_r(F_SEMI, 17, SCREEN_W - 8, y0 + 38, fabs(d->tempo) < 0.00005 ? DIM : TEXT, b);
+    text_r(F_SEMI, 17, rb2, y0 + 38, fabs(d->tempo) < 0.00005 ? DIM : TEXT, b);
     snprintf(b, sizeof b, "\xC2\xB1%.0f", d->range * 100);
-    text_r(F_SEMI, 13, SCREEN_W - 8 - text_w(F_SEMI, 17, "+0.00%") - 8, y0 + 41, FAINT, b);
-    text_r(F_SEMI, 13, SCREEN_W - 8, y0 + 56, FAINT, "BPM");
+    text_r(F_SEMI, 13, rb2 - text_w(F_SEMI, 17, "+0.00%") - 8, y0 + 41, FAINT, b);
+    text_r(F_SEMI, 13, rb2, y0 + 56, FAINT, "BPM");
 }
 
 /* Whole-track overview strip (704 x 32 at x 8), cached in a texture.
@@ -4085,6 +4154,42 @@ static void draw_double_deck(void) {
     } else if (g_hints_on) draw_pane_hints(yo + 34 + HDR_H + 4 + mix + 2, 0);
 }
 
+/* R36 battery icon, top-right corner strip reserved by draw_header() (deck A,
+ * y0==0). Small outline battery + percent; colour by remaining charge. Drawn
+ * only on the non-browser deck screen and only when OD2_BAT=1. */
+static void draw_battery(void) {
+    if (!od2_bat_enabled()) return;
+    if (screen_index || g_ui.settings || g_ui.browser || g_ed.open) return;   /* main deck screen only */
+    int p = bat_pct(), chg = bat_charging();
+    /* small outline battery in the corner reserved on deck A's header; the
+     * percent is drawn to the LEFT of the icon (as before), and the battery is
+     * anchored far enough from the edge that the charging bolt stays on screen. */
+    int x = SCREEN_W - 8 - 40, w = 40, h = 20, y = 6, cw = w - 4;  /* right-anchored near the edge; RS keeps BPM clear to the left */
+    col(DIM); frame(x, y, w, h);
+    const int nb = 3, ny = y + h / 2 - 2; col(DIM); fill(x + w, ny, nb, 4);   /* + nub */
+    if (p >= 0) {
+        int fillw = cw * p / 100; if (fillw < 0) fillw = 0;
+        Col fc = p <= 15 ? BARC : p <= 35 ? LOOPC : GOOD;
+        col(fc); if (fillw > 0) fill(x + 2, y + 2, fillw, h - 4);
+        char b[8]; snprintf(b, sizeof b, "%d%%", p);
+        text_r(F_SEMI, 13, x - 6, y + 3, p <= 15 ? BARC : TEXT, b);
+    } else {
+        text_r(F_SEMI, 13, x - 6, y + 3, FAINT, "--");
+    }
+    /* tiny green lightning bolt at the end when charging (kept on screen) */
+    if (chg > 0) {
+        int bx = x + w - 8, by = y + h / 2, s = 7;   /* sits over the right end of the fill */
+        col(GOOD);
+        SDL_Rect segs[2] = {
+            { bx,      by - s,     2, s + 1 },
+            { bx + 2,  by + 1,     2, s - 1 },
+        };
+        SDL_RenderFillRect(R, &segs[0]); SDL_RenderFillRect(R, &segs[1]);
+        SDL_RenderDrawLine(R, bx + 1, by - s, bx + 5, by - 2);
+        SDL_RenderDrawLine(R, bx + 4, by + 1, bx + 1, by + s);
+    }
+}
+
 void ui_draw(SDL_Renderer *r) {
     if (R != r) { R = r; }
     if (!screen_index) {
@@ -4127,6 +4232,7 @@ void ui_draw(SDL_Renderer *r) {
     else if (!screen_index && g_set.dual!=2 && g_ui.browser) { draw_browser(); }
     else if (player) draw_player();
     else draw_double_deck();
+    draw_battery();                                 /* R36 top-right, OD2_BAT=1 */
     text_flush();                                   /* everything above lies over text */
     if (g_ui.toast[0] && SDL_GetTicks() < g_ui.toast_until) {
         float w = text_w(F_SEMI, 20, g_ui.toast) + 40;

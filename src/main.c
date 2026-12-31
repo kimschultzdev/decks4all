@@ -30,6 +30,8 @@ DrawCount g_drawcount;                          /* make drawcount: see test/draw
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 double now_seconds(void) {
 #if defined(_WIN32)
@@ -2146,6 +2148,132 @@ static void played_update(float dt) {
     }
 }
 
+/* ---- R36 Ult / EmuELEC: beat-synced joystick-LED ring -------------------
+ * The Keros IC drives the ONE ambient ring around both stick holes and takes
+ * only discrete mode numbers (0..11) over a GPIO pulse stream; it cannot
+ * light the two sticks separately, so this flash pulse on the ring's UNION
+ * beat train is synthesised as a beat-rate PWM:
+ *
+ *   Each beat period the ring spends a fraction DUTY of the period in the
+ *   BRIGHT mode and the remainder in the CANCELLED mode.  DUTY is driven by
+ *   the two-grid interference term coherence = (1+cos(2pi.dPhase))/2, so it
+ *   is a smooth 0..1:
+ *
+ *     single deck / anti-phase  -> DUTY ~ FLOOR  -> thin dim blink per beat
+ *     grids converge            -> DUTY -> 1.0    -> the ring is "on" far
+ *                                    longer -> a bright, full pulse
+ *
+ *   Perceived brightness therefore ramps continuously as deck B's grid is
+ *   nudged toward deck A's - exactly the "closer -> brighter" pulse.  Duty is
+ *   smoothed (attack/release) so drift reads as a swell, not an on/off.
+ *
+ *   Cost: at most 2 sysfs writes per beat (on at the beat, off after
+ *   DUTY*T) - never per-frame - so the ~6ms-IRQ-off GPIO writes stay tiny.
+ *   Gated behind OD2_LED=1 so ordinary desktop builds never touch /sys.   */
+#define LED_CTRL_PATH "/sys/devices/platform/udt_led/led_ctrl"
+static int led_fd = -1;
+static int led_set_mode(int m) {
+    if (led_fd < 0) led_fd = open(LED_CTRL_PATH, O_WRONLY);
+    if (led_fd < 0) return -1;
+    char b[8]; int n = snprintf(b, sizeof b, "%d", m);
+    if (write(led_fd, b, n) != n) return -1;
+    fsync(led_fd);
+    return 0;
+}
+static void led_beat_flash(double now) {
+    static double beat_t0 = -1;         /* when the current beat started (s)          */
+    static double T = 0.5;              /* smoothed beat period (s)                   */
+    static long last_beat[2] = { -1, -1 };
+    static int have[2];
+    static int cur = -1;                /* last mode actually written                 */
+    static double coh_s = 0.0;          /* smoothed interference, 0..1                */
+    static int bar_active = 0;          /* a section-colour flash is showing          */
+    if (!envi("OD2_LED", 0)) { if (cur != -1) { cur = -1; bar_active = 0; coh_s = 0; beat_t0 = -1; } return; }
+    const int cancel = envi("OD2_LED_CANCEL", 3);  /* dark: between beats / far apart */
+    const int hi     = envi("OD2_LED_HI", 2);      /* bright: the PWM on-duty state   */
+    const double base     = envi("OD2_LED_FLOOR", 0.30); /* min duty (one deck) 0..1   */
+    const double fade     = envi("OD2_LED_FADE", 8.0);   /* coh smoothing gain, larger = snappier */
+    const double TWOPI    = 6.283185307179586;
+    /* --- section-bar colour flashes (4/8/16 bar phrase boundaries) ---
+     * Every 4 bar -> a short flash in the "4-bar" mode, 8 bar -> its own mode,
+     * 16 bar -> its mode. The 16-bar boundary outranks 8, which outranks 4.
+     * Mode numbers (which Keros effect = blue/purple/red) are env-tunable so
+     * the user can eyeball-calibrate them on device. */
+    static long last_bar[2] = { -1, -1 };
+    static int  bar_have[2];
+    static double bar_flash_left = 0;   /* seconds of the colour flash remaining */
+    static int     bar_flash_mode = -1;
+    if (envi("OD2_LED_BARS", 1)) {
+        static double last_bnow = -1;
+        double bdt = last_bnow < 0 ? 0.016 : now - last_bnow; last_bnow = now;
+        if (bar_flash_left > 0) bar_flash_left -= bdt;
+        const int bar4 = envi("OD2_LED_BAR4", 4);    /* ~blue   (calibrate!) */
+        const int bar8 = envi("OD2_LED_BAR8", 5);    /* ~purple (calibrate!) */
+        const int bar16 = envi("OD2_LED_BAR16", 6);  /* ~red    (calibrate!) */
+        const double bar_ms = envi("OD2_LED_BARMS", 160);  /* flash width ms */
+        for (int k = 0; k < 2; k++) {
+            const Deck *d = &g_eng.deck[k];
+            if (!d->playing || !deck_has_grid(d)) { bar_have[k] = 0; last_bar[k] = -1; continue; }
+            double ph = deck_beat_phase(d);
+            if (ph < 0) { continue; }
+            long bar = (long)floor(ph / 4.0);       /* 4 beats per bar (4/4) */
+            if (!bar_have[k]) { bar_have[k] = 1; last_bar[k] = bar; continue; }
+            if (bar < last_bar[k] - 1) { bar_have[k] = 0; last_bar[k] = -1; continue; } /* track/jump/reverse: re-prime, never stall */
+            if (bar > last_bar[k]) {                /* entered a new bar `bar` */
+                last_bar[k] = bar;
+                int m = -1;
+                if      (bar % 16 == 0) m = bar16;  /* 16-bar wins */
+                else if (bar % 8  == 0) m = bar8;
+                else if (bar % 4  == 0) m = bar4;
+                if (m > 0) { bar_flash_mode = m; bar_flash_left = bar_ms / 1000.0; }
+            }
+        }
+        bar_active = bar_flash_left > 0;
+        /* a colour flash outranks the beat-PWM until it times out */
+        if (bar_active) { if (bar_flash_mode != cur) { if (led_set_mode(bar_flash_mode) == 0) cur = bar_flash_mode; } }
+    } else {
+        bar_active = bar_flash_left > 0;            /* tempo-off freezes any leftover */
+    }
+
+    /* --- beat crossings: any deck on union retimes the PWM frame --- */
+    double cross_at = -1;
+    for (int k = 0; k < 2; k++) {
+        const Deck *d = &g_eng.deck[k];
+        if (!d->playing || !deck_has_grid(d)) { have[k] = 0; last_beat[k] = -1; continue; }
+        long b = (long)floor(deck_beat_phase(d));
+        if (b < 0) { continue; }
+        if (!have[k]) { have[k] = 1; last_beat[k] = b; continue; }
+        if (b < last_beat[k]) { have[k] = 0; last_beat[k] = -1; continue; } /* track/jump/reverse: re-prime */
+        if (b > last_beat[k]) { last_beat[k] = b; if (now > cross_at) cross_at = now; }
+    }
+    if (cross_at > 0) {
+        if (beat_t0 > 0) { double period = cross_at - beat_t0; if (period > 0.05 && period < 4.0) T += (period - T) * 0.2; }
+        beat_t0 = cross_at;
+    }
+
+    /* --- interference coherence driver (physics: two superposed wave trains) --- */
+    const Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
+    double coh;
+    if (A->playing && B->playing && deck_has_grid(A) && deck_has_grid(B)) {
+        double e = deck_beat_phase(B) - deck_beat_phase(A); e -= floor(e + 0.5);
+        coh = 0.5 * (1.0 + cos(TWOPI * e));            /* 0 anti-phase, 1 in phase */
+    } else {
+        coh = 0.0;
+    }
+    /* frame-rate exponential smoothing of the coherence term (attack/release). */
+    { static double last_now2 = -1; double dt2 = last_now2 < 0 ? 0.016 : now - last_now2; last_now2 = now;
+      double k2 = 1.0 - exp(-fade * dt2); if (k2 > 1.0) k2 = 1.0; coh_s += (coh - coh_s) * k2; }
+
+    /* --- beat-rate PWM: on for DUTY*T, off for the rest --- */
+    double duty = base + (1.0 - base) * coh_s;         /* base..1: a lone deck still blinks dim */
+    if (duty > 1.0) duty = 1.0; if (duty < 0.0) duty = 0.0;
+    int want;
+    if (beat_t0 < 0)            want = cancel;         /* no grid yet */
+    else if (now - beat_t0 < duty * T) want = hi;      /* within the on-duty window -> bright */
+    else                            want = cancel;     /* off-duty -> dark */
+    if (!bar_active && want != cur) { if (led_set_mode(want) == 0) cur = want; }
+}
+
 static int run_test(void) {
     SDL_Init(0);
     g_touch = envi("OD2_TEST_TOUCH", g_touch);
@@ -2763,6 +2891,7 @@ int main(int argc, char **argv) {
         { int fn = plat_fn_poll(); if (fn >= 0) fn_source(FN_DEVICE, fn); }
         continuous(dt);
         link_tick(now);
+        led_beat_flash(now);
         service_remote_library_request();
         played_update(dt);
         gain_persist();

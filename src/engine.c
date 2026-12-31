@@ -463,14 +463,25 @@ static double ws_step(Deck *d, double speed) {
         read_mono_split4(t, nominal - WS_TOL, CL, &c4[0][0], PL);
         for (int ph = 0; ph < 4; ph++)                 /* zero the tails past the span */
             for (int j = (CL - ph + 3) / 4; j < PL; j++) c4[ph][j] = 0.f;
-        /* score = xc*|xc| / energy: same order as xc / sqrt(energy), no sqrt */
+        /* score = xc*|xc| / energy: same order as xc / sqrt(energy), no sqrt.
+         *
+         * Continuity prior (keylock warble fix): on steady tones and reverb
+         * the correlation surface is nearly flat, so the unconstrained best
+         * lag can hop between period multiples from grain to grain; under a
+         * large tempo offset that hop is audible as phase wobble / "pitch
+         * drift". Bias the score toward the phase-continuous minimum-lag
+         * solution by WS_CONT of the energy scale per sample. A real
+         * discontinuity (drum hit, loud hard-panned transient) still wins
+         * because its score contrast is far larger than the prior. The first
+         * grain has no overlap so it is excluded to keep the onset exact. */
         float best = -1e30f; int bd = 0;
         const float *p0 = c4[0];
         float e = 0; for (int i = 0; i < Q; i++) e += p0[i] * p0[i];
+        float pen = e * (1.f / WS_TOL) * WS_CONT;  /* per-sample smoothness term */
         for (int dlt = -WS_TOL; dlt <= WS_TOL; dlt += 8) {
             int j0 = (dlt + WS_TOL) >> 2;
             float xc = dot128(t4, p0 + j0), en = e > 1e-9f ? e : 1e-9f;
-            float s = xc * fabsf(xc) / en;
+            float s = xc * fabsf(xc) / en - pen * (dlt < 0 ? -dlt : dlt);
             if (s > best) { best = s; bd = dlt; }
             e += p0[j0 + Q] * p0[j0 + Q] + p0[j0 + Q + 1] * p0[j0 + Q + 1] - p0[j0] * p0[j0] - p0[j0 + 1] * p0[j0 + 1];
         }
@@ -479,7 +490,7 @@ static double ws_step(Deck *d, double speed) {
             int b0 = dlt + WS_TOL;
             const float *c = c4[b0 & 3] + (b0 >> 2);
             float xc = dot128(t4, c), en = dot128(c, c) + 1e-9f;
-            float s = xc * fabsf(xc) / en;
+            float s = xc * fabsf(xc) / en - pen * (dlt < 0 ? -dlt : dlt);
             if (s > best) { best = s; bd = dlt; }
         }
         start = nominal + bd;

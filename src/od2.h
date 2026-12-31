@@ -286,6 +286,12 @@ typedef struct { float ic1[2], ic2[2]; float cut, cur_cut; int mode; } Svf;
 #define WS_HS  512
 #define WS_TOL 384
 #define SHIFT_TAPS 16
+/* Keylock warble fix: smoothness prior strength. Fraction of the correlation
+ * energy scale subtracted per sample of lag. On steady tones the correlation
+ * is near-flat over period multiples, so the bare best lag hops between
+ * grains (audible wobble at big tempo offsets); this keeps the solution at
+ * the phase-continuous minimum lag unless a real transient wins. 0 disables. */
+#define WS_CONT 0.15f
 typedef struct {
     float  tail[WS_HS * 2];       /* overlap from the previous grain */
     float  out[(WS_HS + SHIFT_TAPS) * 2]; /* previous grain tail for key shift */

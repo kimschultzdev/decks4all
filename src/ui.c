@@ -1220,6 +1220,12 @@ static float pill(float x, float y, const char *s, Col bg, Col fg) {
     text(F_SEMI, 13, x + 6, y + 1, fg, s);
     return w + 5;
 }
+static float pill2(float x, float y, const char *s, Col bg, Col fg) {   /* key pill: a touch bigger, same flow */
+    float w = text_w(F_SEMI, 15, s) + 12;
+    col(bg); fill((int)x, (int)y, (int)w, 19);
+    text(F_SEMI, 15, x + 6, y + 0, fg, s);
+    return w + 5;
+}
 
 void ui_toast(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt);
@@ -1471,7 +1477,10 @@ static void draw_header(const Deck *d, int y0) {
         else snprintf(b, sizeof b, "LOOP %g", d->loop_beats);
         px += pill(px, py, b, LOOPC, BG);
     }
-    { char kb[48]; key_label(t->key, t->key_det, kb, sizeof kb); if (kb[0]) px += pill(px, py, kb, LINE, TEXT); }
+    /* Song-key pill, back in the normal pill row (same spot as stock so it never
+     * collides with a long title), but tinted with the deck colour for contrast
+     * instead of the plain grey outline. */
+    { char kb[48]; key_label(t->key, t->key_det, kb, sizeof kb); if (kb[0]) px += pill2(px, py, kb, dc, BG); }
     {   /* stems: on, loading, or why not */
         int ss = atomic_load(&((Track *)t)->stem_state);
         if (ss == STEMS_ON) px += pill(px, py, "STEMS", LOOPC, BG);
@@ -2704,6 +2713,24 @@ static void draw_browser(void) {
         text_r(F_BOLD, 17, right, 15, TEXT, "SETTINGS");
         hit(right - width - 8, 0, width + 16, 50, HIT_SETTINGS, 0);
         right -= width + 20;
+    }
+    /* show the key of whichever local decks are playing (deck letter + badge) */
+    if (!remote) {
+        for (int k = 0; k < 2; k++) {
+            const Deck *pd = &g_eng.deck[k];
+            if (pd->playing && pd->track) {
+                char kb[48], tag[56];
+                key_label(pd->track->key, pd->track->key_det, kb, sizeof kb);
+                if (!kb[0]) continue;
+                snprintf(tag, sizeof tag, "%c  %s", 'A' + k, kb);
+                float kw = text_w(F_SEMI, 13, tag) + 12;
+                float lw = text_w(F_SEMI, 13, "KEY ") + 2;
+                text(F_SEMI, 13, right - kw - lw, 18, DIM, "KEY ");
+                col(DECKC[k]); fill((int)right - (int)kw, 16, (int)kw, 20);
+                text(F_SEMI, 13, right - kw + 6, 18, BG, tag);
+                right -= kw + 8 + lw;
+            }
+        }
     }
     if (!remote) {
         int pending = 0;

@@ -102,7 +102,10 @@ On EmuELEC-based firmware (the stock system of the R36 Ultra X, for one) the
 Ports menu lists launchers from their own folder: keep the `decks4all` folder
 in `roms/ports/` and put `decks4all.sh` in `roms/ports_scripts/`.
 
-How to play: [`port/decks4all/CONTROLS.md`](port/decks4all/CONTROLS.md).
+How to play: [`port/decks4all/CONTROLS.md`](port/decks4all/CONTROLS.md). For
+handhelds with dual analog sticks (e.g. the R36 Ultra) there's also a
+one-page [Dual Deck cheat sheet](docs/Deck4All_R36Ultra_DualDeck_CheatSheet.pdf)
+in `docs/`.
 
 ## For developers
 | Document | What it covers |
